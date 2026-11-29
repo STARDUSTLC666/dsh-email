@@ -806,8 +806,9 @@ function resolveAccount(
   if (forcedOAuthFlow !== '' && forcedOAuthFlow !== 'device' && forcedOAuthFlow !== 'thunderbird') {
     problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 thunderbird，当前是 "${forcedOAuthFlow}"`)
   }
+  const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
   const thunderbirdFlow = oauth2 && forcedOAuthFlow === 'thunderbird'
-  if (thunderbirdFlow && (acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')) === 'google') {
+  if (thunderbirdFlow && oauthProvider === 'google') {
     problems.push(`账号 "${name}" 的 oauthFlow: thunderbird 只适用于 Outlook / Microsoft 账号，Gmail 请使用 Google 登录`)
   }
   // An OAuth2 account has no password on purpose: its credential is the token
@@ -854,7 +855,6 @@ function resolveAccount(
     throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
   }
   const clientId = (acc.clientId ?? common.clientId ?? '').trim()
-  const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
   if (!['google','microsoft'].includes(oauthProvider)) throw new Error('oauthProvider 只能是 google 或 microsoft')
   // Application secrets belong to one registration; a different account-level
   // client ID must not silently inherit the shared registration's secret.

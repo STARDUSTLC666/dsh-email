@@ -2,8 +2,12 @@
 
 ## 未发布 / Unreleased
 
-- **Outlook「Thunderbird 兼容」登录模式**：账号新增 `oauthFlow: thunderbird`，复刻 Thunderbird 的浏览器授权 + 本机回环回调，使用 Mozilla 注册的公共客户端 ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753`，用于「只放行白名单邮件应用」的 Microsoft 365 租户；默认 `device` 设备码模式完全不变。同意页将显示 Thunderbird，详见 [docs/USAGE.md](docs/USAGE.md)。
-- **Optional Thunderbird-compatible Outlook sign-in**: accounts accept `oauthFlow: thunderbird`, reproducing Thunderbird's browser authorization with a `127.0.0.1` loopback redirect and Mozilla's public client id, for Microsoft 365 tenants that only allow allow-listed mail apps. The default `device` flow is unchanged; the consent screen names Thunderbird. See [docs/USAGE.en.md](docs/USAGE.en.md).
+- **Outlook「Thunderbird 兼容」登录模式**：账号新增 `oauthFlow: thunderbird`，复刻 Thunderbird 的浏览器授权 + 本机回环回调，使用 Mozilla 注册的公共客户端 ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753`，用于限制用户只能同意已验证发布者或管理员预先批准应用的 Microsoft 365 租户；默认 `device` 设备码模式完全不变。同意页将显示 Thunderbird，详见 [docs/USAGE.md](docs/USAGE.md)。
+- **粘贴回调地址**：浏览器不在 DSH 本机时，授权后把地址栏完整地址粘贴到登录面板即可完成 Thunderbird 兼容与 Google 浏览器登录；按 `state` 校验、在进程内兑换，不再经回环 HTTP 重放（不受 `HTTP_PROXY` 影响）；地址不对 / `state` 不匹配 / 缺授权码时就地提示并保持等待。
+- **浏览器登录修复**：两种浏览器登录改用同一套回环骨架；登录中切回设备码或改应用 ID / 服务商时取消进行中的流程，回调不再覆盖新方式的令牌；`dispose` 同时取消正在开端口的登录；令牌兑换流式读取并限长、网络错误附脱敏原因；流程结束后不再保留代理凭据；更正 `AADSTS7000218` / `AADSTS50011` 提示；待授权文案不再声称会自动打开浏览器，登录方式下拉切换不再跳回。
+- **Optional Thunderbird-compatible Outlook sign-in**: accounts accept `oauthFlow: thunderbird`, reproducing Thunderbird's browser authorization with a `127.0.0.1` loopback redirect and Mozilla's public client id, for Microsoft 365 tenants that only let users consent to verified-publisher or admin-approved apps. The default `device` flow is unchanged; the consent screen names Thunderbird. See [docs/USAGE.en.md](docs/USAGE.en.md).
+- **Paste the callback address**: when the browser runs on another machine, paste the full address from its address bar into the sign-in panel to finish a Thunderbird-compatible or Google browser sign-in. It is checked by `state` and redeemed in-process instead of being replayed over loopback HTTP (so `HTTP_PROXY` no longer interferes); a wrong address, mismatched `state` or missing code is reported inline while the sign-in keeps waiting.
+- **Browser sign-in fixes**: both browser logins now share one loopback implementation; switching back to the device code or changing the application ID / issuer cancels the running flow, so a late callback can no longer overwrite the new method's token; `dispose` also cancels logins still opening their port; the token exchange is streamed and size-capped, and network errors carry a redacted reason; finished flows no longer keep proxy credentials; corrected `AADSTS7000218` / `AADSTS50011` guidance; the pending text no longer claims a browser opens by itself, and the sign-in method dropdown no longer jumps back.
 
 ## 1.0.4 (2026-11-30)
 

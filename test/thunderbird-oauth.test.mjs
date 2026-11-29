@@ -20,8 +20,9 @@ const ORIGINAL_HOME = process.env.DSH_HOME
 process.env.DSH_HOME = SUITE_HOME
 const { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID, TB_AUTHORIZE_URL, TB_TOKEN_URL, TB_FLOW_TIMEOUT_MS } = await import('../lib/thunderbird-oauth.js')
 const {
-  startThunderbirdFlow, pollThunderbirdFlow, oauth2StateOf, readTokenStore, writeTokenStore, clearTokenFor, OUTLOOK_OAUTH2_CLIENT_ID,
-} = await import('../lib/index.js')
+  startOAuthLogin, pollOAuthLogin, submitOAuthCallback, cancelOAuthFlow, oauth2StateOf, readTokenStore, writeTokenStore, clearTokenFor,
+} = await import('../lib/oauth2.js')
+const { OUTLOOK_OAUTH2_CLIENT_ID } = await import('../lib/config.js')
 test.after(() => {
   if (ORIGINAL_HOME === undefined) delete process.env.DSH_HOME
   else process.env.DSH_HOME = ORIGINAL_HOME
@@ -169,7 +170,7 @@ test('回环回调成功：页面完成、persist 一次、token 请求无密钥
 
   assert.equal(persisted.length, 1)
   assert.equal(persisted[0].name, 'work')
-  assert.equal(persisted[0].cfg.oauthFlow, 'thunderbird')
+  assert.deepEqual(persisted[0].cfg, { user: cfg.user, clientId: TB_ID }, 'persist 显式拿到 user 与 clientId，不带代理等其余字段')
   assert.equal(persisted[0].cfg.user, cfg.user)
   assert.equal(persisted[0].doc.access_token, ACCESS)
 
@@ -258,7 +259,7 @@ test('token 端点错误映射：invalid_grant、AADSTS50011、AADSTS7000218，�
   const cases = [
     { body: { error: 'invalid_grant', error_description: 'AADSTS70008: The provided authorization code has expired.', error_codes: [70008] }, expect: /授权码已过期或已被使用，请重新登录/ },
     { body: { error: 'invalid_request', error_description: 'AADSTS50011: redirect mismatch', error_codes: [50011] }, expect: /AADSTS50011/ },
-    { body: { error: 'invalid_client', error_description: 'AADSTS7000218: client_assertion or client_secret required', error_codes: [7000218] }, expect: /客户端密钥[\s\S]*设备码/ },
+    { body: { error: 'invalid_client', error_description: 'AADSTS7000218: client_assertion or client_secret required', error_codes: [7000218] }, expect: /允许公共客户端流[\s\S]*设备码/ },
   ]
   for (const [index, item] of cases.entries()) {
     const { auth, persisted } = setup(t, { handler: () => json(item.body, 400) })
@@ -386,7 +387,8 @@ test('接线：start → 回环回调 → 令牌落盘 → oauth2StateOf 报 log
   const name = 'tb-wire'
   const account = { user: 'Owner@Contoso.com', oauthProvider: 'microsoft', oauthFlow: 'thunderbird', proxy: 'direct' }
   t.after(() => clearTokenFor(name))
-  const start = await startThunderbirdFlow(name, account)
+  const start = await startOAuthLogin(name, account)
+  assert.equal(start.flow, 'thunderbird')
   assert.equal(new URL(start.url).searchParams.get('client_id'), TB_ID)
   assert.deepEqual(oauth2StateOf(name, account.user, undefined, 'microsoft', undefined, 'thunderbird'), { state: 'pending' })
 
@@ -399,7 +401,7 @@ test('接线：start → 回环回调 → 令牌落盘 → oauth2StateOf 报 log
   assert.equal(calls[0].url, TB_TOKEN_URL)
   assert.ok(!calls[0].params.has('client_secret'))
 
-  assert.equal(pollThunderbirdFlow(name, account).status, 'ok')
+  assert.equal((await pollOAuthLogin(name, account)).status, 'ok')
   const entry = readTokenStore().accounts[name]
   assert.equal(entry.clientId, TB_ID)
   assert.equal(entry.user, account.user)
@@ -435,13 +437,13 @@ test('接线：token 端点报 AADSTS50011 时不落盘，poll 抛映射后的�
   const name = 'tb-wire-fail'
   const account = { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'thunderbird', proxy: 'direct' }
   t.after(() => clearTokenFor(name))
-  const start = await startThunderbirdFlow(name, account)
+  const start = await startOAuthLogin(name, account)
   const response = await realFetch(callback(start))
   const text = await response.text()
   assert.equal(response.status, 400)
   assert.match(text, /AADSTS50011/)
   assertNoSecrets(text)
-  assert.throws(() => pollThunderbirdFlow(name, account), /AADSTS50011/)
+  await assert.rejects(pollOAuthLogin(name, account), /AADSTS50011/)
   assert.deepEqual(readTokenStore().accounts, {})
   assert.equal(oauth2StateOf(name, account.user, undefined, 'microsoft', undefined, 'thunderbird').state, 'none')
 })

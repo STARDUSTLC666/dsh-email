@@ -44,26 +44,6 @@ export interface OAuth2TokenStore {
 /** The part of a resolved account this module needs. */
 export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>;
 export { THUNDERBIRD_OAUTH2_CLIENT_ID };
-export declare const startGoogleFlow: (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => Promise<{
-    url: string;
-    expiresIn: number;
-}>;
-export declare const pollGoogleFlow: (name: string, cfg: OAuth2AccountConfig) => {
-    status: "pending" | "ok";
-    user?: string;
-};
-export declare const startThunderbirdFlow: (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => Promise<{
-    url: string;
-    expiresIn: number;
-}>;
-export declare const pollThunderbirdFlow: (name: string, cfg: OAuth2AccountConfig) => {
-    status: "pending" | "ok";
-    user?: string;
-};
-export declare const submitThunderbirdCallback: (name: string, cfg: OAuth2AccountConfig, text: string) => Promise<{
-    ok: true;
-    message: string;
-}>;
 export declare const disposeOAuthFlows: () => void;
 export declare function cancelOAuthFlow(name: string): void;
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */
@@ -136,6 +116,41 @@ export type OAuth2PollResult = {
  * the browser; on success the token is persisted before this returns.
  */
 export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy'>): Promise<OAuth2PollResult>;
+/** How one account signs in: which of the three logins the settings page drives. */
+export type OAuthLoginFlow = 'device' | 'thunderbird' | 'google';
+export declare function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow;
+export interface OAuthLoginStart {
+    flow: OAuthLoginFlow;
+    /** The page the user opens: the device-code page or the authorization URL. */
+    url: string;
+    /** Device-code flow only: what the user types on that page. */
+    code?: string;
+    /** Seconds between two polls. */
+    interval: number;
+    /** Seconds until the login expires. */
+    expiresIn: number;
+}
+export type OAuthCallbackResult = {
+    ok: true;
+    flow: OAuthLoginFlow;
+    user: string;
+}
+/** `retryable`: an input problem; the login is still waiting for a callback. */
+ | {
+    ok: false;
+    message: string;
+    retryable: boolean;
+};
+/**
+ * Start the login `cfg` asks for. `current` re-reads the account; a browser
+ * login stores its token only while that still names the same sign-in
+ * method, so switching back to the device code mid-login voids the callback.
+ */
+export declare function startOAuthLogin(name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined): Promise<OAuthLoginStart>;
+/** One poll of whichever login `cfg` names. */
+export declare function pollOAuthLogin(name: string, cfg: OAuth2AccountConfig): Promise<OAuth2PollResult>;
+/** Finish a browser login from a callback address the user pasted back. */
+export declare function submitOAuthCallback(name: string, cfg: OAuth2AccountConfig, text: unknown): Promise<OAuthCallbackResult>;
 /**
  * A usable access token for one account: the cached one while more than two
  * minutes of its life are left, otherwise a refresh. Concurrent callers share a

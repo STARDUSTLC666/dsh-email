@@ -208,7 +208,7 @@ Security & privacy guarantees:
 | `accounts` | — | Named account map; account-level fields override top-level shorthand |
 | `accountsYaml` | — | YAML text of the account map, written by the settings-page card editor; overrides `accounts` when non-empty |
 | `clientId` | built-in community app (below) | Application (client) ID for OAuth2 accounts: empty uses the plugin's built-in public client, a value overrides it (account-level also overrides the top-level shorthand) |
-| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (device code, with the bundled or your own app), `thunderbird` (Thunderbird-compatible browser authorization using Mozilla's client ID; for enterprise tenants that only allow allow-listed mail apps) |
+| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (device code, with the bundled or your own app), `thunderbird` (Thunderbird-compatible browser authorization using Mozilla's client ID; for tenants that only let users consent to apps from verified publishers or apps an administrator approved in advance) |
 | `authKind` | derived from provider | Authentication method override: `oauth2` / `password`. When omitted, derived from provider and IMAP host; hybrid or on-premises tenants that still accept app passwords for Exchange Online can pin `password`. The card's "Authentication method" selector writes this key |
 | `serverPresets` | — | YAML text of custom provider presets (key = preset name, value has optional `label` + `imap`/`smtp`); endpoints only, no credentials. The settings-page dropdown lists preset names and pre-fills endpoints into account cards; editing a preset does not reconnect established connections |
 | `defaultAccount` | auto (single account) | Account used when the `account` argument is omitted (required for multi-account) |
@@ -280,9 +280,9 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 - The token is bound to the application ID that issued it: changing `clientId` is treated as "switched apps" and requires re-login (this is intentional — it prevents using the old app's credentials against the new one). The bundled app is shared by every account that names none: a future release that replaces it with the project's own registration will ask those accounts to sign in once more.
 - If your tenant is hybrid or on-premises and SMTP AUTH is still enabled, app passwords work: select "Password / authorization code" in the card's "Authentication method" selector — no OAuth2 needed.
 
-### Thunderbird-compatible mode (tenants that only allow allow-listed apps)
+### Thunderbird-compatible mode (tenants that only allow consent to approved apps)
 
-**When to use it**: some Microsoft 365 tenants set their third-party mail-client policy to "only allow mail apps on Microsoft's allow list" and have not admitted third-party apps. In that case the plugin's bundled community app (or your own unapproved registration) is refused at sign-in. The Thunderbird application is already admitted in most tenants, so this mode usually gets through.
+**When to use it**: some tenants only let users consent to applications from verified publishers or applications an administrator approved in advance; Thunderbird is often already approved in such tenants. There the plugin's bundled community app (or your own unapproved registration) is refused, while Thunderbird-compatible mode may get through.
 
 **How to enable it**:
 
@@ -301,16 +301,26 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 **What it does**:
 
 1. The plugin uses Mozilla's public client ID registered for Thunderbird, `9e5f94bc-e8a4-4e73-b8be-63364c29d753`.
-2. When you sign in, the system browser opens the Microsoft consent page, which names the application **Thunderbird**.
-3. After you authorize, the browser redirects to `http://127.0.0.1:<random port>` on this machine; the plugin receives the callback locally and exchanges it for an access token and a refresh token.
+2. When you sign in, the panel shows a Microsoft authorization link (the plugin does not open a browser for you); open it in a browser and sign in. The consent page names the application **Thunderbird**.
+3. After you authorize, the browser redirects to `http://127.0.0.1:<random port>`. When the browser runs on the same machine as DSH, the plugin receives the callback locally, exchanges it for an access token and a refresh token, and the panel updates by itself. If the browser runs on another machine, see "When the browser is not on the DSH machine" below.
 4. The tokens are stored in the existing `oauth2-tokens.json`. IMAP and SMTP share them, and they renew automatically through the refresh token when they expire.
 
 **Differences from device-code mode**:
 
-- **Sign-in happens in the local browser, which must reach Microsoft directly**: the browser has to be able to open `login.microsoftonline.com`. An account `proxy` applies only to the plugin's own connections, **not to the browser**; if you can only reach the internet through a proxy, the browser itself must be able to load the Microsoft sign-in page.
+- **Sign-in happens in a browser, which must reach Microsoft directly**: the browser has to be able to open `login.microsoftonline.com`. An account `proxy` applies only to the plugin's own connections, **not to the browser**; if you can only reach the internet through a proxy, the browser itself must be able to load the Microsoft sign-in page.
 - **The tenant audit log shows Thunderbird**: on the consent page and in the tenant's audit logs, this sign-in is attributed to Thunderbird rather than to the plugin or a community app.
-- **One extra browser redirect on first sign-in**: the first authorization involves a browser redirect; afterwards, as in device-code mode, the refresh token renews access automatically.
 - **Changing the sign-in method or `clientId` requires signing in again**: the token is bound to the application ID. Switching `oauthFlow`, or changing `clientId`, requires one new sign-in.
+
+#### When the browser is not on the DSH machine
+
+The redirect `http://127.0.0.1:<port>` points at **the machine running the browser**. When DSH runs on a server or another computer, the browser shows a "can't connect" / "connection refused" page after you authorize — that is expected; the authorization code is already in the address bar:
+
+1. Copy the **full address** from the browser's address bar (like `http://127.0.0.1:53682/?code=…&state=…`).
+2. Back in DSH settings, paste it into the sign-in panel and click "Submit callback address".
+3. The plugin checks the `state` in the address to confirm it belongs to this sign-in (host, port and http/https are not compared, so a rewrite to `https://localhost` still works), then exchanges the code on this machine. A wrong address, a mismatched `state` or a missing code is reported in the panel while the sign-in keeps waiting, so you can paste again.
+4. A sign-in stays valid for 10 minutes; after that, start it again.
+
+The address contains a one-time authorization code. It is bound by PKCE (only the DSH that started this sign-in can redeem it), but do not share it or paste it anywhere else.
 
 **Known limitation**: the plugin does not check whether the account signed in within the browser is the address entered on the card (device-code mode does not check this either). If the browser signs in to a different account, the mismatch fails at the IMAP login stage.
 
@@ -326,11 +336,11 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 1. First confirm that your organisation has not specifically blocked Thunderbird. An administrator can review enterprise applications and consent policies in Entra.
 2. Some tenants require an administrator to grant consent (admin consent) for the application; only an administrator can do that.
 3. Confirm that the account signed in within the browser is the address entered on the card.
-4. If it still doesn't work, fall back to your own approved Entra application ID: set `oauthFlow` back to `device` (or omit it) and supply the administrator-approved `clientId`. **Why device code rather than keeping the browser sign-in**: your own application may not have the public-client flow enabled, in which case the loopback sign-in fails with `AADSTS7000218` (the app requires a client secret), whereas device-code mode works for such applications.
+4. If it still doesn't work, fall back to your own approved Entra application ID: set `oauthFlow` back to `device` (or omit it) and supply the administrator-approved `clientId`. That application must have "Allow public client flows" enabled under Authentication — the device-code flow depends on exactly that, otherwise it fails with `AADSTS7000218`. To use your own application with the browser sign-in instead (`oauthFlow: thunderbird` plus your `clientId`), also register the redirect URI `http://localhost` for the "Mobile and desktop applications" platform, otherwise it fails with `AADSTS50011`.
 
 ## Known limitations
 
-- **OAuth2 covers Outlook / Exchange Online only, and works out of the box (your own app ID optional)**: device-code login supports both IMAP and SMTP and defaults to the bundled community application (see "Outlook OAuth2" above), so no registration is needed to sign in; if your organisation refuses third-party apps, paste your own `clientId` into the card to override it. Other environments that mandate OAuth (e.g. Google Workspace) remain unusable; use the provider's app-specific password / authorization code instead.
+- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application or your own public client; Gmail needs your own Google Desktop app client, see the new-features guide. Existing app-password accounts remain compatible; whether they work depends on the account's policy.
 - **Search match counts**. With `searchSource: "server"`, `count` is the server's candidate count. Every displayed message is verified against its envelope. `hasMore: true` confirms a match beyond the page. `hasMore: false` means all candidates were checked. The field is omitted if verification reached its limit before finding another match. The body fallback checks up to `bodySearchLimit` recent messages and reports its coverage in `bodyScan`.
 - **Body search**: the server side only searches subject / from / to / cc. Most servers (e.g. QQ) have unreliable IMAP `TEXT` / `HEADER` search, so with no results it falls back to a body scan of the most recent `bodySearchLimit` messages (slower; disable with `bodySearchFallback`).
 - **Attachments**: inline images aren't downloadable separately yet; a failed attachment match errors instead of downloading the wrong file (safe default).

@@ -129,7 +129,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             // 信封里的 value 才是契约体；平铺时就整个 body 当契约体（value 缺失即此情形）。
             const inner = body.value !== null && body.value !== undefined && typeof body.value === "object" ? body.value : body;
             if (body.ok === false) {
-                return { ok: false, message: oauthErrorMessage(body) || oauthErrorMessage(inner) || t("oauth.loginFailed") };
+                // retryable：粘贴回调时的输入类错误（地址不对、state 不匹配、缺 code），登录仍在等待。
+                return { ok: false, message: oauthErrorMessage(body) || oauthErrorMessage(inner) || t("oauth.loginFailed"), retryable: body.retryable === true || inner.retryable === true };
             }
             // 契约体自己也可能说 ok:false（contract 的 { ok:false, message } 形态），它的字段优先。
             return Object.assign({ ok: true }, inner);
@@ -4328,11 +4329,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 hasAuthPassword: !draft.clearCredentials && live !== null && live.hasAuthPassword === true,
                 defaultClientId: sameProvider && typeof live.oauthDefaultClientId === "string"
                     ? live.oauthDefaultClientId : String(draft.defaultClientId || ""),
-                // 和 defaultClientId 同规矩：快照才是当前事实。草稿只在 listKey 变化时重建，
-                // 保存后重拉的快照里登录方式已经落盘，这里现查 live，草稿值只在未保存时兜底。
-                oauthFlow: sameProvider && live && live.oauthFlow === "thunderbird"
-                    ? "thunderbird"
-                    : (draft.oauthFlow === "thunderbird" ? "thunderbird" : ""),
+                // 用户在本编辑器里改过登录方式（oauthFlowDirty）时草稿优先：那是还没落盘或刚落盘
+                // 的选择，快照可能还是旧值，先看快照会让下拉先跳回去。没改过时快照才是当前事实
+                // （草稿只在 listKey 变化时重建）。
+                oauthFlow: draft.oauthFlowDirty === true || !(sameProvider && live)
+                    ? (draft.oauthFlow === "thunderbird" ? "thunderbird" : "")
+                    : (live.oauthFlow === "thunderbird" ? "thunderbird" : ""),
             };
         }
         /**
@@ -4363,10 +4365,13 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          */
         function OauthLoginPanel(props) {
             // 浏览器在另一台机器时，127.0.0.1 的回调打不到这里；地址栏里还留着 code，
-            // 所以 pending 面板给一个粘贴口。不受控输入：内容只在这一刻有用。
-            const callbackRef = React.useRef(null);
+            // 所以浏览器类登录的 pending 面板给一个粘贴口。内容只在这一刻有用，不进草稿。
+            const [callbackText, setCallbackText] = React.useState("");
             const draft = props.draft || {};
             const session = props.session || null;
+            // 换了一次登录（新的授权地址）就清空上一次粘贴的内容。
+            const sessionUrl = session && session.state === "pending" ? String(session.url || "") : "";
+            React.useEffect(() => { setCallbackText(""); }, [sessionUrl]);
             const view = props.view || { oauthState: "none", oauthUser: "" };
             const state = oauthLoginState(draft, session, view);
             const disabled = props.disabled === true;
@@ -4374,7 +4379,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const google = draft.provider === 'gmail' || draft.oauthProvider === 'google';
             // TB 兼容模式和 Google 一样走浏览器授权、没有设备码：pending 与登录按钮的文案按
             // 「是不是浏览器流程」分支，而不是只看是不是 Google。
-            const flow = view && view.oauthFlow === "thunderbird" ? "thunderbird" : (draft.oauthFlow === "thunderbird" ? "thunderbird" : "");
+            const flow = view && typeof view.oauthFlow === "string" ? view.oauthFlow : (draft.oauthFlow === "thunderbird" ? "thunderbird" : "");
             const browserFlow = google || flow === "thunderbird";
             // 「用哪个应用登录」是账号自己的配置项，面板是用户唯一的常规入口。它不是机密
             // （公共客户端 ID 每次都随请求发出），因此可以直接回填、直接编辑。留空不是
@@ -4413,38 +4418,51 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     h("option", { key: "thunderbird", value: "thunderbird" }, dt('Thunderbird 兼容（浏览器登录）','Thunderbird-compatible (browser sign-in)')),
                 ])),
                 flow === "thunderbird"
-                    ? h("div", { className: "dshe-hint" }, dt('借用 Thunderbird 公开的客户端 ID 走浏览器授权：适用于只放行白名单邮件应用的企业租户，同意页会显示 Thunderbird。切换后需要重新登录。','Uses Thunderbird’s public client ID with a browser-based sign-in; for tenants that only allow allow-listed mail apps. The consent screen shows Thunderbird. Sign in again after switching.'))
+                    ? h("div", { className: "dshe-hint" }, dt('借用 Thunderbird 公开的客户端 ID 走浏览器授权：部分租户限制用户只能同意已验证发布者或管理员预先批准的应用，Thunderbird 往往已在这类租户中获批。同意页会显示 Thunderbird。切换后需要重新登录。','Uses Thunderbird’s public client ID with a browser-based sign-in. Some tenants only let users consent to apps from verified publishers or apps an administrator approved in advance; Thunderbird is often already approved there. The consent screen shows Thunderbird. Sign in again after switching.'))
                     : null,
             ]);
             if (state === "pending") {
                 const url = String(session.url || "");
                 const code = String(session.code || "");
                 const seconds = oauthIntervalSeconds(session);
+                // 粘贴口只给浏览器回环类登录（Thunderbird 兼容 / Google）；设备码没有回调地址。
+                // 后端在 oauthLogin 里报了 flow 就以它为准，老后端没报时按「浏览器流程且没有设备码」判。
+                const loopback = session.flow === "thunderbird" || session.flow === "google"
+                    || (session.flow === undefined && browserFlow && code === "");
+                const submitting = session.submitting === true;
+                const pasted = callbackText.trim();
                 return h("div", { className: "dshe-oauth" }, [
-                    h("div", { className: "dshe-oauth-head" }, google
-                        ? dt('打开 Google 授权页，完成后此处会自动显示登录状态。','Open Google authorization; this panel updates after sign-in.')
-                        : browserFlow
-                            ? dt('在微软授权页完成登录（页面显示 Thunderbird）。此处会自动更新；浏览器没有弹出就点下面的链接。','Complete the sign-in in the Microsoft page (it names Thunderbird). This panel updates automatically; open the link below if no browser opened.')
-                            : t("oauth.pendingHint")),
+                    h("div", { className: "dshe-oauth-head" }, loopback
+                        ? (google
+                            ? dt('点下面的链接在浏览器中完成 Google 登录。浏览器和 DSH 在同一台机器时，此处会自动更新。', 'Open the link below and finish the Google sign-in in your browser. When the browser runs on the same machine as DSH, this panel updates by itself.')
+                            : dt('点下面的链接在浏览器中完成登录（授权页会显示 Thunderbird）。浏览器和 DSH 在同一台机器时，此处会自动更新。', 'Open the link below and finish the sign-in in your browser (the consent page names Thunderbird). When the browser runs on the same machine as DSH, this panel updates by itself.'))
+                        : t("oauth.pendingHint")),
                     url === ""
                         ? h("div", { className: "dshe-oauth-url" }, t("oauth.noUrl"))
                         : h("div", { className: "dshe-oauth-url" }, h("a", { href: url, target: "_blank", rel: "noreferrer" }, url)),
                     code === "" ? null : h("div", { className: "dshe-oauth-code" }, code),
-                    h("div", { className: "dshe-oauth-callback" }, [
+                    loopback ? h("div", { className: "dshe-hint" }, dt('浏览器在另一台机器上时，授权后页面会显示无法连接 127.0.0.1，这是正常的；复制地址栏完整地址粘贴到下面。', 'If the browser runs on another machine, the page will fail to reach 127.0.0.1 after you authorize — that is expected. Copy the full address from its address bar and paste it below.')) : null,
+                    loopback ? h("div", { className: "dshe-oauth-callback" }, [
                         h("input", {
                             type: "text",
                             className: "dshe-input",
-                            ref: callbackRef,
-                            disabled: disabled,
-                            placeholder: dt('浏览器没有自动返回？把地址栏整条地址粘贴到这里', 'Browser did not return automatically? Paste the full address from its address bar'),
+                            value: callbackText,
+                            disabled: disabled || submitting,
+                            spellcheck: "false",
+                            autoComplete: "off",
+                            placeholder: dt('粘贴授权后地址栏里的完整地址', 'Paste the full address from the address bar after authorizing'),
+                            onChange: (e) => setCallbackText(e.target.value),
                         }),
                         h("button", {
                             type: "button",
                             className: "dshe-btn",
-                            disabled: disabled,
-                            onClick: () => { if (props.onSubmitCallback) props.onSubmitCallback(callbackRef.current ? callbackRef.current.value : ""); },
-                        }, dt('提交回调地址', 'Submit callback address')),
-                    ]),
+                            disabled: disabled || submitting || pasted === "",
+                            onClick: () => { if (props.onSubmitCallback && pasted !== "" && !submitting) props.onSubmitCallback(pasted); },
+                        }, submitting ? dt('正在提交…', 'Submitting…') : dt('提交回调地址', 'Submit callback address')),
+                    ]) : null,
+                    loopback && typeof session.hint === "string" && session.hint !== ""
+                        ? h("div", { className: "dshe-alert warn" }, emailError(session.hint))
+                        : null,
                     h("div", { className: "dshe-oauth-wait" }, t("oauth.polling", {
                         seconds,
                         minutes: Math.max(1, Math.round(oauthExpiresSeconds(session) / 60)),
@@ -4644,35 +4662,71 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     return next;
                 });
             };
+            /** 只清掉 OAuth 动作自己挂上的状态行（带 oauth 标记），不碰测试连接等别的状态。 */
+            const clearOauthRowStatus = (name) => {
+                setRowStatus((cur) => {
+                    if (!cur[name] || cur[name].oauth !== true)
+                        return cur;
+                    const next = Object.assign({}, cur);
+                    delete next[name];
+                    return next;
+                });
+            };
             const cancelOauth = (name) => {
                 bumpOauth(name);
                 setOauthOf(name, null);
+                clearOauthRowStatus(name);
                 void apiOauth('oauthCancel',{account:name}).catch(()=>{});
             };
-            /** 手动回填：把浏览器地址栏里的回调地址交给后端，走与自动回调同一条校验路径。 */
+            /** 只改仍在等待的同一会话：取消/重启/成功后的晚到结果不会把它复活。 */
+            const patchPendingOauth = (name, seq, patch) => {
+                setOauth((cur) => {
+                    if (seq !== oauthCurrent(name) || !cur[name] || cur[name].state !== "pending")
+                        return cur;
+                    return Object.assign({}, cur, { [name]: Object.assign({}, cur[name], patch) });
+                });
+            };
+            /**
+             * 手动回填：把浏览器地址栏里的回调地址交给后端，走与自动回调同一条校验路径。
+             * 提交不换会话序号：轮询照常进行；同一账号同时只允许一次提交。输入类错误
+             * （retryable）就地提示、保持 pending，只有终态错误才切到错误面板。
+             */
+            const submittingRef = React.useRef({});
             const submitOauthCallback = async (name, text) => {
                 const callback = String(text || "").trim();
-                if (callback === "")
+                if (callback === "" || submittingRef.current[name] === true)
                     return;
-                const seq = bumpOauth(name);
-                setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", text: dt("正在提交回调…", "Submitting callback…") } }));
+                const seq = oauthCurrent(name);
+                submittingRef.current[name] = true;
+                patchPendingOauth(name, seq, { submitting: true, hint: "" });
+                setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", oauth: true, text: dt("正在提交回调…", "Submitting callback…") } }));
                 try {
-                    const body = await apiOauth("oauthSubmit", { account: name, callback });
+                    let body;
+                    try {
+                        body = await apiOauth("oauthSubmit", { account: name, callback });
+                    }
+                    catch (e) {
+                        // 到 DSH 的请求本身失败：登录未必结束，留在等待态让轮询说话。
+                        body = { ok: false, message: emailError(e), retryable: true };
+                    }
+                    clearOauthRowStatus(name);
                     if (seq !== oauthCurrent(name))
                         return;
-                    setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
-                    if (!body.ok) {
-                        setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                    if (body.ok) {
+                        bumpOauth(name);
+                        setOauthOf(name, null);
+                        await finishOauth(name, String(body.user === undefined || body.user === null ? "" : body.user));
                         return;
                     }
-                    setOauthOf(name, null);
-                    await finishOauth(name, "");
-                }
-                catch (e) {
-                    if (seq !== oauthCurrent(name))
+                    if (body.retryable === true) {
+                        patchPendingOauth(name, seq, { submitting: false, hint: oauthErrorMessage(body, t("oauth.loginFailed")) });
                         return;
-                    setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
-                    setOauthOf(name, { state: "error", message: emailError(e) });
+                    }
+                    bumpOauth(name);
+                    setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                }
+                finally {
+                    submittingRef.current[name] = false;
                 }
             };
             /**
@@ -4694,7 +4748,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 if (draft === undefined)
                     return;
                 const seq = bumpOauth(name);
-                setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", text: t("oauth.requestingCode") } }));
+                setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", oauth: true, text: t("oauth.requestingCode") } }));
                 setOauthOf(name, { state: "starting" });
                 await ensureSaved();
                 if (seq !== oauthCurrent(name))
@@ -4712,6 +4766,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     if (body.status === "pending") {
                         setOauthOf(name, {
                             state: "pending",
+                            // device | thunderbird | google：决定面板给不给粘贴回调的入口。
+                            flow: typeof body.flow === "string" ? body.flow : undefined,
                             url: String(body.url === undefined || body.url === null ? "" : body.url),
                             code: String(body.code === undefined || body.code === null ? "" : body.code),
                             // 后端给的是 interval（秒）与 expiresIn（秒）；契约文本里叫 expires_in。
@@ -5354,7 +5410,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onStart: () => startOauth(name),
                                         onCancel: () => cancelOauth(name),
                                         onClientId: (v) => patchDraft(name, { clientId: v }),
-                                        onOauthFlow: (v) => patchDraft(name, { oauthFlow: v }),
+                                        onOauthFlow: (v) => patchDraft(name, { oauthFlow: v, oauthFlowDirty: true }),
                                         onSubmitCallback: (text) => submitOauthCallback(name, text),
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),

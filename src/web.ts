@@ -26,10 +26,10 @@ import {
   clearTokenFor,
   getFreshAccessToken,
   oauth2StateOf,
-  pollDeviceFlow,
-  startDeviceFlow,
-  startGoogleFlow, pollGoogleFlow,
-  startThunderbirdFlow, pollThunderbirdFlow, submitThunderbirdCallback,
+  oauthLoginFlowOf,
+  pollOAuthLogin,
+  startOAuthLogin,
+  submitOAuthCallback,
   THUNDERBIRD_OAUTH2_CLIENT_ID,
   cancelOAuthFlow,
   type OAuth2State,
@@ -233,8 +233,9 @@ export interface AccountCardInput {
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
   /**
-   * 登录方式，三态契约：undefined = 本卡片没提供（保留已存的 oauthFlow 键），
-   * '' 或 'device' = 回到默认的设备码登录（删掉该键），'thunderbird' = 写入。
+   * Sign-in method, three states: undefined = this card says nothing (the
+   * stored oauthFlow key is kept), '' or 'device' = back to the default
+   * device-code login (the key is removed), 'thunderbird' = written.
    */
   oauthFlow?: string
   /**
@@ -1276,6 +1277,7 @@ export class EmailSettingsBackend {
     // one of them is a legal choice rather than an unknown provider.
     validateSettingsValue(value, presetNamesIn(value?.serverPresets ?? this.scope.get()?.serverPresets))
     const before = accountNamesOf(this.scope.get() as EmailSettingsValue)
+    const signInBefore = this.signInIdentities()
     if (this.scope.config) {
       // The card editor takes ownership of legacy shorthand/maps. Clear only
       // the superseded account storage, so removing the last card cannot
@@ -1317,7 +1319,41 @@ export class EmailSettingsBackend {
         if (!after.has(name)) clearTokenFor(name)
       }
     }
+    // A login started under one sign-in method, application or issuer must not
+    // land after the account moved to another: its token would overwrite the
+    // credential of the method the account now uses.
+    const signInAfter = this.signInIdentities()
+    for (const [name, identity] of signInBefore) {
+      if (signInAfter.get(name) !== identity) cancelOAuthFlow(name)
+    }
     return this.snapshot()
+  }
+
+  /**
+   * What each stored account signs in with (auth kind, issuer, method, client
+   * id, mailbox). An account that does not resolve gets a marker of its own,
+   * so becoming unresolvable also counts as a change.
+   */
+  private signInIdentities(): Map<string, string> {
+    const identities = new Map<string, string>()
+    const config = this.effectiveStored()
+    let names: string[]
+    try {
+      names = [...resolveEmailSettings(config).accounts.keys()]
+    } catch {
+      names = [...(accountNamesOf(this.scope.get() as EmailSettingsValue) ?? [])]
+    }
+    for (const name of names) {
+      try {
+        const cfg = resolveEmailSettings(config, name).accounts.get(name)
+        identities.set(name, cfg === undefined
+          ? 'missing'
+          : JSON.stringify([cfg.authKind, cfg.oauthProvider ?? '', cfg.oauthFlow ?? 'device', cfg.clientId ?? '', cfg.user.trim().toLowerCase()]))
+      } catch {
+        identities.set(name, 'unresolved')
+      }
+    }
+    return identities
   }
 
   async saveRecipientRules(text: string, expectedRevision: number) {
@@ -1422,41 +1458,50 @@ export class EmailSettingsBackend {
     if (cfg.authKind !== 'oauth2') {
       // The card only offers the login button on an OAuth2 account; reaching
       // here means the page is stale or the provider was just changed.
-      throw new Error('账号 "' + wanted + '" 未选择 OAuth2 登录 / Select OAuth2 authentication first')
+      throw new Error('账号 "' + wanted + '" 未选择 OAuth2 登录，请先把认证方式切换为 OAuth2')
     }
     return { name: wanted, cfg }
   }
 
+  /** The live configuration of one OAuth2 account, or undefined once it is gone or no longer OAuth2. */
+  private oauthCurrent(account: string): () => ResolvedEmailConfig | undefined {
+    return () => {
+      try {
+        return this.oauthAccount(account, 'oauthLogin').cfg
+      } catch {
+        return undefined
+      }
+    }
+  }
+
   /**
-   * Start (or report) the device-code login for one OAuth2 account.
+   * Start (or report) the login of one OAuth2 account: the Microsoft device
+   * code, the Thunderbird-compatible Microsoft browser login or the Google
+   * browser login, whichever the account is configured for (`flow`).
    *
    * An account that already holds a token answers `already` — the card shows
-   * 「已登录」and there is no second code to hand out. Otherwise the authority's
-   * device code is returned verbatim: url = verification_uri, code = user_code,
-   * and both interval and expires_in in seconds, which is the unit the page
-   * schedules its polling with.
+   * 「已登录」and there is nothing to hand out. Otherwise `url` is the page to
+   * open (the device-code page, or the authorization URL of a browser login),
+   * `code` the device code to type there (device code only), and both
+   * interval and expires_in are in seconds, the unit the page schedules its
+   * polling with.
    */
-  async oauthLogin(name: unknown,force=false): Promise<Record<string, unknown>> {
+  async oauthLogin(name: unknown, force = false): Promise<Record<string, unknown>> {
     try {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthLogin')
       // Same verdict the card renders: a token belonging to a different
       // address is not a login for this account, so it starts a fresh flow.
-      const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '',cfg.oauthProvider,cfg.clientSecret,cfg.oauthFlow)
-      if (state.state === 'logged-in'&&!force) return { ok: true, status: 'already' }
-      if (cfg.oauthProvider === 'google') {
-        const start = await startGoogleFlow(account,cfg,()=>{try{return this.oauthAccount(account,'Google sign-in').cfg}catch{return undefined}})
-        return {ok:true,status:'pending',provider:'google',url:start.url,interval:2,expires_in:start.expiresIn}
-      }
-      if (cfg.oauthFlow === 'thunderbird') {
-        const start = await startThunderbirdFlow(account, cfg, () => { try { return this.oauthAccount(account, 'Thunderbird sign-in').cfg } catch { return undefined } })
-        return { ok: true, status: 'pending', provider: 'microsoft', url: start.url, interval: 2, expires_in: start.expiresIn }
-      }
-      const start = await startDeviceFlow(account, cfg)
+      const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '', cfg.oauthProvider, cfg.clientSecret, cfg.oauthFlow)
+      if (state.state === 'logged-in' && !force) return { ok: true, status: 'already', flow: oauthLoginFlowOf(cfg) }
+      const start = await startOAuthLogin(account, cfg, this.oauthCurrent(account))
       return {
         ok: true,
         status: 'pending',
+        flow: start.flow,
+        // The browser logins also name their issuer; the device-code answer keeps its frozen fields.
+        ...(start.flow !== 'device' ? { provider: start.flow === 'google' ? 'google' : 'microsoft' } : {}),
         url: start.url,
-        code: start.code,
+        ...(start.code !== undefined ? { code: start.code } : {}),
         interval: start.interval,
         expires_in: start.expiresIn,
       }
@@ -1466,18 +1511,16 @@ export class EmailSettingsBackend {
   }
 
   /**
-   * One poll of an in-flight device-code login.
+   * One poll of an in-flight login.
    *
-   * `authorization_pending` is the ordinary answer for as long as the user has
-   * not finished in the browser, so it is reported as a state rather than an
-   * error: only a refused or expired flow comes back as ok:false.
+   * `pending` is the ordinary answer for as long as the user has not finished
+   * in the browser, so it is reported as a state rather than an error: only a
+   * refused or expired flow comes back as ok:false.
    */
   async oauthPoll(name: unknown): Promise<Record<string, unknown>> {
     try {
-      const { name: account,cfg } = this.oauthAccount(name, 'oauthPoll')
-      const result = cfg.oauthProvider === 'google'
-        ? pollGoogleFlow(account,cfg)
-        : cfg.oauthFlow === 'thunderbird' ? pollThunderbirdFlow(account, cfg) : await pollDeviceFlow(account, cfg)
+      const { name: account, cfg } = this.oauthAccount(name, 'oauthPoll')
+      const result = await pollOAuthLogin(account, cfg)
       if (result.status === 'pending') return { ok: true, status: 'pending' }
       return { ok: true, status: 'ok', user: result.user }
     } catch (error) {
@@ -1488,22 +1531,25 @@ export class EmailSettingsBackend {
   }
 
   /**
-   * Finish a Thunderbird login from a callback URL the user pasted back. The
-   * settings page offers this when the browser runs on another machine, where
-   * the `127.0.0.1` redirect cannot reach this process.
+   * Finish a browser login (Thunderbird-compatible or Google) from a callback
+   * address the user pasted back. The settings page offers this when the
+   * browser runs on another machine, where the `127.0.0.1` redirect cannot
+   * reach this process. `retryable` marks an input problem (wrong address,
+   * wrong state, no code): the login is still waiting and the page keeps it.
    */
   async oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>> {
     try {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthSubmit')
-      if (cfg.oauthFlow !== 'thunderbird') throw new Error('当前账号不是 Thunderbird 兼容登录')
-      const result = await submitThunderbirdCallback(account, cfg, typeof callback === 'string' ? callback : '')
-      return { ok: true, status: 'ok', message: result.message }
+      const result = await submitOAuthCallback(account, cfg, callback)
+      if (result.ok) return { ok: true, status: 'ok', flow: result.flow, user: result.user }
+      return { ok: false, message: safeSettingsMessage(new Error(result.message), '登录失败：请稍后重试'), retryable: result.retryable }
     } catch (error) {
-      return { ok: false, message: safeSettingsMessage(error, '登录失败：请稍后重试') }
+      return { ok: false, message: safeSettingsMessage(error, '登录失败：请稍后重试'), retryable: false }
     }
   }
 
-  responseJson(res: any, status: number, body: unknown) {    const bytes = Buffer.from(JSON.stringify(body))
+  responseJson(res: any, status: number, body: unknown) {
+    const bytes = Buffer.from(JSON.stringify(body))
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Content-Length', String(bytes.length))
     res.setHeader('Cache-Control', 'no-store')
@@ -1597,7 +1643,7 @@ export class EmailSettingsBackend {
         if(typeof body.account!=='string'||!body.account.trim())throw new Error('Account required')
         cancelOAuthFlow(body.account);this.responseJson(res,200,{ok:true})
       } else if (body?.action === 'oauthLogin' || body?.action === 'oauthPoll' || body?.action === 'oauthSubmit') {
-        // The two login actions answer with the flat object itself, not the
+        // The three login actions answer with the flat object itself, not the
         // { ok, value } envelope the other actions use: their whole meaning is
         // { ok, status }, and a failure is a flat { ok:false, message } rather
         // than the error envelope. The page reads them straight off the body.

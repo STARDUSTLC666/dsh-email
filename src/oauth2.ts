@@ -1,13 +1,15 @@
 /**
- * Outlook / Microsoft 365 OAuth2 authentication (device-code flow) for the
- * `outlook` provider.
+ * Outlook / Microsoft 365 and Gmail OAuth2 authentication.
  *
  * Microsoft retired basic (password) authentication for IMAP/SMTP on Exchange
- * Online, so an outlook account authenticates with an OAuth2 access token
- * instead of a password. This module owns three things and nothing else:
+ * Online, so an OAuth2 account authenticates with an access token instead of a
+ * password. This module is the one entry point for that:
  *
- *  1. the device-code login (`startDeviceFlow` / `pollDeviceFlow`), which is
- *     what the settings page drives with「登录」and「我已完成登录」;
+ *  1. the logins the settings page drives — `startOAuthLogin` /
+ *     `pollOAuthLogin` / `submitOAuthCallback` dispatch to the Microsoft
+ *     device-code flow (implemented here), the Thunderbird-compatible
+ *     Microsoft browser login (`thunderbird-oauth.ts`) or the Google browser
+ *     login (`google-oauth.ts`); both browser logins share `loopback-oauth.ts`;
  *  2. the on-disk token store (`~/.dsh/data/dsh-email/oauth2-tokens.json`,
  *     i.e. `$DSH_HOME/data/dsh-email/oauth2-tokens.json` when DSH_HOME is set);
  *  3. `getFreshAccessToken`, which hands the connection code a usable access
@@ -23,7 +25,7 @@ import { join } from 'node:path'
 import { clampInt, OUTLOOK_OAUTH2_CLIENT_ID, type OAuthFlow, type ResolvedEmailConfig } from './config.js'
 import { isLegacyOAuth2Document, OAuth2StorageError, readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
 import { GoogleOAuth } from './google-oauth.js'
-import { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID, type ThunderbirdAccount } from './thunderbird-oauth.js'
+import { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID } from './thunderbird-oauth.js'
 import { redactCredentials } from './credential-redaction.js'
 import { fetchWithProxy } from './proxy.js'
 
@@ -90,19 +92,14 @@ export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' 
 export { THUNDERBIRD_OAUTH2_CLIENT_ID }
 const google = new GoogleOAuth({ read: readTokenStore, write: writeTokenStore })
 // The Thunderbird browser login mints an ordinary Microsoft token: it lands in
-// the same store, bound to the Thunderbird client id, and refreshes like any
-// device-code token afterwards.
+// the same store, bound to the client id the login hands over, and refreshes
+// like any device-code token afterwards.
 const thunderbird = new ThunderbirdOAuth({
-  persist: (name, cfg, doc) => storeToken(name, cfg as OAuth2AccountConfig, doc, ''),
+  persist: (name, login, doc) => storeToken(name, login, doc, ''),
   mapTokenFailure: (payload, status) => classifyOAuthFailure(payload, status).message,
 })
-export const startGoogleFlow = (name:string,cfg:OAuth2AccountConfig,current?:()=>OAuth2AccountConfig|undefined)=>google.start(name,cfg,current)
-export const pollGoogleFlow = (name:string,cfg:OAuth2AccountConfig)=>google.poll(name,cfg)
-export const startThunderbirdFlow = (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => thunderbird.start(name, cfg as ThunderbirdAccount, current as (() => ThunderbirdAccount | undefined) | undefined)
-export const pollThunderbirdFlow = (name: string, cfg: OAuth2AccountConfig) => thunderbird.poll(name, cfg as ThunderbirdAccount)
-export const submitThunderbirdCallback = (name: string, cfg: OAuth2AccountConfig, text: string) => thunderbird.submitCallback(name, cfg as ThunderbirdAccount, text)
-export const disposeOAuthFlows = ()=>{ google.dispose(); thunderbird.dispose() }
-export function cancelOAuthFlow(name:string):void { google.cancel(name);thunderbird.cancel(name);pending.delete(name) }
+export const disposeOAuthFlows = () => { google.dispose(); thunderbird.dispose() }
+export function cancelOAuthFlow(name: string): void { google.cancel(name); thunderbird.cancel(name); pending.delete(name) }
 
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */
 export class OAuth2Error extends Error {
@@ -305,23 +302,19 @@ export function oauth2StateOf(name: string, configuredUser?: string, configuredC
   if (entry !== undefined && entry.provider !== 'google') {
     const wanted = (configuredUser ?? '').trim()
     const hasToken = entry.user !== '' && wanted !== '' && entry.user.toLowerCase() !== wanted.toLowerCase()
-    // An account that names no client id is not pinned to one: tokens minted by
-    // any application count, which is what keeps hand-written stores and the
-    // health check working.
+    // An account that names no client id accepts a token from any application
+    // except Thunderbird's, whose tokens belong to the Thunderbird login alone
+    // (and that login accepts nothing else).
     const expectedClientId = configuredClientId === undefined
       ? (flow === 'thunderbird' ? THUNDERBIRD_OAUTH2_CLIENT_ID : undefined)
       : clientIdOf({ clientId: configuredClientId, user: configuredUser ?? '', oauthFlow: flow })
-    // The Thunderbird registration is the one application "any application"
-    // does not cover: a token it minted belongs to that flow alone, so it must
-    // neither be reported as a device-code login (here) nor the other way round
-    // (the `expectedClientId` branch above).
     const clientMatches = expectedClientId === undefined
       ? entry.clientId !== THUNDERBIRD_OAUTH2_CLIENT_ID
       : entry.clientId === expectedClientId
     if (!hasToken && clientMatches) return { state: 'logged-in', ...(entry.user !== '' ? { user: entry.user } : {}) }
   }
   if (flow === 'thunderbird') {
-    return thunderbird.flowState(name, { user: configuredUser ?? '', clientId: configuredClientId, oauthFlow: 'thunderbird' }) === 'pending'
+    return thunderbird.flowState(name, { user: configuredUser ?? '', clientId: configuredClientId }) === 'pending'
       ? { state: 'pending' }
       : { state: 'none' }
   }
@@ -380,7 +373,8 @@ function expiresInMs(payload: Record<string, unknown>): number {
   return Math.max(0, Math.trunc(seconds)) * 1000
 }
 
-function storeToken(name: string, cfg: OAuth2AccountConfig, payload: Record<string, unknown>, fallbackRefresh: string): string {
+/** Persist one token response under the exact identity (`user`, `clientId`) it was minted for. */
+function storeToken(name: string, login: { user: string; clientId: string }, payload: Record<string, unknown>, fallbackRefresh: string): string {
   const accessToken = typeof payload.access_token === 'string' ? payload.access_token : ''
   const refreshToken = typeof payload.refresh_token === 'string' && payload.refresh_token !== ''
     ? payload.refresh_token
@@ -390,8 +384,8 @@ function storeToken(name: string, cfg: OAuth2AccountConfig, payload: Record<stri
   }
   const store = readTokenStore()
   store.accounts[name] = {
-    user: (cfg.user ?? '').trim(),
-    clientId: clientIdOf(cfg),
+    user: (login.user ?? '').trim(),
+    clientId: login.clientId,
     refreshToken,
     accessToken,
     expiresAt: Date.now() + expiresInMs(payload),
@@ -466,7 +460,7 @@ export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfi
     device_code: flow.deviceCode,
   }, cfg !== undefined ? cfg.proxy : flow.proxy)
   const doc = (payload !== null && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
-  if (pending.get(name) !== flow) throw new OAuth2Error('登录已取消或被替换，请重新登录 / Sign-in cancelled or replaced')
+  if (pending.get(name) !== flow) throw new OAuth2Error('登录已取消或被替换，请重新登录')
   if (status === 200 && typeof doc.access_token === 'string') {
     pending.delete(name)
     storeToken(name, { user: flow.user, clientId: flow.clientId }, doc, '')
@@ -479,6 +473,71 @@ export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfi
   }
   pending.delete(name)
   throw new OAuth2Error(verdict.message)
+}
+
+// --- login dispatch --------------------------------------------------------------
+
+/** How one account signs in: which of the three logins the settings page drives. */
+export type OAuthLoginFlow = 'device' | 'thunderbird' | 'google'
+
+export function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow {
+  if (cfg.oauthProvider === 'google') return 'google'
+  return cfg.oauthFlow === 'thunderbird' ? 'thunderbird' : 'device'
+}
+
+export interface OAuthLoginStart {
+  flow: OAuthLoginFlow
+  /** The page the user opens: the device-code page or the authorization URL. */
+  url: string
+  /** Device-code flow only: what the user types on that page. */
+  code?: string
+  /** Seconds between two polls. */
+  interval: number
+  /** Seconds until the login expires. */
+  expiresIn: number
+}
+
+export type OAuthCallbackResult =
+  | { ok: true; flow: OAuthLoginFlow; user: string }
+  /** `retryable`: an input problem; the login is still waiting for a callback. */
+  | { ok: false; message: string; retryable: boolean }
+
+/**
+ * Start the login `cfg` asks for. `current` re-reads the account; a browser
+ * login stores its token only while that still names the same sign-in
+ * method, so switching back to the device code mid-login voids the callback.
+ */
+export async function startOAuthLogin(
+  name: string,
+  cfg: OAuth2AccountConfig,
+  current?: () => OAuth2AccountConfig | undefined,
+): Promise<OAuthLoginStart> {
+  const flow = oauthLoginFlowOf(cfg)
+  const same = current === undefined
+    ? undefined
+    : () => {
+      const latest = current()
+      return latest !== undefined && oauthLoginFlowOf(latest) === flow ? latest : undefined
+    }
+  if (flow === 'google') return { flow, interval: 2, ...(await google.start(name, cfg, same)) }
+  if (flow === 'thunderbird') return { flow, interval: 2, ...(await thunderbird.start(name, cfg, same)) }
+  const start = await startDeviceFlow(name, cfg)
+  return { flow, url: start.url, code: start.code, interval: start.interval, expiresIn: start.expiresIn }
+}
+
+/** One poll of whichever login `cfg` names. */
+export async function pollOAuthLogin(name: string, cfg: OAuth2AccountConfig): Promise<OAuth2PollResult> {
+  const flow = oauthLoginFlowOf(cfg)
+  const result = flow === 'google' ? google.poll(name, cfg) : flow === 'thunderbird' ? thunderbird.poll(name, cfg) : await pollDeviceFlow(name, cfg)
+  return result.status === 'ok' ? { status: 'ok', user: result.user ?? cfg.user } : { status: 'pending' }
+}
+
+/** Finish a browser login from a callback address the user pasted back. */
+export async function submitOAuthCallback(name: string, cfg: OAuth2AccountConfig, text: unknown): Promise<OAuthCallbackResult> {
+  const flow = oauthLoginFlowOf(cfg)
+  if (flow === 'device') return { ok: false, message: '设备码登录不需要粘贴回调地址，请在微软页面输入代码后等待此处更新', retryable: false }
+  const result = flow === 'google' ? await google.submitCallback(name, cfg, text) : await thunderbird.submitCallback(name, cfg, text)
+  return result.ok ? { ok: true, flow, user: cfg.user } : result
 }
 
 // --- access tokens -------------------------------------------------------------
@@ -533,9 +592,9 @@ function refreshAccessToken(name: string, cfg: OAuth2AccountConfig, entry: OAuth
     }, cfg.proxy)
     const doc = (payload !== null && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
     const current = readTokenStore().accounts[name]
-    if (!current || current.provider === 'google' || current.refreshToken !== entry.refreshToken || current.clientId !== entry.clientId || current.user !== entry.user) throw new OAuth2Error('登录数据已改变，请重新操作 / Login data changed')
+    if (!current || current.provider === 'google' || current.refreshToken !== entry.refreshToken || current.clientId !== entry.clientId || current.user !== entry.user) throw new OAuth2Error('登录数据已改变，请重新操作')
     if (status === 200 && typeof doc.access_token === 'string') {
-      return storeToken(name, cfg, doc, entry.refreshToken)
+      return storeToken(name, { user: cfg.user ?? '', clientId: clientIdOf(cfg) }, doc, entry.refreshToken)
     }
     const verdict = classifyOAuthFailure(payload, status)
     // Only a dead refresh token is dropped. A timeout or a 5xx must leave the

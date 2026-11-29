@@ -1664,7 +1664,7 @@ test('oauthLogin: an account that is already logged in answers already', async t
   const { post } = mount(t, { value: { accountsYaml: OUTLOOK_YAML } })
   const { status, body } = await post({ action: 'oauthLogin', account: 'work' })
   assert.equal(status, 200)
-  assert.deepEqual(body, { ok: true, status: 'already' })
+  assert.deepEqual(body, { ok: true, status: 'already', flow: 'device' })
   assert.equal(calls.length, 0, 'a logged-in account needs no new device code')
 })
 
@@ -1677,6 +1677,7 @@ test('oauthLogin: an account with no token starts the device flow with the froze
   assert.deepEqual(body, {
     ok: true,
     status: 'pending',
+    flow: 'device',
     url: 'https://microsoft.com/devicelogin',
     code: 'WXYZ-1234',
     interval: 5,

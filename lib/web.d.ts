@@ -127,8 +127,9 @@ export interface AccountCardInput {
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
     /**
-     * 登录方式，三态契约：undefined = 本卡片没提供（保留已存的 oauthFlow 键），
-     * '' 或 'device' = 回到默认的设备码登录（删掉该键），'thunderbird' = 写入。
+     * Sign-in method, three states: undefined = this card says nothing (the
+     * stored oauthFlow key is kept), '' or 'device' = back to the default
+     * device-code login (the key is removed), 'thunderbird' = written.
      */
     oauthFlow?: string;
     /**
@@ -268,6 +269,12 @@ export declare class EmailSettingsBackend {
             credit: string;
         };
     }>;
+    /**
+     * What each stored account signs in with (auth kind, issuer, method, client
+     * id, mailbox). An account that does not resolve gets a marker of its own,
+     * so becoming unresolvable also counts as a change.
+     */
+    private signInIdentities;
     saveRecipientRules(text: string, expectedRevision: number): Promise<{
         settings: {
             value: EmailSettingsValue;
@@ -336,28 +343,35 @@ export declare class EmailSettingsBackend {
      * is by definition already persisted.
      */
     private oauthAccount;
+    /** The live configuration of one OAuth2 account, or undefined once it is gone or no longer OAuth2. */
+    private oauthCurrent;
     /**
-     * Start (or report) the device-code login for one OAuth2 account.
+     * Start (or report) the login of one OAuth2 account: the Microsoft device
+     * code, the Thunderbird-compatible Microsoft browser login or the Google
+     * browser login, whichever the account is configured for (`flow`).
      *
      * An account that already holds a token answers `already` — the card shows
-     * 「已登录」and there is no second code to hand out. Otherwise the authority's
-     * device code is returned verbatim: url = verification_uri, code = user_code,
-     * and both interval and expires_in in seconds, which is the unit the page
-     * schedules its polling with.
+     * 「已登录」and there is nothing to hand out. Otherwise `url` is the page to
+     * open (the device-code page, or the authorization URL of a browser login),
+     * `code` the device code to type there (device code only), and both
+     * interval and expires_in are in seconds, the unit the page schedules its
+     * polling with.
      */
     oauthLogin(name: unknown, force?: boolean): Promise<Record<string, unknown>>;
     /**
-     * One poll of an in-flight device-code login.
+     * One poll of an in-flight login.
      *
-     * `authorization_pending` is the ordinary answer for as long as the user has
-     * not finished in the browser, so it is reported as a state rather than an
-     * error: only a refused or expired flow comes back as ok:false.
+     * `pending` is the ordinary answer for as long as the user has not finished
+     * in the browser, so it is reported as a state rather than an error: only a
+     * refused or expired flow comes back as ok:false.
      */
     oauthPoll(name: unknown): Promise<Record<string, unknown>>;
     /**
-     * Finish a Thunderbird login from a callback URL the user pasted back. The
-     * settings page offers this when the browser runs on another machine, where
-     * the `127.0.0.1` redirect cannot reach this process.
+     * Finish a browser login (Thunderbird-compatible or Google) from a callback
+     * address the user pasted back. The settings page offers this when the
+     * browser runs on another machine, where the `127.0.0.1` redirect cannot
+     * reach this process. `retryable` marks an input problem (wrong address,
+     * wrong state, no code): the login is still waiting and the page keeps it.
      */
     oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>>;
     responseJson(res: any, status: number, body: unknown): void;
