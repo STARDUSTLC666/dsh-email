@@ -210,6 +210,7 @@ work:
 | `accounts` | 无 | 具名账号表；账号级字段覆盖顶层简写 |
 | `accountsYaml` | 无 | 账号映射的 YAML 文本，由设置页的卡片编辑器写入；非空时覆盖 accounts |
 | `clientId` | 内置社区应用（见下） | OAuth2 账号的应用（客户端）ID：留空即用插件内置的公共客户端，填了则覆盖内置值（账号级也可覆盖顶层简写） |
+| `oauthFlow` | `device` | OAuth2 账号的登录方式：`device` 设备码（插件内置/自填应用），`thunderbird` Thunderbird 兼容模式（浏览器授权，用 Mozilla 的客户端 ID，适用于只放行白名单邮件应用的企业租户） |
 | `authKind` | 按 provider 派生 | 认证方式覆盖，取值 `oauth2` / `password`。缺省时按 provider 与 IMAP 主机派生；仍能用应用密码连 Exchange Online 的混合或本地租户可钉 `password`。设置页卡片的「认证方式」选择器即写此键 |
 | `serverPresets` | 无 | 自定义服务商预设的 YAML 文本（键=预设名，值含 `label?`/`imap`/`smtp`）；只存端点、不含凭证，设置页下拉会列出预设名并把端点预填进账号卡片，改预设不会重连已建立的连接 |
 | `defaultAccount` | 单账号时自动 | 工具省略 account 参数时使用的账号（多账号必填） |
@@ -278,6 +279,54 @@ work:
 - 企业租户可能还需要管理员在 Exchange 管理中心开启该邮箱的 **IMAP** 与 **SMTP AUTH**。没开 SMTP AUTH 时的典型症状是：收信一切正常，发信被拒。
 - token 与签发它的应用 ID 绑定：换了 `clientId` 会被判为"换了应用"，需要重新登录（这是有意的，避免拿旧应用的凭据去撞新应用）。内置应用是所有没填 `clientId` 的账号共用的一份：将来某个版本把它换成项目自己的注册时，这些账号也会需要重新登录一次。
 - 如果你的租户是混合或本地部署、SMTP AUTH 仍然开着，用应用密码也能连：在卡片的「认证方式」里选「密码 / 授权码」即可，不必走 OAuth2。
+
+### Thunderbird 兼容模式（企业租户只放行白名单应用时）
+
+**适用场景**：部分 Microsoft 365 租户的管理员把第三方邮件客户端策略设成「只允许微软白名单中的邮件应用」，而没有放行第三方应用。这时插件内置的社区应用（或你自己注册、未经管理员批准的应用）会被拒绝登录；Thunderbird 的应用在多数租户里已被预先放行，因此这种模式通常能通过。
+
+**怎么开**：
+
+- 界面：设置页 → 邮件 (dsh-email) → 账号卡片 → OAuth2 登录区的「登录方式」下拉，选「Thunderbird 兼容（浏览器登录）」。
+- YAML：账号级写 `oauthFlow: thunderbird`；也可以写在顶层，作为所有账号的默认值。
+
+```yaml
+- id: tool-email
+  config:
+    provider: outlook
+    user: you@yourcompany.com
+    oauthFlow: thunderbird
+    # 或多账号时写在某个账号上：accounts: { work: { provider: outlook, user: …, oauthFlow: thunderbird } }
+```
+
+**它做了什么**：
+
+1. 插件使用 Mozilla 为 Thunderbird 注册的公共客户端 ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753`。
+2. 点击登录后，系统浏览器打开微软授权页，同意页显示的应用名是 **Thunderbird**。
+3. 授权完成后，浏览器回调到本机 `http://127.0.0.1:<随机端口>`，插件在本机接收回调，换取 access token 和 refresh token。
+4. token 存入原来的 `oauth2-tokens.json`，IMAP / SMTP 共用，过期后靠 refresh token 自动续期。
+
+**与设备码模式的差异**：
+
+- **登录在本机浏览器完成，浏览器须能直连微软**：浏览器必须能直接访问 `login.microsoftonline.com`。账号的 `proxy` 只作用于插件自己的连接，**不作用于浏览器**；只能通过代理上网时，需要让浏览器本身能访问微软登录页。
+- **租户审计日志显示为 Thunderbird**：这次登录在同意页和租户审计日志里归属 Thunderbird，而不是插件或社区应用。
+- **首次登录多一次浏览器跳转**：首次需要在浏览器里完成授权跳转；之后与设备码模式一样，靠 refresh token 自动续期。
+- **换登录方式或改 `clientId` 都需重新登录**：token 绑定应用 ID。切换 `oauthFlow`，或改动 `clientId`，都要重新登录一次。
+
+**已知限制**：插件不额外核对「浏览器里登录的是不是卡片里填的那个地址」（设备码模式同样不核对）。如果浏览器里登录的是另一个账号，地址不一致会在 IMAP 登录阶段失败。
+
+**风险与合规**：
+
+- 这是**借用 Mozilla 为 Thunderbird 注册的应用身份**，不是插件自己的注册。Thunderbird 的源码（`mailnews/base/src/OAuth2Providers.sys.mjs`）在注册表注释里明确写着：`Don't copy these values for your own application - register one for yourself!` 本功能与该注释的意图相悖，请自行评估是否在合规上可接受。
+- 若 Mozilla 注销或变更该注册，此模式会立即失效，需要改用其他登录方式。同一段注释也说这份硬编码注册（甚至注册本身）将来会被动态注册取代而消失，所以它不是一个可以长期依赖的稳定身份。
+- 若组织的安全团队要求可审计的自家应用，应改用自备 Entra 应用 ID（在卡片或 YAML 中填 `clientId`，见上文「换成自己的应用」）。
+- 请只在你自己有权访问的邮箱上使用。
+
+**仍然失败怎么办**：
+
+1. 先确认不是组织专门封禁了 Thunderbird；可请管理员在 Entra 中检查企业应用与同意策略。
+2. 有些租户需要管理员对该应用授予同意（admin consent），这种情况只能由管理员处理。
+3. 确认浏览器里登录的账号就是卡片里填的地址。
+4. 仍不行，退回自备已获批准的 Entra 应用 ID：把 `oauthFlow` 改回 `device`（或不写），并填入管理员批准的 `clientId`。**为什么是设备码而不是继续用浏览器登录**：你自己的应用未必开启公共客户端流，浏览器回环登录会报 `AADSTS7000218`（应用要求客户端密钥），而设备码模式对这类应用能用。
 
 ## 已知限制
 

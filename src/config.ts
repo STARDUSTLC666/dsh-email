@@ -57,6 +57,26 @@ export const OUTLOOK_OAUTH2_CLIENT_ID = '15dcd5aa-00dd-487f-82d7-1d2b2c299e14'
  */
 export type AuthKind = 'oauth2' | 'password'
 
+/**
+ * Which browser login an Outlook account uses — an account-level choice, because
+ * the same user often holds both a personal outlook.com address (where the
+ * plugin's own application works) and a corporate mailbox whose tenant only
+ * lets allow-listed mail clients through.
+ *
+ *  - `device` (default): the plugin's own application with the device-code
+ *    flow — nothing to open but a URL with a short code.
+ *  - `thunderbird`: the browser sign-in Thunderbird itself performs, reusing
+ *    Mozilla's public client id (`THUNDERBIRD_OAUTH2_CLIENT_ID`). Tenants that
+ *    allow only the mail applications Microsoft has on its approved list accept
+ *    it because the tenant sees Thunderbird; the plugin's own registration is
+ *    refused there.
+ *
+ * The value only selects how the *first* login is obtained. A stored token is
+ * bound to the application id that issued it, so switching this value or the
+ * `clientId` invalidates the login on purpose and asks for one more sign-in.
+ */
+export type OAuthFlow = 'device' | 'thunderbird'
+
 export interface ImapConfig {
   host?: string
   port?: number
@@ -180,6 +200,13 @@ export interface AccountConfig {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
+  /**
+   * Which browser login an OAuth2 account uses. Left unset, `device`: the
+   * plugin's own application. `thunderbird` switches to the browser sign-in
+   * Thunderbird performs with Mozilla's public client id, which is what a
+   * tenant that only admits allow-listed mail clients accepts.
+   */
+  oauthFlow?: OAuthFlow
   /**
    * Escape hatch over the derived authentication scheme. Left unset, an account
    * pointed at the `outlook` provider or the Exchange Online IMAP host is an
@@ -336,6 +363,8 @@ export interface ResolvedEmailConfig {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
+  /** Present only as `thunderbird`; the default device-code login stays implicit. */
+  oauthFlow?: OAuthFlow
   imap: ImapConfig & { host: string; port: number; secure: boolean }
   smtp: SmtpConfig & { host: string; port: number; secure: boolean }
   /**
@@ -557,6 +586,7 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     clientId: raw.clientId,
     clientSecret: raw.clientSecret,
     oauthProvider: raw.oauthProvider,
+    oauthFlow: raw.oauthFlow,
     authKind: raw.authKind,
     imap: raw.imap,
     smtp: raw.smtp,
@@ -770,6 +800,16 @@ function resolveAccount(
   const oauth2 = forcedAuthKind === 'password'
     ? false
     : forcedAuthKind === 'oauth2' || isOAuth2Account(requested, imap.host)
+  // The Thunderbird browser login borrows Mozilla's Microsoft registration, so
+  // it means nothing for a Google account and is refused rather than ignored.
+  const forcedOAuthFlow = String(acc.oauthFlow ?? common.oauthFlow ?? '').trim().toLowerCase()
+  if (forcedOAuthFlow !== '' && forcedOAuthFlow !== 'device' && forcedOAuthFlow !== 'thunderbird') {
+    problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 thunderbird，当前是 "${forcedOAuthFlow}"`)
+  }
+  const thunderbirdFlow = oauth2 && forcedOAuthFlow === 'thunderbird'
+  if (thunderbirdFlow && (acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')) === 'google') {
+    problems.push(`账号 "${name}" 的 oauthFlow: thunderbird 只适用于 Outlook / Microsoft 账号，Gmail 请使用 Google 登录`)
+  }
   // An OAuth2 account has no password on purpose: its credential is the token
   // in the OAuth2 store, and requiring a password would demand a secret
   // Microsoft no longer accepts for Exchange Online.
@@ -835,6 +875,7 @@ function resolveAccount(
     authKind: oauth2 ? 'oauth2' : 'password',
     ...(clientId !== '' ? { clientId } : {}),
     ...(oauth2 ? { oauthProvider, ...(clientSecret ? { clientSecret } : {}) } : {}),
+    ...(thunderbirdFlow ? { oauthFlow: 'thunderbird' as const } : {}),
     ...(proxyValue !== '' ? { proxy: proxyValue } : {}),
     imap: { ...imap, host: imap.host!, port: imap.port!, secure: imap.secure! },
     smtp: { ...smtp, host: smtp.host ?? '', port: smtp.port ?? 465, secure: smtp.secure ?? true },

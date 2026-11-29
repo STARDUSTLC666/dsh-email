@@ -80,11 +80,12 @@ export function installEmailApplication(ctx:any,config:Config={},dependencies:Ma
 }
 
 export { clampInt, defaultDownloadDir, EMAIL_PASSWORD_ENV, isOAuth2Account, OUTLOOK_OAUTH2_CLIENT_ID, OUTLOOK_PROVIDER, parseAccountsYaml, parseServerPresets, presetNamesIn, providerNames, PROVIDER_NAMES, resolveEmailConfig, resolveEmailSettings, serializeAccountsYaml } from './config.js'
-export type { AuthKind, ResolvedEmailConfig } from './config.js'
+export type { AuthKind, OAuthFlow, ResolvedEmailConfig } from './config.js'
 export {
   ACCESS_TOKEN_MARGIN_MS, classifyOAuthFailure, clearTokenFor, clientIdOf, DEVICE_CODE_URL, getFreshAccessToken,
   mapAadstsMessage, NO_CLIENT_ID_MESSAGE, NOT_LOGGED_IN_MESSAGE, oauth2StateOf, oauth2TokenFile, OAUTH2_SCOPES,
   OAuth2Error, pollDeviceFlow, readTokenStore, startDeviceFlow,
+  startThunderbirdFlow, pollThunderbirdFlow, THUNDERBIRD_OAUTH2_CLIENT_ID,
   TOKEN_URL, writeTokenStore,
 } from './oauth2.js'
 export type { DeviceFlowStart, OAuth2PollResult, OAuth2State, OAuth2TokenEntry, OAuth2TokenStore } from './oauth2.js'

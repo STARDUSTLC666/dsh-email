@@ -1,5 +1,10 @@
 # 更新记录
 
+## 未发布 / Unreleased
+
+- **Outlook「Thunderbird 兼容」登录模式**：账号新增 `oauthFlow: thunderbird`，复刻 Thunderbird 的浏览器授权 + 本机回环回调，使用 Mozilla 注册的公共客户端 ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753`，用于「只放行白名单邮件应用」的 Microsoft 365 租户；默认 `device` 设备码模式完全不变。同意页将显示 Thunderbird，详见 [docs/USAGE.md](docs/USAGE.md)。
+- **Optional Thunderbird-compatible Outlook sign-in**: accounts accept `oauthFlow: thunderbird`, reproducing Thunderbird's browser authorization with a `127.0.0.1` loopback redirect and Mozilla's public client id, for Microsoft 365 tenants that only allow allow-listed mail apps. The default `device` flow is unchanged; the consent screen names Thunderbird. See [docs/USAGE.en.md](docs/USAGE.en.md).
+
 ## 1.0.4 (2026-11-30)
 
 - 更新页使用与安装包一致的版本号，Suite 用户也可看到正确的邮件版本。发布流程会先重建客户端并核对产物。

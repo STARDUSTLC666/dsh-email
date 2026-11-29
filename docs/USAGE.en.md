@@ -208,6 +208,7 @@ Security & privacy guarantees:
 | `accounts` | — | Named account map; account-level fields override top-level shorthand |
 | `accountsYaml` | — | YAML text of the account map, written by the settings-page card editor; overrides `accounts` when non-empty |
 | `clientId` | built-in community app (below) | Application (client) ID for OAuth2 accounts: empty uses the plugin's built-in public client, a value overrides it (account-level also overrides the top-level shorthand) |
+| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (device code, with the bundled or your own app), `thunderbird` (Thunderbird-compatible browser authorization using Mozilla's client ID; for enterprise tenants that only allow allow-listed mail apps) |
 | `authKind` | derived from provider | Authentication method override: `oauth2` / `password`. When omitted, derived from provider and IMAP host; hybrid or on-premises tenants that still accept app passwords for Exchange Online can pin `password`. The card's "Authentication method" selector writes this key |
 | `serverPresets` | — | YAML text of custom provider presets (key = preset name, value has optional `label` + `imap`/`smtp`); endpoints only, no credentials. The settings-page dropdown lists preset names and pre-fills endpoints into account cards; editing a preset does not reconnect established connections |
 | `defaultAccount` | auto (single account) | Account used when the `account` argument is omitted (required for multi-account) |
@@ -278,6 +279,54 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 - Enterprise tenants may additionally require an admin to enable **IMAP** and **SMTP AUTH** for the mailbox in the Exchange admin center. The typical symptom of SMTP AUTH being off: receiving works fine, sending is rejected.
 - The token is bound to the application ID that issued it: changing `clientId` is treated as "switched apps" and requires re-login (this is intentional — it prevents using the old app's credentials against the new one). The bundled app is shared by every account that names none: a future release that replaces it with the project's own registration will ask those accounts to sign in once more.
 - If your tenant is hybrid or on-premises and SMTP AUTH is still enabled, app passwords work: select "Password / authorization code" in the card's "Authentication method" selector — no OAuth2 needed.
+
+### Thunderbird-compatible mode (tenants that only allow allow-listed apps)
+
+**When to use it**: some Microsoft 365 tenants set their third-party mail-client policy to "only allow mail apps on Microsoft's allow list" and have not admitted third-party apps. In that case the plugin's bundled community app (or your own unapproved registration) is refused at sign-in. The Thunderbird application is already admitted in most tenants, so this mode usually gets through.
+
+**How to enable it**:
+
+- In the UI: Settings → Mail (dsh-email) → the account card → in the OAuth2 sign-in area, open the "Sign-in method" dropdown and choose "Thunderbird-compatible (browser sign-in)".
+- In YAML: set `oauthFlow: thunderbird` on the account; it can also be set at the top level as the default for all accounts.
+
+```yaml
+- id: tool-email
+  config:
+    provider: outlook
+    user: you@yourcompany.com
+    oauthFlow: thunderbird
+    # or, with several accounts, on one of them: accounts: { work: { provider: outlook, user: …, oauthFlow: thunderbird } }
+```
+
+**What it does**:
+
+1. The plugin uses Mozilla's public client ID registered for Thunderbird, `9e5f94bc-e8a4-4e73-b8be-63364c29d753`.
+2. When you sign in, the system browser opens the Microsoft consent page, which names the application **Thunderbird**.
+3. After you authorize, the browser redirects to `http://127.0.0.1:<random port>` on this machine; the plugin receives the callback locally and exchanges it for an access token and a refresh token.
+4. The tokens are stored in the existing `oauth2-tokens.json`. IMAP and SMTP share them, and they renew automatically through the refresh token when they expire.
+
+**Differences from device-code mode**:
+
+- **Sign-in happens in the local browser, which must reach Microsoft directly**: the browser has to be able to open `login.microsoftonline.com`. An account `proxy` applies only to the plugin's own connections, **not to the browser**; if you can only reach the internet through a proxy, the browser itself must be able to load the Microsoft sign-in page.
+- **The tenant audit log shows Thunderbird**: on the consent page and in the tenant's audit logs, this sign-in is attributed to Thunderbird rather than to the plugin or a community app.
+- **One extra browser redirect on first sign-in**: the first authorization involves a browser redirect; afterwards, as in device-code mode, the refresh token renews access automatically.
+- **Changing the sign-in method or `clientId` requires signing in again**: the token is bound to the application ID. Switching `oauthFlow`, or changing `clientId`, requires one new sign-in.
+
+**Known limitation**: the plugin does not check whether the account signed in within the browser is the address entered on the card (device-code mode does not check this either). If the browser signs in to a different account, the mismatch fails at the IMAP login stage.
+
+**Risks and compliance**:
+
+- This **borrows the application identity Mozilla registered for Thunderbird**; it is not the plugin's own registration. Thunderbird's source (`mailnews/base/src/OAuth2Providers.sys.mjs`) says plainly in the registry comment: `Don't copy these values for your own application - register one for yourself!` This feature runs against the intent of that comment, so decide for yourself whether it is acceptable for your compliance requirements.
+- If Mozilla deregisters or changes that registration, this mode stops working immediately; switch to another sign-in method at that point. The same comment notes that this hard-coded registration (and possibly the registration itself) will disappear once dynamic client registration replaces it, so it is not a stable identity to depend on long term.
+- If your organisation's security team requires auditable sign-ins through its own application, use your own Entra application ID instead (set `clientId` on the card or in YAML; see "Using your own application" above).
+- Use this only with mailboxes you are authorised to access.
+
+**If it still fails**:
+
+1. First confirm that your organisation has not specifically blocked Thunderbird. An administrator can review enterprise applications and consent policies in Entra.
+2. Some tenants require an administrator to grant consent (admin consent) for the application; only an administrator can do that.
+3. Confirm that the account signed in within the browser is the address entered on the card.
+4. If it still doesn't work, fall back to your own approved Entra application ID: set `oauthFlow` back to `device` (or omit it) and supply the administrator-approved `clientId`. **Why device code rather than keeping the browser sign-in**: your own application may not have the public-client flow enabled, in which case the loopback sign-in fails with `AADSTS7000218` (the app requires a client secret), whereas device-code mode works for such applications.
 
 ## Known limitations
 

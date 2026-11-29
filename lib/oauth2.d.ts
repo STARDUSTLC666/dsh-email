@@ -1,4 +1,5 @@
-import { type ResolvedEmailConfig } from './config.js';
+import { type OAuthFlow, type ResolvedEmailConfig } from './config.js';
+import { THUNDERBIRD_OAUTH2_CLIENT_ID } from './thunderbird-oauth.js';
 /** The authority that serves both endpoints. `common` accepts any work/school/personal tenant. */
 export declare const OAUTH2_TENANT = "common";
 export declare const DEVICE_CODE_URL: string;
@@ -41,12 +42,21 @@ export interface OAuth2TokenStore {
     accounts: Record<string, OAuth2TokenEntry>;
 }
 /** The part of a resolved account this module needs. */
-export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'proxy'>;
+export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>;
+export { THUNDERBIRD_OAUTH2_CLIENT_ID };
 export declare const startGoogleFlow: (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => Promise<{
     url: string;
     expiresIn: number;
 }>;
 export declare const pollGoogleFlow: (name: string, cfg: OAuth2AccountConfig) => {
+    status: "pending" | "ok";
+    user?: string;
+};
+export declare const startThunderbirdFlow: (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => Promise<{
+    url: string;
+    expiresIn: number;
+}>;
+export declare const pollThunderbirdFlow: (name: string, cfg: OAuth2AccountConfig) => {
     status: "pending" | "ok";
     user?: string;
 };
@@ -100,7 +110,7 @@ export type OAuth2State = 'none' | 'pending' | 'logged-in';
  * the verdict is「none」and the user is sent through the flow again. An empty
  * configured address cannot disagree with anything and keeps the token.
  */
-export declare function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider?: 'google' | 'microsoft', clientSecret?: string): {
+export declare function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider?: 'google' | 'microsoft', clientSecret?: string, flow?: OAuthFlow): {
     state: OAuth2State;
     user?: string;
 };
@@ -134,4 +144,3 @@ export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountCon
 export declare function getFreshAccessToken(name: string, cfg: OAuth2AccountConfig, options?: {
     force?: boolean;
 }): Promise<string>;
-export {};

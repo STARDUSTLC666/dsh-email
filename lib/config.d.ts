@@ -45,6 +45,25 @@ export declare const OUTLOOK_OAUTH2_CLIENT_ID = "15dcd5aa-00dd-487f-82d7-1d2b2c2
  * (an app password / 授权码) and is the default, so nothing about them changes.
  */
 export type AuthKind = 'oauth2' | 'password';
+/**
+ * Which browser login an Outlook account uses — an account-level choice, because
+ * the same user often holds both a personal outlook.com address (where the
+ * plugin's own application works) and a corporate mailbox whose tenant only
+ * lets allow-listed mail clients through.
+ *
+ *  - `device` (default): the plugin's own application with the device-code
+ *    flow — nothing to open but a URL with a short code.
+ *  - `thunderbird`: the browser sign-in Thunderbird itself performs, reusing
+ *    Mozilla's public client id (`THUNDERBIRD_OAUTH2_CLIENT_ID`). Tenants that
+ *    allow only the mail applications Microsoft has on its approved list accept
+ *    it because the tenant sees Thunderbird; the plugin's own registration is
+ *    refused there.
+ *
+ * The value only selects how the *first* login is obtained. A stored token is
+ * bound to the application id that issued it, so switching this value or the
+ * `clientId` invalidates the login on purpose and asks for one more sign-in.
+ */
+export type OAuthFlow = 'device' | 'thunderbird';
 export interface ImapConfig {
     host?: string;
     port?: number;
@@ -122,6 +141,13 @@ export interface AccountConfig {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /**
+     * Which browser login an OAuth2 account uses. Left unset, `device`: the
+     * plugin's own application. `thunderbird` switches to the browser sign-in
+     * Thunderbird performs with Mozilla's public client id, which is what a
+     * tenant that only admits allow-listed mail clients accepts.
+     */
+    oauthFlow?: OAuthFlow;
     /**
      * Escape hatch over the derived authentication scheme. Left unset, an account
      * pointed at the `outlook` provider or the Exchange Online IMAP host is an
@@ -276,6 +302,8 @@ export interface ResolvedEmailConfig {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /** Present only as `thunderbird`; the default device-code login stays implicit. */
+    oauthFlow?: OAuthFlow;
     imap: ImapConfig & {
         host: string;
         port: number;

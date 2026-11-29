@@ -50,6 +50,11 @@ export interface AccountCardData {
      */
     clientId?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /**
+     * Present only when the account signs in through the Thunderbird browser
+     * login; an absent value is the default device-code flow.
+     */
+    oauthFlow?: 'thunderbird';
     hasClientSecret?: boolean;
     /**
      * The application the login falls back to when the account names none: the
@@ -121,6 +126,11 @@ export interface AccountCardInput {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /**
+     * 登录方式，三态契约：undefined = 本卡片没提供（保留已存的 oauthFlow 键），
+     * '' 或 'device' = 回到默认的设备码登录（删掉该键），'thunderbird' = 写入。
+     */
+    oauthFlow?: string;
     /**
      * 发件显示名，三态契约同 clientId：undefined = 本卡片没提供（保留已存的
      * senderName 键），'' = 明确清除，非空 = 写入。只改收件人看到的名称，发件地址
