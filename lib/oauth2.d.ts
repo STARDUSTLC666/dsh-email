@@ -60,6 +60,10 @@ export declare const pollThunderbirdFlow: (name: string, cfg: OAuth2AccountConfi
     status: "pending" | "ok";
     user?: string;
 };
+export declare const submitThunderbirdCallback: (name: string, cfg: OAuth2AccountConfig, text: string) => Promise<{
+    ok: true;
+    message: string;
+}>;
 export declare const disposeOAuthFlows: () => void;
 export declare function cancelOAuthFlow(name: string): void;
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */

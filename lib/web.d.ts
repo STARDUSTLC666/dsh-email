@@ -354,6 +354,12 @@ export declare class EmailSettingsBackend {
      * error: only a refused or expired flow comes back as ok:false.
      */
     oauthPoll(name: unknown): Promise<Record<string, unknown>>;
+    /**
+     * Finish a Thunderbird login from a callback URL the user pasted back. The
+     * settings page offers this when the browser runs on another machine, where
+     * the `127.0.0.1` redirect cannot reach this process.
+     */
+    oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>>;
     responseJson(res: any, status: number, body: unknown): void;
     /** Only registered authenticated connection routes may use this transport. */
     fetch(request: Request, asset?: boolean): Promise<Response>;

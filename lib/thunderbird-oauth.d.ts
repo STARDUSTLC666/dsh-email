@@ -48,5 +48,18 @@ export declare class ThunderbirdOAuth {
         status: 'pending' | 'ok';
         user?: string;
     };
+    /**
+     * Finish the login from a callback URL the user pasted back by hand.
+     *
+     * When the browser runs on another machine, `127.0.0.1` points at that
+     * machine and the redirect never reaches this process — but the address bar
+     * still holds the code. Replaying it against the loopback listener reuses
+     * the exact same state check, exchange and persistence path as a real
+     * callback, so the manual route cannot skip a verification.
+     */
+    submitCallback(name: string, cfg: ThunderbirdAccount, text: string): Promise<{
+        ok: true;
+        message: string;
+    }>;
 }
 export {};

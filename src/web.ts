@@ -29,7 +29,7 @@ import {
   pollDeviceFlow,
   startDeviceFlow,
   startGoogleFlow, pollGoogleFlow,
-  startThunderbirdFlow, pollThunderbirdFlow,
+  startThunderbirdFlow, pollThunderbirdFlow, submitThunderbirdCallback,
   THUNDERBIRD_OAUTH2_CLIENT_ID,
   cancelOAuthFlow,
   type OAuth2State,
@@ -1487,8 +1487,23 @@ export class EmailSettingsBackend {
     }
   }
 
-  responseJson(res: any, status: number, body: unknown) {
-    const bytes = Buffer.from(JSON.stringify(body))
+  /**
+   * Finish a Thunderbird login from a callback URL the user pasted back. The
+   * settings page offers this when the browser runs on another machine, where
+   * the `127.0.0.1` redirect cannot reach this process.
+   */
+  async oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>> {
+    try {
+      const { name: account, cfg } = this.oauthAccount(name, 'oauthSubmit')
+      if (cfg.oauthFlow !== 'thunderbird') throw new Error('当前账号不是 Thunderbird 兼容登录')
+      const result = await submitThunderbirdCallback(account, cfg, typeof callback === 'string' ? callback : '')
+      return { ok: true, status: 'ok', message: result.message }
+    } catch (error) {
+      return { ok: false, message: safeSettingsMessage(error, '登录失败：请稍后重试') }
+    }
+  }
+
+  responseJson(res: any, status: number, body: unknown) {    const bytes = Buffer.from(JSON.stringify(body))
     res.setHeader('Content-Type', 'application/json; charset=utf-8')
     res.setHeader('Content-Length', String(bytes.length))
     res.setHeader('Cache-Control', 'no-store')
@@ -1581,14 +1596,16 @@ export class EmailSettingsBackend {
       if (body?.action === 'oauthCancel') {
         if(typeof body.account!=='string'||!body.account.trim())throw new Error('Account required')
         cancelOAuthFlow(body.account);this.responseJson(res,200,{ok:true})
-      } else if (body?.action === 'oauthLogin' || body?.action === 'oauthPoll') {
+      } else if (body?.action === 'oauthLogin' || body?.action === 'oauthPoll' || body?.action === 'oauthSubmit') {
         // The two login actions answer with the flat object itself, not the
         // { ok, value } envelope the other actions use: their whole meaning is
         // { ok, status }, and a failure is a flat { ok:false, message } rather
         // than the error envelope. The page reads them straight off the body.
         const answer = body.action === 'oauthLogin'
           ? await this.oauthLogin(body.account,body.force===true)
-          : await this.oauthPoll(body.account)
+          : body.action === 'oauthSubmit'
+            ? await this.oauthSubmit(body.account, body.callback)
+            : await this.oauthPoll(body.account)
         this.responseJson(res, 200, answer)
       } else if (body?.action === 'save') {
         if (!Number.isSafeInteger(body.expectedRevision)) throw new Error('expectedRevision must be a non-negative integer')

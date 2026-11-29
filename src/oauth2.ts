@@ -100,6 +100,7 @@ export const startGoogleFlow = (name:string,cfg:OAuth2AccountConfig,current?:()=
 export const pollGoogleFlow = (name:string,cfg:OAuth2AccountConfig)=>google.poll(name,cfg)
 export const startThunderbirdFlow = (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => thunderbird.start(name, cfg as ThunderbirdAccount, current as (() => ThunderbirdAccount | undefined) | undefined)
 export const pollThunderbirdFlow = (name: string, cfg: OAuth2AccountConfig) => thunderbird.poll(name, cfg as ThunderbirdAccount)
+export const submitThunderbirdCallback = (name: string, cfg: OAuth2AccountConfig, text: string) => thunderbird.submitCallback(name, cfg as ThunderbirdAccount, text)
 export const disposeOAuthFlows = ()=>{ google.dispose(); thunderbird.dispose() }
 export function cancelOAuthFlow(name:string):void { google.cancel(name);thunderbird.cancel(name);pending.delete(name) }
 

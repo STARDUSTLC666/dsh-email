@@ -4362,6 +4362,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          * 生命周期，不是配置的一部分，快照回来不该把它打断。
          */
         function OauthLoginPanel(props) {
+            // 浏览器在另一台机器时，127.0.0.1 的回调打不到这里；地址栏里还留着 code，
+            // 所以 pending 面板给一个粘贴口。不受控输入：内容只在这一刻有用。
+            const callbackRef = React.useRef(null);
             const draft = props.draft || {};
             const session = props.session || null;
             const view = props.view || { oauthState: "none", oauthUser: "" };
@@ -4427,6 +4430,21 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                         ? h("div", { className: "dshe-oauth-url" }, t("oauth.noUrl"))
                         : h("div", { className: "dshe-oauth-url" }, h("a", { href: url, target: "_blank", rel: "noreferrer" }, url)),
                     code === "" ? null : h("div", { className: "dshe-oauth-code" }, code),
+                    h("div", { className: "dshe-oauth-callback" }, [
+                        h("input", {
+                            type: "text",
+                            className: "dshe-input",
+                            ref: callbackRef,
+                            disabled: disabled,
+                            placeholder: dt('浏览器没有自动返回？把地址栏整条地址粘贴到这里', 'Browser did not return automatically? Paste the full address from its address bar'),
+                        }),
+                        h("button", {
+                            type: "button",
+                            className: "dshe-btn",
+                            disabled: disabled,
+                            onClick: () => { if (props.onSubmitCallback) props.onSubmitCallback(callbackRef.current ? callbackRef.current.value : ""); },
+                        }, dt('提交回调地址', 'Submit callback address')),
+                    ]),
                     h("div", { className: "dshe-oauth-wait" }, t("oauth.polling", {
                         seconds,
                         minutes: Math.max(1, Math.round(oauthExpiresSeconds(session) / 60)),
@@ -4630,6 +4648,32 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 bumpOauth(name);
                 setOauthOf(name, null);
                 void apiOauth('oauthCancel',{account:name}).catch(()=>{});
+            };
+            /** 手动回填：把浏览器地址栏里的回调地址交给后端，走与自动回调同一条校验路径。 */
+            const submitOauthCallback = async (name, text) => {
+                const callback = String(text || "").trim();
+                if (callback === "")
+                    return;
+                const seq = bumpOauth(name);
+                setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", text: dt("正在提交回调…", "Submitting callback…") } }));
+                try {
+                    const body = await apiOauth("oauthSubmit", { account: name, callback });
+                    if (seq !== oauthCurrent(name))
+                        return;
+                    setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
+                    if (!body.ok) {
+                        setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                        return;
+                    }
+                    setOauthOf(name, null);
+                    await finishOauth(name, "");
+                }
+                catch (e) {
+                    if (seq !== oauthCurrent(name))
+                        return;
+                    setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
+                    setOauthOf(name, { state: "error", message: emailError(e) });
+                }
             };
             /**
              * 登录前先把这张卡片落盘：oauthLogin 只认账号名，后端要从已保存的配置里读这个
@@ -5311,6 +5355,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onCancel: () => cancelOauth(name),
                                         onClientId: (v) => patchDraft(name, { clientId: v }),
                                         onOauthFlow: (v) => patchDraft(name, { oauthFlow: v }),
+                                        onSubmitCallback: (text) => submitOauthCallback(name, text),
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),
                                     // Row 4 (折叠高级区)：收信协议、代理、发信别名与收件文件夹。已配非默认值时自动展开。
