@@ -208,7 +208,7 @@ Security & privacy guarantees:
 | `accounts` | — | Named account map; account-level fields override top-level shorthand |
 | `accountsYaml` | — | YAML text of the account map, written by the settings-page card editor; overrides `accounts` when non-empty |
 | `clientId` | built-in community app (below) | Application (client) ID for OAuth2 accounts: empty uses the plugin's built-in public client, a value overrides it (account-level also overrides the top-level shorthand) |
-| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (device code, with the bundled or your own app), `thunderbird` (Thunderbird-compatible browser authorization using Mozilla's client ID; for tenants that only let users consent to apps from verified publishers or apps an administrator approved in advance) |
+| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (normal sign-in: Outlook device code; Gmail with your own Desktop app client), `thunderbird` (Thunderbird-compatible sign-in that borrows Mozilla's application identity, for Outlook and Gmail; use it only when the normal sign-in is blocked by your school or company, see below) |
 | `authKind` | derived from provider | Authentication method override: `oauth2` / `password`. When omitted, derived from provider and IMAP host; hybrid or on-premises tenants that still accept app passwords for Exchange Online can pin `password`. The card's "Authentication method" selector writes this key |
 | `serverPresets` | — | YAML text of custom provider presets (key = preset name, value has optional `label` + `imap`/`smtp`); endpoints only, no credentials. The settings-page dropdown lists preset names and pre-fills endpoints into account cards; editing a preset does not reconnect established connections |
 | `defaultAccount` | auto (single account) | Account used when the `account` argument is omitted (required for multi-account) |
@@ -280,14 +280,14 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 - The token is bound to the application ID that issued it: changing `clientId` is treated as "switched apps" and requires re-login (this is intentional — it prevents using the old app's credentials against the new one). The bundled app is shared by every account that names none: a future release that replaces it with the project's own registration will ask those accounts to sign in once more.
 - If your tenant is hybrid or on-premises and SMTP AUTH is still enabled, app passwords work: select "Password / authorization code" in the card's "Authentication method" selector — no OAuth2 needed.
 
-### Thunderbird-compatible mode (tenants that only allow consent to approved apps)
+### Thunderbird-compatible sign-in (only when the normal sign-in is blocked)
 
-**When to use it**: some tenants only let users consent to applications from verified publishers or applications an administrator approved in advance; Thunderbird is often already approved in such tenants. There the plugin's bundled community app (or your own unapproved registration) is refused, while Thunderbird-compatible mode may get through.
+**When to turn it on**: only when the normal sign-in is blocked by your school or company — for example, it asks for administrator approval or says the app is not authorized. Some organisations only let users consent to applications from verified publishers or applications an administrator approved in advance; Thunderbird is often already approved there, so the plugin's bundled community app (or your own unapproved registration) is refused while the Thunderbird-compatible sign-in may get through. Leave it off when the normal sign-in works: it borrows Mozilla Thunderbird's application identity, may violate the provider's terms, and can stop working at any time (see "Risks and compliance" below).
 
 **How to enable it**:
 
-- In the UI: Settings → Mail (dsh-email) → the account card → in the OAuth2 sign-in area, open the "Sign-in method" dropdown and choose "Thunderbird-compatible (browser sign-in)".
-- In YAML: set `oauthFlow: thunderbird` on the account; it can also be set at the top level as the default for all accounts.
+- In the UI: Settings → Mail (dsh-email) → an OAuth account card (Outlook or Gmail) → expand "Advanced settings" → check "Thunderbird-compatible sign-in". The switch appears only on OAuth cards; while it is on, the sign-in panel shows one line, "Using Thunderbird-compatible sign-in (can be turned off in Advanced settings)", and Advanced settings open by default. Sign in again after switching.
+- In YAML: set `oauthFlow: thunderbird` on the account; it can also be set at the top level as the default for all accounts. Turning it off removes the key (or set `device`).
 
 ```yaml
 - id: tool-email
@@ -298,37 +298,44 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
     # or, with several accounts, on one of them: accounts: { work: { provider: outlook, user: …, oauthFlow: thunderbird } }
 ```
 
-**What it does**:
+**Outlook accounts — what it does**:
 
 1. The plugin uses Mozilla's public client ID registered for Thunderbird, `9e5f94bc-e8a4-4e73-b8be-63364c29d753`.
 2. When you sign in, the panel shows a Microsoft authorization link (the plugin does not open a browser for you); open it in a browser and sign in. The consent page names the application **Thunderbird**.
-3. After you authorize, the browser redirects to `http://127.0.0.1:<random port>`. When the browser runs on the same machine as DSH, the plugin receives the callback locally, exchanges it for an access token and a refresh token, and the panel updates by itself. If the browser runs on another machine, see "When the browser is not on the DSH machine" below.
+3. After you authorize, the browser redirects to `http://localhost:<random port>` (as Thunderbird does; the plugin listens on both `127.0.0.1` and `::1` with the same port, or on `127.0.0.1` alone when the machine has no IPv6). When the browser runs on the same machine as DSH, the plugin receives the callback locally, exchanges it for an access token and a refresh token, and the panel updates by itself. If the browser runs on another machine, see "When the browser is not on the DSH machine" below.
 4. The tokens are stored in the existing `oauth2-tokens.json`. IMAP and SMTP share them, and they renew automatically through the refresh token when they expire.
+
+**Gmail accounts**:
+
+- With it on, you do not need your own Google client ID: the plugin uses the Google desktop-app client Mozilla registered for Thunderbird (ID `406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com`, together with the client secret published in Mozilla's source), with authorization code + PKCE. The consent page names the application **Thunderbird**.
+- The redirect is `http://127.0.0.1:<random port>` (as Thunderbird does, using the IPv4 loopback address Google recommends); pasting the callback address also works when the browser runs elsewhere.
+- If the card already holds your own Google client ID, it takes precedence over Thunderbird's built-in ID (as for Outlook); clear it to use the built-in ID.
+- Tokens from your own client and tokens from the Thunderbird-compatible sign-in are not interchangeable: sign in again after switching.
 
 **Differences from device-code mode**:
 
-- **Sign-in happens in a browser, which must reach Microsoft directly**: the browser has to be able to open `login.microsoftonline.com`. An account `proxy` applies only to the plugin's own connections, **not to the browser**; if you can only reach the internet through a proxy, the browser itself must be able to load the Microsoft sign-in page.
+- **Sign-in happens in a browser, which must reach the provider directly**: the browser has to be able to open `login.microsoftonline.com` (for Gmail, `accounts.google.com`). An account `proxy` applies only to the plugin's own connections, **not to the browser**; if you can only reach the internet through a proxy, the browser itself must be able to load the Microsoft sign-in page.
 - **The tenant audit log shows Thunderbird**: on the consent page and in the tenant's audit logs, this sign-in is attributed to Thunderbird rather than to the plugin or a community app.
-- **Changing the sign-in method or `clientId` requires signing in again**: the token is bound to the application ID. Switching `oauthFlow`, or changing `clientId`, requires one new sign-in.
+- **Switching it or changing `clientId` requires signing in again**: the token is bound to the application ID. Switching `oauthFlow`, or changing `clientId`, requires one new sign-in.
 
 #### When the browser is not on the DSH machine
 
-The redirect `http://127.0.0.1:<port>` points at **the machine running the browser**. When DSH runs on a server or another computer, the browser shows a "can't connect" / "connection refused" page after you authorize — that is expected; the authorization code is already in the address bar:
+The redirect `http://localhost:<port>` (for the Google sign-in, `http://127.0.0.1:<port>/oauth/google/callback`; for Gmail's Thunderbird-compatible sign-in, `http://127.0.0.1:<port>`) points at **the machine running the browser**. When DSH runs on a server or another computer, the browser shows a "can't connect" / "connection refused" page after you authorize — that is expected; the authorization code is already in the address bar:
 
-1. Copy the **full address** from the browser's address bar (like `http://127.0.0.1:53682/?code=…&state=…`).
+1. Copy the **full address** from the browser's address bar (like `http://localhost:53682/?code=…&state=…`; Microsoft sometimes shows `https://localhost/?code=…`).
 2. Back in DSH settings, paste it into the sign-in panel and click "Submit callback address".
 3. The plugin checks the `state` in the address to confirm it belongs to this sign-in (host, port and http/https are not compared, so a rewrite to `https://localhost` still works), then exchanges the code on this machine. A wrong address, a mismatched `state` or a missing code is reported in the panel while the sign-in keeps waiting, so you can paste again.
 4. A sign-in stays valid for 10 minutes; after that, start it again.
 
 The address contains a one-time authorization code. It is bound by PKCE (only the DSH that started this sign-in can redeem it), but do not share it or paste it anywhere else.
 
-**Known limitation**: the plugin does not check whether the account signed in within the browser is the address entered on the card (device-code mode does not check this either). If the browser signs in to a different account, the mismatch fails at the IMAP login stage.
+**Known limitation**: the plugin does not check whether the account signed in within the browser is the address entered on the card (device-code mode does not check this either). If the browser signs in to a different account, the mismatch fails at the IMAP login stage. Gmail sign-ins (including the Thunderbird-compatible one) do check the verified address and store nothing on a mismatch.
 
 **Risks and compliance**:
 
-- This **borrows the application identity Mozilla registered for Thunderbird**; it is not the plugin's own registration. Thunderbird's source (`mailnews/base/src/OAuth2Providers.sys.mjs`) says plainly in the registry comment: `Don't copy these values for your own application - register one for yourself!` This feature runs against the intent of that comment, so decide for yourself whether it is acceptable for your compliance requirements.
+- This **borrows the application identities Mozilla registered for Thunderbird** (one for Microsoft, one for Google); they are not the plugin's own registrations, and using them may violate the provider's terms. Thunderbird's source (`mailnews/base/src/OAuth2Providers.sys.mjs`) says plainly in the registry comment: `Don't copy these values for your own application - register one for yourself!` This feature runs against the intent of that comment, so decide for yourself whether it is acceptable for your compliance requirements.
 - If Mozilla deregisters or changes that registration, this mode stops working immediately; switch to another sign-in method at that point. The same comment notes that this hard-coded registration (and possibly the registration itself) will disappear once dynamic client registration replaces it, so it is not a stable identity to depend on long term.
-- If your organisation's security team requires auditable sign-ins through its own application, use your own Entra application ID instead (set `clientId` on the card or in YAML; see "Using your own application" above).
+- If your organisation's security team requires auditable sign-ins through its own application, use your own application instead: for Outlook your own Entra application ID (see "Using your own application" above), for Gmail your own Google Desktop app client.
 - Use this only with mailboxes you are authorised to access.
 
 **If it still fails**:
@@ -340,7 +347,7 @@ The address contains a one-time authorization code. It is bound by PKCE (only th
 
 ## Known limitations
 
-- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application or your own public client; Gmail needs your own Google Desktop app client, see the new-features guide. Existing app-password accounts remain compatible; whether they work depends on the account's policy.
+- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application or your own public client; Gmail needs your own Google Desktop app client, see the new-features guide (only when the normal sign-in is blocked, the Thunderbird-compatible sign-in can be turned on in Advanced settings). Existing app-password accounts remain compatible; whether they work depends on the account's policy.
 - **Search match counts**. With `searchSource: "server"`, `count` is the server's candidate count. Every displayed message is verified against its envelope. `hasMore: true` confirms a match beyond the page. `hasMore: false` means all candidates were checked. The field is omitted if verification reached its limit before finding another match. The body fallback checks up to `bodySearchLimit` recent messages and reports its coverage in `bodyScan`.
 - **Body search**: the server side only searches subject / from / to / cc. Most servers (e.g. QQ) have unreliable IMAP `TEXT` / `HEADER` search, so with no results it falls back to a body scan of the most recent `bodySearchLimit` messages (slower; disable with `bodySearchFallback`).
 - **Attachments**: inline images aren't downloadable separately yet; a failed attachment match errors instead of downloading the wrong file (safe default).

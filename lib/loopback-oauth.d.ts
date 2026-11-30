@@ -3,9 +3,18 @@ export declare const LOOPBACK_FLOW_TIMEOUT_MS = 600000;
 export declare const MAX_AUTHORIZATION_CODE_LENGTH = 4096;
 /** Longest pasted callback address accepted. */
 export declare const MAX_PASTED_CALLBACK_LENGTH = 16384;
+export type LoopbackRedirectHost = 'localhost' | '127.0.0.1';
 export interface LoopbackProvider<C> {
-    /** Path of the registered redirect; '' is the bare origin with no trailing slash. */
-    callbackPath: string;
+    /**
+     * Path of the registered redirect; '' is the bare origin with no trailing
+     * slash. A function picks it per configuration (fixed for a flow once open).
+     */
+    callbackPath: string | ((cfg: C) => string);
+    /**
+     * Host the redirect names. `127.0.0.1` (default) listens on IPv4 only;
+     * `localhost` listens on 127.0.0.1 and, when available, ::1 on one port.
+     */
+    redirectHost?: LoopbackRedirectHost;
     /** What a flow is bound to; a configuration with another binding is another login. */
     binding(cfg: C): string;
     authorizeUrl(cfg: C, request: {
@@ -95,6 +104,12 @@ export declare class LoopbackOAuth<C extends {
     /** Bumped by every cancel: late results of an older start or refresh are void. */
     generationOf(name: string): number;
     private close;
+    /**
+     * Open the listeners for one flow: 127.0.0.1 on a random port, and for a
+     * localhost redirect ::1 on the same port. Returns the listening servers and
+     * the port; throws the listen failure message.
+     */
+    private bind;
     /** End a flow: drop the secrets and the proxy, stop listening. */
     private finish;
     private fail;
@@ -123,9 +138,9 @@ export declare class LoopbackOAuth<C extends {
     /**
      * Finish the login from a callback address the user pasted back by hand.
      *
-     * When the browser runs on another machine, `127.0.0.1` points at that
-     * machine and the redirect never reaches this process — but its address bar
-     * still holds the code. The address goes through `handleCallback`, the same
+     * When the browser runs on another machine, the loopback redirect
+     * (`localhost` / `127.0.0.1`) points at that machine and never reaches this
+     * process — but its address bar still holds the code. The address goes through `handleCallback`, the same
      * state check, exchange and persistence as a real callback.
      *
      * Host, scheme and port are deliberately not compared: the browser machine

@@ -173,16 +173,16 @@ test('非法取值 oauthFlow: bogus 报错，文案含「只能是 device 或 th
   )
 })
 
-test('Gmail 的 OAuth2 账号配 oauthFlow: thunderbird 报错，文案含「只适用于 Outlook / Microsoft」', t => {
+test('Gmail 的 OAuth2 账号配 oauthFlow: thunderbird 合法，解析结果带 Thunderbird 的 Google 应用', t => {
   // 注：Gmail 默认是密码认证（isOAuth2Account 只认 outlook 与 Exchange 主机），
   // 只有显式 authKind: oauth2 才会进入 thunderbird 分支，所以这里必须写 authKind。
+  // 细节（缺省凭据、显式优先）见 google-thunderbird.test.mjs。
   isolateHome(t)
-  assert.throws(
-    () => resolveEmailSettings({
-      accountsYaml: 'mail: { provider: gmail, user: me@gmail.com, authKind: oauth2, oauthFlow: thunderbird }\n',
-    }),
-    /只适用于 Outlook \/ Microsoft/,
-  )
+  const account = resolveEmailSettings({
+    accountsYaml: 'mail: { provider: gmail, user: me@gmail.com, authKind: oauth2, oauthFlow: thunderbird }\n',
+  }).accounts.get('mail')
+  assert.equal(account.oauthFlow, 'thunderbird')
+  assert.equal(account.clientId, '406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com')
 })
 
 test('password 认证账号写 oauthFlow: thunderbird 不报错，且解析结果不带该键（静默忽略）', t => {

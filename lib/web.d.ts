@@ -369,9 +369,10 @@ export declare class EmailSettingsBackend {
     /**
      * Finish a browser login (Thunderbird-compatible or Google) from a callback
      * address the user pasted back. The settings page offers this when the
-     * browser runs on another machine, where the `127.0.0.1` redirect cannot
-     * reach this process. `retryable` marks an input problem (wrong address,
-     * wrong state, no code): the login is still waiting and the page keeps it.
+     * browser runs on another machine, where the loopback redirect (`localhost`
+     * for Thunderbird, `127.0.0.1` for Google) cannot reach this process.
+     * `retryable` marks an input problem (wrong address, wrong state, no code):
+     * the login is still waiting and the page keeps it.
      */
     oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>>;
     responseJson(res: any, status: number, body: unknown): void;

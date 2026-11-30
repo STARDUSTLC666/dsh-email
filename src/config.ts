@@ -52,24 +52,62 @@ export const OUTLOOK_IMAP_HOST = 'outlook.office365.com'
 export const OUTLOOK_OAUTH2_CLIENT_ID = '15dcd5aa-00dd-487f-82d7-1d2b2c299e14'
 
 /**
+ * Thunderbird's Google registration, copied verbatim from Mozilla's
+ * `mailnews/base/src/OAuth2Providers.sys.mjs` (issuer `accounts.google.com`:
+ * clientId, clientSecret, usePKCE true, useExternalBrowser true). It is a
+ * Desktop-type ("installed application") client, so its secret is public by
+ * design and Google accepts any loopback redirect for it; Thunderbird itself
+ * redirects to the bare `http://127.0.0.1:<port>` origin.
+ *
+ * Only the opt-in `oauthFlow: thunderbird` of a Google account uses it, and
+ * only while the account names no `clientId` of its own. The secret never
+ * leaves the process except in the token requests to Google: it is not
+ * written to the YAML, not reported on a settings card and not logged.
+ */
+export const THUNDERBIRD_GOOGLE_CLIENT_ID = '406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com'
+export const THUNDERBIRD_GOOGLE_CLIENT_SECRET = 'kSmqreRr0qwBWJgbf5Y-PjSU'
+
+/**
+ * The Google application one account signs in with. An explicit `clientId`
+ * wins (with whatever secret the account names), exactly like the Microsoft
+ * Thunderbird mode; without one, `oauthFlow: thunderbird` falls back to
+ * Thunderbird's registration and its published secret. Idempotent, so it can
+ * be applied to an already resolved account and to raw card values alike.
+ */
+export function googleOAuthClientOf(cfg: { clientId?: string; clientSecret?: string; oauthFlow?: string }): { clientId: string; clientSecret: string } {
+  const thunderbird = cfg.oauthFlow === 'thunderbird'
+  const explicit = (cfg.clientId ?? '').trim()
+  const secret = cfg.clientSecret ?? ''
+  // No application of its own: Thunderbird's id always travels with
+  // Thunderbird's secret. A secret left in the account belongs to some other
+  // registration and must not be paired with Mozilla's id.
+  if (explicit === '') return thunderbird ? { clientId: THUNDERBIRD_GOOGLE_CLIENT_ID, clientSecret: THUNDERBIRD_GOOGLE_CLIENT_SECRET } : { clientId: '', clientSecret: secret }
+  return {
+    clientId: explicit,
+    clientSecret: secret !== '' ? secret : thunderbird && explicit === THUNDERBIRD_GOOGLE_CLIENT_ID ? THUNDERBIRD_GOOGLE_CLIENT_SECRET : '',
+  }
+}
+
+/**
  * How an account proves who it is. `password` covers every existing provider
  * (an app password / 授权码) and is the default, so nothing about them changes.
  */
 export type AuthKind = 'oauth2' | 'password'
 
 /**
- * Which browser login an Outlook account uses — an account-level choice, because
- * the same user often holds both a personal outlook.com address (where the
- * plugin's own application works) and a corporate mailbox whose tenant only
- * lets allow-listed mail clients through.
+ * Which application an OAuth2 account signs in through — an account-level
+ * choice, because the same user often holds both a personal address (where the
+ * normal login works) and a school or corporate mailbox whose administrator
+ * only lets allow-listed mail clients through. The settings page exposes it as
+ * an advanced opt-in switch, meant only for when the normal login is blocked.
  *
- *  - `device` (default): the plugin's own application with the device-code
- *    flow — nothing to open but a URL with a short code.
+ *  - `device` (default): Microsoft — the plugin's own application with the
+ *    device-code flow; Google — the browser login with the user's own Desktop
+ *    app client.
  *  - `thunderbird`: the browser sign-in Thunderbird itself performs, reusing
- *    Mozilla's public client id (`THUNDERBIRD_OAUTH2_CLIENT_ID`). Tenants that
- *    allow only the mail applications Microsoft has on its approved list accept
- *    it because the tenant sees Thunderbird; the plugin's own registration is
- *    refused there.
+ *    Mozilla's registration (`THUNDERBIRD_OAUTH2_CLIENT_ID` for Microsoft,
+ *    `THUNDERBIRD_GOOGLE_CLIENT_ID` + secret for Google). Organisations that
+ *    admit only approved mail applications often admit Thunderbird.
  *
  * The value only selects how the *first* login is obtained. A stored token is
  * bound to the application id that issued it, so switching this value or the
@@ -203,8 +241,9 @@ export interface AccountConfig {
   /**
    * Which browser login an OAuth2 account uses. Left unset, `device`: the
    * plugin's own application. `thunderbird` switches to the browser sign-in
-   * Thunderbird performs with Mozilla's public client id, which is what a
-   * tenant that only admits allow-listed mail clients accepts.
+   * Thunderbird performs with Mozilla's registration (Microsoft or Google),
+   * which is what an organisation that only admits allow-listed mail clients
+   * may accept. Meant only for when the normal login is blocked.
    */
   oauthFlow?: OAuthFlow
   /**
@@ -807,10 +846,9 @@ function resolveAccount(
     problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 thunderbird，当前是 "${forcedOAuthFlow}"`)
   }
   const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
+  // Both issuers know a Thunderbird mode: Microsoft borrows Mozilla's public
+  // client id, Google Mozilla's Desktop client id and secret.
   const thunderbirdFlow = oauth2 && forcedOAuthFlow === 'thunderbird'
-  if (thunderbirdFlow && oauthProvider === 'google') {
-    problems.push(`账号 "${name}" 的 oauthFlow: thunderbird 只适用于 Outlook / Microsoft 账号，Gmail 请使用 Google 登录`)
-  }
   // An OAuth2 account has no password on purpose: its credential is the token
   // in the OAuth2 store, and requiring a password would demand a secret
   // Microsoft no longer accepts for Exchange Online.
@@ -854,11 +892,16 @@ function resolveAccount(
   if (problems.length > 0) {
     throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
   }
-  const clientId = (acc.clientId ?? common.clientId ?? '').trim()
+  let clientId = (acc.clientId ?? common.clientId ?? '').trim()
   if (!['google','microsoft'].includes(oauthProvider)) throw new Error('oauthProvider 只能是 google 或 microsoft')
   // Application secrets belong to one registration; a different account-level
   // client ID must not silently inherit the shared registration's secret.
-  const clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
+  let clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
+  // A Google account in Thunderbird mode without an application of its own
+  // signs in with Thunderbird's Google registration (see googleOAuthClientOf).
+  if (oauth2 && oauthProvider === 'google' && thunderbirdFlow) {
+    ({ clientId, clientSecret } = googleOAuthClientOf({ clientId, clientSecret, oauthFlow: 'thunderbird' }))
+  }
   return {
     ...(receiveProtocol === 'pop3' ? { transport: 'pop3' as const, pop3 } : {}),
     saveSent,

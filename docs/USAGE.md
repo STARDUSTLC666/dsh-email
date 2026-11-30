@@ -210,7 +210,7 @@ work:
 | `accounts` | 无 | 具名账号表；账号级字段覆盖顶层简写 |
 | `accountsYaml` | 无 | 账号映射的 YAML 文本，由设置页的卡片编辑器写入；非空时覆盖 accounts |
 | `clientId` | 内置社区应用（见下） | OAuth2 账号的应用（客户端）ID：留空即用插件内置的公共客户端，填了则覆盖内置值（账号级也可覆盖顶层简写） |
-| `oauthFlow` | `device` | OAuth2 账号的登录方式：`device` 设备码（插件内置/自填应用），`thunderbird` Thunderbird 兼容模式（浏览器授权，用 Mozilla 的客户端 ID，适用于限制用户只能同意已验证发布者或管理员预先批准应用的租户） |
+| `oauthFlow` | `device` | OAuth2 账号的登录方式：`device` 正常登录（Outlook 设备码；Gmail 用自己的 Desktop app 客户端），`thunderbird` Thunderbird 兼容登录（借用 Mozilla 的应用身份，Outlook 与 Gmail 均可；仅当正常登录被学校或公司拦截时才用，见下文） |
 | `authKind` | 按 provider 派生 | 认证方式覆盖，取值 `oauth2` / `password`。缺省时按 provider 与 IMAP 主机派生；仍能用应用密码连 Exchange Online 的混合或本地租户可钉 `password`。设置页卡片的「认证方式」选择器即写此键 |
 | `serverPresets` | 无 | 自定义服务商预设的 YAML 文本（键=预设名，值含 `label?`/`imap`/`smtp`）；只存端点、不含凭证，设置页下拉会列出预设名并把端点预填进账号卡片，改预设不会重连已建立的连接 |
 | `defaultAccount` | 单账号时自动 | 工具省略 account 参数时使用的账号（多账号必填） |
@@ -280,14 +280,14 @@ work:
 - token 与签发它的应用 ID 绑定：换了 `clientId` 会被判为"换了应用"，需要重新登录（这是有意的，避免拿旧应用的凭据去撞新应用）。内置应用是所有没填 `clientId` 的账号共用的一份：将来某个版本把它换成项目自己的注册时，这些账号也会需要重新登录一次。
 - 如果你的租户是混合或本地部署、SMTP AUTH 仍然开着，用应用密码也能连：在卡片的「认证方式」里选「密码 / 授权码」即可，不必走 OAuth2。
 
-### Thunderbird 兼容模式（租户只允许同意已获批应用时）
+### Thunderbird 兼容登录（仅当正常登录被拦截时）
 
-**适用场景**：部分租户限制用户只能同意已验证发布者或管理员预先批准的应用；Thunderbird 往往已在这类租户中获批。这时插件内置的社区应用（或你自己注册、未经管理员批准的应用）会被拒绝，而 Thunderbird 兼容模式可能可以通过。
+**什么时候才开**：仅当正常登录被学校或公司拦截时——例如提示需要管理员批准、应用未获授权。部分组织只允许同意已验证发布者或管理员预先批准的应用，Thunderbird 往往已在其中获批，这时插件内置的社区应用（或你自己注册、未经批准的应用）会被拒绝，而 Thunderbird 兼容登录可能可以通过。正常登录能用时不要开：它借用 Mozilla Thunderbird 的应用身份，可能违反服务商条款，随时可能失效（见下方「风险与合规」）。
 
 **怎么开**：
 
-- 界面：设置页 → 邮件 (dsh-email) → 账号卡片 → OAuth2 登录区的「登录方式」下拉，选「Thunderbird 兼容（浏览器登录）」。
-- YAML：账号级写 `oauthFlow: thunderbird`；也可以写在顶层，作为所有账号的默认值。
+- 界面：设置页 → 邮件 (dsh-email) → OAuth 账号卡片（Outlook 或 Gmail）→ 展开「高级设置」→ 勾选「Thunderbird 兼容登录」。开关只在 OAuth 卡片上出现；开启后登录面板会显示一行「当前使用 Thunderbird 兼容登录（可在高级设置中关闭）」，高级设置默认展开。切换后需要重新登录。
+- YAML：账号级写 `oauthFlow: thunderbird`；也可以写在顶层，作为所有账号的默认值。关闭即删掉该键（或写 `device`）。
 
 ```yaml
 - id: tool-email
@@ -298,37 +298,44 @@ work:
     # 或多账号时写在某个账号上：accounts: { work: { provider: outlook, user: …, oauthFlow: thunderbird } }
 ```
 
-**它做了什么**：
+**Outlook 账号：它做了什么**：
 
 1. 插件使用 Mozilla 为 Thunderbird 注册的公共客户端 ID `9e5f94bc-e8a4-4e73-b8be-63364c29d753`。
 2. 点击登录后，面板给出一条微软授权链接（插件不会替你打开浏览器）；在浏览器里打开它完成登录，同意页显示的应用名是 **Thunderbird**。
-3. 授权完成后，浏览器回调到 `http://127.0.0.1:<随机端口>`；浏览器和 DSH 在同一台机器时，插件在本机接收回调，换取 access token 和 refresh token，面板自动更新。浏览器在另一台机器上时见下方「浏览器不在 DSH 本机时」。
+3. 授权完成后，浏览器回调到 `http://localhost:<随机端口>`（与 Thunderbird 相同；插件在同一端口同时监听 `127.0.0.1` 和 `::1`，本机没有 IPv6 时只用 `127.0.0.1`）；浏览器和 DSH 在同一台机器时，插件在本机接收回调，换取 access token 和 refresh token，面板自动更新。浏览器在另一台机器上时见下方「浏览器不在 DSH 本机时」。
 4. token 存入原来的 `oauth2-tokens.json`，IMAP / SMTP 共用，过期后靠 refresh token 自动续期。
+
+**Gmail 账号**：
+
+- 开启后无需填写自己的 Google 客户端 ID：插件使用 Mozilla 为 Thunderbird 注册的 Google 桌面应用客户端（ID `406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com`，连同 Mozilla 源码里公开的客户端密钥），授权码 + PKCE，授权页显示的应用名是 **Thunderbird**。
+- 回调地址为 `http://127.0.0.1:<随机端口>`（与 Thunderbird 相同，按 Google 建议用 IPv4 回环地址）；浏览器不在本机时同样可以粘贴回调地址。
+- 卡片里已填了自己的 Google 客户端 ID 时，它优先于 Thunderbird 的内置 ID（与 Outlook 相同）；清空后才会使用内置 ID。
+- 用自己客户端登录得到的令牌和 Thunderbird 兼容登录得到的令牌互不通用：切换开关后需要重新登录。
 
 **与设备码模式的差异**：
 
-- **登录在浏览器里完成，浏览器须能直连微软**：浏览器必须能直接访问 `login.microsoftonline.com`。账号的 `proxy` 只作用于插件自己的连接，**不作用于浏览器**；只能通过代理上网时，需要让浏览器本身能访问微软登录页。
+- **登录在浏览器里完成，浏览器须能直连服务商**：浏览器必须能直接访问 `login.microsoftonline.com`（Gmail 为 `accounts.google.com`）。账号的 `proxy` 只作用于插件自己的连接，**不作用于浏览器**；只能通过代理上网时，需要让浏览器本身能访问微软登录页。
 - **租户审计日志显示为 Thunderbird**：这次登录在同意页和租户审计日志里归属 Thunderbird，而不是插件或社区应用。
-- **换登录方式或改 `clientId` 都需重新登录**：token 绑定应用 ID。切换 `oauthFlow`，或改动 `clientId`，都要重新登录一次。
+- **切换开关或改 `clientId` 都需重新登录**：token 绑定应用 ID。切换 `oauthFlow`，或改动 `clientId`，都要重新登录一次。
 
 #### 浏览器不在 DSH 本机时
 
-回调地址 `http://127.0.0.1:<端口>` 指向的是**打开浏览器的那台机器**。DSH 跑在服务器 / 另一台电脑上时，授权完成后浏览器会显示「无法连接」/「拒绝连接」之类的错误页——这是正常的，授权码已经在地址栏里了：
+回调地址 `http://localhost:<端口>`（Google 登录为 `http://127.0.0.1:<端口>/oauth/google/callback`，Gmail 的 Thunderbird 兼容登录为 `http://127.0.0.1:<端口>`）指向的是**打开浏览器的那台机器**。DSH 跑在服务器 / 另一台电脑上时，授权完成后浏览器会显示「无法连接」/「拒绝连接」之类的错误页——这是正常的，授权码已经在地址栏里了：
 
-1. 复制浏览器地址栏里的**完整地址**（形如 `http://127.0.0.1:53682/?code=…&state=…`）。
+1. 复制浏览器地址栏里的**完整地址**（形如 `http://localhost:53682/?code=…&state=…`，微软有时会显示成 `https://localhost/?code=…`）。
 2. 回到 DSH 设置页，粘贴到登录面板的输入框，点「提交回调地址」。
 3. 插件用地址里的 `state` 核对它确实属于这次登录（主机名、端口、http/https 不做比对，微软改写成 `https://localhost` 也能用），再在本机兑换令牌。地址不对、`state` 不匹配或缺授权码时面板就地提示，登录继续等待，可重新粘贴。
 4. 一次登录 10 分钟内有效，过期需重新发起。
 
 该地址含一次性授权码，受 PKCE 绑定（只有发起这次登录的 DSH 能兑换），但仍请勿分享或贴到别处。
 
-**已知限制**：插件不额外核对「浏览器里登录的是不是卡片里填的那个地址」（设备码模式同样不核对）。如果浏览器里登录的是另一个账号，地址不一致会在 IMAP 登录阶段失败。
+**已知限制**：插件不额外核对「浏览器里登录的是不是卡片里填的那个地址」（设备码模式同样不核对）。如果浏览器里登录的是另一个账号，地址不一致会在 IMAP 登录阶段失败。Gmail 登录（含 Thunderbird 兼容登录）会核对 Google 返回的已验证邮箱，不一致时不保存令牌。
 
 **风险与合规**：
 
-- 这是**借用 Mozilla 为 Thunderbird 注册的应用身份**，不是插件自己的注册。Thunderbird 的源码（`mailnews/base/src/OAuth2Providers.sys.mjs`）在注册表注释里明确写着：`Don't copy these values for your own application - register one for yourself!` 本功能与该注释的意图相悖，请自行评估是否在合规上可接受。
+- 这是**借用 Mozilla 为 Thunderbird 注册的应用身份**（Microsoft 与 Google 两份），不是插件自己的注册，可能违反服务商条款。Thunderbird 的源码（`mailnews/base/src/OAuth2Providers.sys.mjs`）在注册表注释里明确写着：`Don't copy these values for your own application - register one for yourself!` 本功能与该注释的意图相悖，请自行评估是否在合规上可接受。
 - 若 Mozilla 注销或变更该注册，此模式会立即失效，需要改用其他登录方式。同一段注释也说这份硬编码注册（甚至注册本身）将来会被动态注册取代而消失，所以它不是一个可以长期依赖的稳定身份。
-- 若组织的安全团队要求可审计的自家应用，应改用自备 Entra 应用 ID（在卡片或 YAML 中填 `clientId`，见上文「换成自己的应用」）。
+- 若组织的安全团队要求可审计的自家应用，应改用自备应用：Outlook 填自备 Entra 应用 ID（见上文「换成自己的应用」），Gmail 填自建的 Google Desktop app 客户端。
 - 请只在你自己有权访问的邮箱上使用。
 
 **仍然失败怎么办**：
@@ -340,7 +347,7 @@ work:
 
 ## 已知限制
 
-- **OAuth2 支持 Outlook / Exchange Online 与 Gmail**：Outlook 可使用内置社区应用或自己的公共客户端；Gmail 需创建自己的 Google Desktop app 客户端，详见新增功能说明。既有应用密码账号保持兼容，是否可用取决于账号政策。
+- **OAuth2 支持 Outlook / Exchange Online 与 Gmail**：Outlook 可使用内置社区应用或自己的公共客户端；Gmail 需创建自己的 Google Desktop app 客户端，详见新增功能说明（仅当正常登录被拦截时，可在高级设置里开 Thunderbird 兼容登录）。既有应用密码账号保持兼容，是否可用取决于账号政策。
 - **搜索的匹配数**：`searchSource: "server"` 时，`count` 表示服务端候选数，显示的每封都经过信封复核。`hasMore` 为 `true` 表示已核实下一页至少有一封，`false` 表示候选已核完。达到核验上限且未找到下一页匹配时省略此字段。正文回退只检查最近 `bodySearchLimit` 封，`bodyScan` 记录实际覆盖范围。
 - **正文搜索**：服务器端只搜 subject / from / to / cc；多数服务器（如 QQ）的 IMAP `TEXT` / `HEADER` 搜索不可靠，无结果时回退到最近 `bodySearchLimit` 封的正文扫描（较慢，可用 `bodySearchFallback` 关闭）。
 - **附件**：内嵌图片暂不支持单独下载；附件定位失败会直接报错而不是下载错误文件（安全默认）。

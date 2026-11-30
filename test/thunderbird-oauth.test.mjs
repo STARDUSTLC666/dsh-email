@@ -1,5 +1,5 @@
 /**
- * Thunderbird 兼容的 Microsoft 浏览器登录（授权码 + PKCE + 127.0.0.1 回环）。
+ * Thunderbird 兼容的 Microsoft 浏览器登录（授权码 + PKCE + http://localhost 回环，监听 127.0.0.1 与 ::1）。
  *
  * 所有发往 login.microsoftonline.com 的请求都是假的：模块层注入 proxyFetch，
  * 接线层替换 globalThis.fetch。回调则用真实 fetch / http 打真实的回环端口。
@@ -10,6 +10,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
+import net from 'node:net'
 import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -18,7 +19,7 @@ import { join } from 'node:path'
 const SUITE_HOME = mkdtempSync(join(tmpdir(), 'dsh-email-tb-suite-'))
 const ORIGINAL_HOME = process.env.DSH_HOME
 process.env.DSH_HOME = SUITE_HOME
-const { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID, TB_AUTHORIZE_URL, TB_TOKEN_URL, TB_FLOW_TIMEOUT_MS } = await import('../lib/thunderbird-oauth.js')
+const { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID, TB_AUTHORIZE_URL, TB_TOKEN_URL, TB_FLOW_TIMEOUT_MS, TB_REDIRECT_HOST } = await import('../lib/thunderbird-oauth.js')
 const {
   startOAuthLogin, pollOAuthLogin, submitOAuthCallback, cancelOAuthFlow, oauth2StateOf, readTokenStore, writeTokenStore, clearTokenFor,
 } = await import('../lib/oauth2.js')
@@ -81,16 +82,42 @@ function callback(start, changes = {}) {
   return url
 }
 
-/** 带自定义 Host 头的原始请求（fetch 不允许改 Host）；不复用连接。 */
-function rawGet(url, headers = {}) {
+/** 带自定义 Host 头的原始请求（fetch 不允许改 Host）；不复用连接。address 指定实际连接的 IP。 */
+function rawGet(url, headers = {}, address) {
   return new Promise((resolve, reject) => {
-    const req = http.get({ host: url.hostname, port: url.port, path: url.pathname + url.search, headers, agent: false }, res => {
+    const req = http.get({ host: address ?? url.hostname, port: url.port, path: url.pathname + url.search, headers, agent: false }, res => {
       const chunks = []
       res.on('data', chunk => chunks.push(chunk))
       res.on('end', () => resolve({ status: res.statusCode, text: Buffer.concat(chunks).toString('utf8') }))
     })
     req.on('error', reject)
   })
+}
+
+/** 本机能否绑定 ::1（禁用 IPv6 的 CI 上为 false，相关用例跳过）。 */
+let ipv6Probe
+function ipv6Available() {
+  ipv6Probe ??= new Promise(resolve => {
+    const server = net.createServer()
+    server.once('error', () => resolve(false))
+    server.listen({ host: '::1', port: 0, ipv6Only: true }, () => server.close(() => resolve(true)))
+  })
+  return ipv6Probe
+}
+
+/** host:port 上能否建立 TCP 连接。 */
+function portOpen(host, port) {
+  return new Promise(resolve => {
+    const socket = net.connect({ host, port })
+    socket.once('connect', () => { socket.destroy(); resolve(true) })
+    socket.once('error', () => resolve(false))
+  })
+}
+
+/** 127.0.0.1 与 ::1 上该端口都已不可连接。 */
+async function assertPortClosed(port) {
+  assert.equal(await portOpen('127.0.0.1', port), false, '127.0.0.1:' + port + ' 仍在监听')
+  if (await ipv6Available()) assert.equal(await portOpen('::1', port), false, '[::1]:' + port + ' 仍在监听')
 }
 
 async function hit(url) {
@@ -134,7 +161,8 @@ test('授权 URL：参数齐全，默认用 Thunderbird 客户端 ID，回环地
   assert.match(q.get('state'), /^[A-Za-z0-9_-]{43}$/)
   assert.equal(q.get('code_challenge_method'), 'S256')
   assert.match(q.get('code_challenge'), /^[A-Za-z0-9_-]{43}$/)
-  assert.match(q.get('redirect_uri'), /^http:\/\/127\.0\.0\.1:\d+$/, 'redirect_uri 不得带尾斜杠')
+  assert.equal(TB_REDIRECT_HOST, 'localhost')
+  assert.match(q.get('redirect_uri'), /^http:\/\/localhost:\d+$/, 'redirect_uri 为 http://localhost:<端口>，不得带尾斜杠')
   assert.ok(Number(new URL(q.get('redirect_uri')).port) > 0)
   assert.equal(auth.flowState('work', cfg), 'pending')
 })
@@ -210,11 +238,12 @@ test('state 校验：错误/缺失/重复的 state 与错误 Host 头一律 403�
   assert.equal((await hit(doubled)).status, 403)
   const favicon = new URL('/favicon.ico', good)
   assert.equal((await hit(favicon)).status, 403)
-  const badHost = await rawGet(good, { host: 'localhost:' + good.port })
+  const badHost = await rawGet(good, { host: 'evil.com:' + good.port })
   assert.equal(badHost.status, 403)
   assert.match(badHost.text, /登录回调校验失败/)
-  const otherPort = await rawGet(good, { host: '127.0.0.1:1' })
-  assert.equal(otherPort.status, 403)
+  for (const host of ['127.0.0.1:1', 'localhost:1', 'localhost', 'localhost.evil.com:' + good.port, '[::2]:' + good.port]) {
+    assert.equal((await rawGet(good, { host })).status, 403, host)
+  }
 
   assert.equal(calls.length, 0, '校验失败不得发起 token 请求')
   assert.equal(persisted.length, 0)
@@ -283,19 +312,22 @@ test('同一账号同一配置连续 start：返回同一个 URL，只开一个�
   syncBuiltinESMExports()
   t.after(() => { http.createServer = realCreateServer; syncBuiltinESMExports() })
 
+  // 每个流程的监听数：127.0.0.1 一个，本机有 ::1 时再加一个（同端口）。
+  const per = (await ipv6Available()) ? 2 : 1
   const { auth } = setup(t)
   const first = await auth.start('work', cfg)
   const second = await auth.start('work', { ...cfg, user: cfg.user.toUpperCase() })
   assert.equal(second.url, first.url)
-  assert.equal(opened, 1)
+  assert.equal(opened, per)
   // 两次几乎同时的点击也共享同一个监听
   const [a, b] = await Promise.all([auth.start('other', cfg), auth.start('other', cfg)])
   assert.equal(a.url, b.url)
-  assert.equal(opened, 2)
+  assert.equal(opened, 2 * per)
   // 换了应用 ID 则旧流程作废、重开端口
   const changed = await auth.start('work', { ...cfg, clientId: '11111111-2222-3333-4444-555555555555' })
   assert.notEqual(changed.url, first.url)
-  assert.equal(opened, 3)
+  assert.equal(opened, 3 * per)
+  await assertPortClosed(Number(new URL(callback(first)).port))
   await assert.rejects(fetch(callback(first)), error => error.cause?.code === 'ECONNREFUSED')
 })
 
@@ -361,6 +393,192 @@ test('安全性：成功响应缺 access_token 或返回非 JSON 时也不回显
     assertNoSecrets(page.text)
     pollError(auth, 's' + index, cfg)
   }
+})
+
+// --- localhost 回调：双栈监听 / Host 校验 / 退回 IPv4 ---------------------------------
+
+/**
+ * 替换 http.createServer：listen 到 ::1 时按 plan 依次注入错误码（null 表示放行真实 listen），
+ * 记录所有创建的 server。loopback-oauth 用具名导入，靠 syncBuiltinESMExports 生效。
+ */
+function patchServers(t, plan = []) {
+  const realCreateServer = http.createServer
+  const servers = []
+  const queue = [...plan]
+  http.createServer = (...args) => {
+    const server = realCreateServer.apply(http, args)
+    const realListen = server.listen
+    server.listen = function (options, ...rest) {
+      if (options?.host === '::1' && queue.length > 0) {
+        const code = queue.shift()
+        if (code !== null) {
+          process.nextTick(() => server.emit('error', Object.assign(new Error('listen ' + code + ' ::1 (测试注入)'), { code })))
+          return server
+        }
+      }
+      return realListen.call(server, options, ...rest)
+    }
+    servers.push(server)
+    return server
+  }
+  syncBuiltinESMExports()
+  t.after(() => { http.createServer = realCreateServer; syncBuiltinESMExports() })
+  return servers
+}
+
+test('localhost 回调：同一端口同时监听 127.0.0.1 与 ::1，绝不监听通配地址', async t => {
+  const servers = patchServers(t)
+  const { auth } = setup(t)
+  const start = await auth.start('work', cfg)
+  const port = Number(new URL(callback(start)).port)
+  const addresses = servers.filter(server => server.listening).map(server => server.address())
+  for (const address of addresses) {
+    assert.equal(address.port, port)
+    assert.ok(['127.0.0.1', '::1'].includes(address.address), '只允许回环地址：' + address.address)
+  }
+  assert.deepEqual(addresses.map(a => a.address).sort(), (await ipv6Available()) ? ['127.0.0.1', '::1'] : ['127.0.0.1'])
+})
+
+test('localhost 回调：从 127.0.0.1 连接成功，兑换用的 redirect_uri 与授权请求一致', async t => {
+  const { auth, calls } = setup(t)
+  const start = await auth.start('work', cfg)
+  const good = callback(start)
+  const page = await rawGet(good, { host: 'localhost:' + good.port }, '127.0.0.1')
+  assert.equal(page.status, 200)
+  assert.match(page.text, /登录完成/)
+  assert.equal(calls[0].params.get('redirect_uri'), 'http://localhost:' + good.port)
+  assert.equal(calls[0].params.get('redirect_uri'), new URL(start.url).searchParams.get('redirect_uri'))
+  await assertPortClosed(Number(good.port))
+})
+
+test('localhost 回调：从 ::1 连接成功（浏览器把 localhost 解析成 IPv6）', async t => {
+  if (!(await ipv6Available())) return t.skip('本机不可用 ::1')
+  const { auth, calls, persisted } = setup(t)
+  const start = await auth.start('work', cfg)
+  const good = callback(start)
+  const page = await rawGet(good, { host: 'localhost:' + good.port }, '::1')
+  assert.equal(page.status, 200)
+  assert.match(page.text, /登录完成/)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].params.get('redirect_uri'), 'http://localhost:' + good.port)
+  assert.equal(persisted.length, 1)
+  assert.deepEqual(auth.poll('work', cfg), { status: 'ok', user: cfg.user })
+  await assertPortClosed(Number(good.port))
+})
+
+test('Host 头：localhost / 127.0.0.1 / [::1]（含大写）带本端口都接受，evil.com:端口 拒绝', async t => {
+  const hosts = ['localhost', '127.0.0.1', '[::1]', 'LocalHost']
+  for (const [index, name] of hosts.entries()) {
+    const { auth, calls } = setup(t)
+    const flow = 'h' + index
+    const start = await auth.start(flow, cfg)
+    const good = callback(start)
+    const evil = await rawGet(good, { host: 'evil.com:' + good.port }, '127.0.0.1')
+    assert.equal(evil.status, 403)
+    assert.equal(calls.length, 0, 'evil.com 不得触发兑换')
+    const page = await rawGet(good, { host: name + ':' + good.port }, '127.0.0.1')
+    assert.equal(page.status, 200, name)
+    assert.equal(calls.length, 1)
+  }
+})
+
+for (const code of ['EADDRNOTAVAIL', 'EAFNOSUPPORT']) {
+  test('::1 不可用（' + code + '）：静默退回仅 IPv4，仍用 localhost 回调并能登录', async t => {
+    const servers = patchServers(t, [code])
+    const { auth, calls } = setup(t)
+    const start = await auth.start('work', cfg)
+    const good = callback(start)
+    assert.equal(good.hostname, 'localhost')
+    assert.equal(servers.filter(server => server.listening).length, 1, '只剩 IPv4 监听')
+    const page = await rawGet(good, { host: 'localhost:' + good.port }, '127.0.0.1')
+    assert.equal(page.status, 200)
+    assert.equal(calls[0].params.get('redirect_uri'), 'http://localhost:' + good.port)
+    assert.deepEqual(auth.poll('work', cfg), { status: 'ok', user: cfg.user })
+    assert.ok(servers.every(server => !server.listening), '失败的 ::1 与 IPv4 监听都已关闭')
+  })
+}
+
+test('::1 同端口已被占用（EADDRINUSE）：整体换端口重试，旧端口释放，登录成功', async t => {
+  if (!(await ipv6Available())) return t.skip('本机不可用 ::1')
+  const servers = patchServers(t, ['EADDRINUSE', null])
+  const { auth } = setup(t)
+  const start = await auth.start('work', cfg)
+  assert.equal(servers.length, 4, '第一次 IPv4 + 失败的 ::1，第二次两个')
+  const listening = servers.filter(server => server.listening)
+  assert.equal(listening.length, 2)
+  const good = callback(start)
+  for (const server of listening) assert.equal(server.address().port, Number(good.port))
+  assert.equal(servers[0].listening, false, '第一次的 IPv4 监听已关闭')
+  const page = await rawGet(good, { host: 'localhost:' + good.port }, '::1')
+  assert.equal(page.status, 200)
+})
+
+test('::1 一直被占用：重试有限次后报开端口失败，不残留任何监听', async t => {
+  const servers = patchServers(t, Array(20).fill('EADDRINUSE'))
+  const { auth } = setup(t)
+  await assert.rejects(auth.start('work', cfg), /开启登录回调端口/)
+  assert.ok(servers.length > 2 && servers.length <= 16, '有限次重试：' + servers.length)
+  assert.ok(servers.every(server => !server.listening))
+  assert.equal(auth.flowState('work', cfg), 'none')
+})
+
+test('终态（成功 / 拒绝 / 兑换失败 / cancel / 超时 / dispose）后 127.0.0.1 与 ::1 都不可连接', async t => {
+  const finishes = {
+    ok: async ({ start }) => assert.equal((await hit(callback(start))).status, 200),
+    denied: async ({ start }) => assert.equal((await hit(callback(start, { code: null, error: 'access_denied' }))).status, 400),
+    failed: async ({ start }) => assert.equal((await hit(callback(start))).status, 400),
+    cancel: async ({ auth }) => auth.cancel('work'),
+    timeout: async ({ auth, tick }) => { tick(TB_FLOW_TIMEOUT_MS); assert.throws(() => auth.poll('work', cfg), /超时/) },
+    dispose: async ({ auth }) => auth.dispose(),
+  }
+  for (const [kind, finish] of Object.entries(finishes)) {
+    let clock = 1_000_000
+    const servers = patchServers(t)
+    const { auth } = setup(t, { now: () => clock, ...(kind === 'failed' ? { handler: () => json({ error: 'invalid_grant' }, 400) } : {}) })
+    const start = await auth.start('work', cfg)
+    const port = Number(new URL(callback(start)).port)
+    assert.equal(await portOpen('127.0.0.1', port), true)
+    if (await ipv6Available()) assert.equal(await portOpen('::1', port), true)
+    await finish({ auth, start, tick: ms => { clock += ms } })
+    await assertPortClosed(port)
+    assert.ok(servers.every(server => !server.listening), kind + '：仍有监听')
+  }
+})
+
+test('粘贴：http://localhost:端口/?code=… 与 https://localhost/?code=… 都能完成登录', async t => {
+  for (const [index, base] of [null, 'https://localhost/'].entries()) {
+    const { auth, calls, persisted } = setup(t)
+    const name = 'p' + index
+    const start = await auth.start(name, cfg)
+    const pasted = callback(start)
+    const url = new URL(base ?? pasted.href)
+    url.searchParams.set('code', CODE)
+    url.searchParams.set('state', pasted.searchParams.get('state'))
+    if (base === null) assert.match(url.href, /^http:\/\/localhost:\d+\/\?/)
+    assert.deepEqual(await auth.submitCallback(name, cfg, url.href), { ok: true }, url.origin)
+    assert.equal(calls[0].params.get('redirect_uri'), new URL(start.url).searchParams.get('redirect_uri'), '兑换仍用原 redirect_uri')
+    assert.equal(persisted.length, 1)
+    await assertPortClosed(Number(pasted.port))
+  }
+  // 缺协议头的 localhost:端口/?… 也按地址处理
+  const { auth } = setup(t)
+  const start = await auth.start('bare', cfg)
+  const bare = callback(start).href.replace(/^http:\/\//, '')
+  assert.match(bare, /^localhost:\d+\/\?/)
+  assert.deepEqual(await auth.submitCallback('bare', cfg, bare), { ok: true })
+})
+
+test('回退开关：redirectHost 设为 127.0.0.1 时只监听 IPv4、Host 只认 127.0.0.1', async t => {
+  isolate(t)
+  const servers = patchServers(t)
+  const auth = new ThunderbirdOAuth({ persist: (_n, _l, doc) => doc.access_token, proxyFetch: async () => tokenOk(), redirectHost: '127.0.0.1' })
+  t.after(() => auth.dispose())
+  const start = await auth.start('work', cfg)
+  const good = callback(start)
+  assert.match(new URL(start.url).searchParams.get('redirect_uri'), /^http:\/\/127\.0\.0\.1:\d+$/)
+  assert.equal(servers.filter(server => server.listening).length, 1)
+  assert.equal((await rawGet(good, { host: 'localhost:' + good.port })).status, 403)
+  assert.equal((await rawGet(good, { host: '127.0.0.1:' + good.port })).status, 200)
 })
 
 // --- 接线层 ------------------------------------------------------------------

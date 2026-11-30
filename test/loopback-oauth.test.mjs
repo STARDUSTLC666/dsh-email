@@ -312,8 +312,9 @@ test('dispose 期间正在 listen 的 start 被取消，不残留监听', async 
   const pending = auth.start('work', cfg)
   auth.dispose()
   await assert.rejects(pending, /登录已取消/)
-  assert.equal(servers.length, 1)
-  assert.equal(servers[0].listening, false)
+  // localhost 回调可能开了 127.0.0.1 与 ::1 两个监听，都不得残留。
+  assert.ok(servers.length >= 1 && servers.length <= 2)
+  assert.ok(servers.every(server => !server.listening))
   assert.equal(auth.flowState('work', cfg), 'none')
 })
 
@@ -334,6 +335,8 @@ test('共用骨架：HTTP 回调与粘贴走同一条校验——HTTP 带错 Hos
   const wrongPath = await fetch(new URL('/other?state=' + state + '&code=c', redirect))
   assert.equal(wrongPath.status, 403)
   assert.deepEqual(await loop.submitCallback('a', { user: 'u' }, 'https://localhost/elsewhere?code=c&state=' + state), { ok: true })
+  // 未声明 redirectHost 的 provider 保持 127.0.0.1（Google 的行为）
+  assert.equal(redirect.hostname, '127.0.0.1')
   assert.equal(committed, 1)
 })
 

@@ -2081,7 +2081,7 @@ test('the settings editor names the application an empty clientId falls back to'
   // One entry per supported UI locale: zh, en, es, fr, de, ja, pt, ru.
   assert.equal((source.match(/"oauth\.clientIdBuiltIn":/g) ?? []).length, 8, 'every supported locale states which app is used')
   assert.match(source, /builtInClientId !== "" \? builtInClientId/, 'the field previews the app in effect')
-  assert.match(source, /builtInClientId === ""\s*\n\s*\? h\("div", \{ className: "dshe-alert warn" \}/,
+  assert.match(source, /builtInClientId === ""(?: && !googleThunderbirdApp)?\s*\n\s*\? h\("div", \{ className: "dshe-alert warn" \}/,
     'the「no application」warning is only for builds without a built-in app')
 })
 

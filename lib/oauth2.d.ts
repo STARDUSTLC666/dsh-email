@@ -116,7 +116,12 @@ export type OAuth2PollResult = {
  * the browser; on success the token is persisted before this returns.
  */
 export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy'>): Promise<OAuth2PollResult>;
-/** How one account signs in: which of the three logins the settings page drives. */
+/**
+ * How one account signs in: which of the three logins the settings page drives.
+ * A Google account in Thunderbird mode is still the `google` login: it only
+ * swaps the application (see `googleOAuthClientOf`), and the loopback flow is
+ * bound to that application, so toggling the mode mid-login voids it.
+ */
 export type OAuthLoginFlow = 'device' | 'thunderbird' | 'google';
 export declare function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow;
 export interface OAuthLoginStart {

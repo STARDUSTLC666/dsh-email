@@ -1,7 +1,18 @@
 /**
  * The loopback half of an OAuth2 browser sign-in (authorization code + PKCE
- * S256 + an `http://127.0.0.1:<random port>` redirect), shared by the Google
- * login and the Thunderbird-compatible Microsoft login.
+ * S256 + a loopback redirect on a random port), shared by the Google login and
+ * the Thunderbird-compatible Microsoft login.
+ *
+ * Each provider picks the redirect host (`redirectHost`):
+ * - `127.0.0.1` (the default; Google): the redirect names the IPv4 literal and
+ *   one listener on 127.0.0.1 answers it.
+ * - `localhost` (Thunderbird): the redirect is `http://localhost:<port>`, the
+ *   form Mozilla's registration lists. A browser may resolve `localhost` to
+ *   127.0.0.1 or to ::1, so the same port is opened on both. If ::1 cannot be
+ *   bound at all (IPv6 disabled: EADDRNOTAVAIL / EAFNOSUPPORT, …) the flow
+ *   silently runs on IPv4 alone; if the port is already taken on ::1 by
+ *   someone else, a fresh port is tried, since that process could otherwise
+ *   receive the callback. Wildcard addresses (0.0.0.0, ::) are never bound.
  *
  * This module owns the parts both providers do identically: one listener per
  * account, de-duplicated starts, cancellation generations, the ten-minute
@@ -14,7 +25,7 @@
  * Neither the authorization code nor any token is ever logged, echoed into a
  * callback page or put into an error message.
  */
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { createServer, type IncomingMessage, type RequestListener, type Server, type ServerResponse } from 'node:http'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 
 export const LOOPBACK_FLOW_TIMEOUT_MS = 600_000
@@ -23,7 +34,10 @@ export const MAX_AUTHORIZATION_CODE_LENGTH = 4096
 /** Longest pasted callback address accepted. */
 export const MAX_PASTED_CALLBACK_LENGTH = 16384
 
-const LISTEN_FAILED = '无法在本机 127.0.0.1 开启登录回调端口，请检查防火墙或占用后重试'
+/** How many random ports are tried when ::1 already has the IPv4 port taken. */
+const DUAL_STACK_ATTEMPTS = 8
+
+const LISTEN_FAILED = '无法在本机回环地址（127.0.0.1）开启登录回调端口，请检查防火墙或端口占用后重试'
 const CANCELLED = '登录已取消，请重新发起登录'
 const TIMED_OUT = '登录已超时（10 分钟），请重新发起登录'
 const CHANGED = '登录期间账号配置已改变，未保存令牌，请重新发起登录'
@@ -43,9 +57,19 @@ const PAGE_NO_CODE = '授权页没有返回授权码，请重新发起登录'
 const PAGE_LONG_CODE = '授权码长度异常，请重新发起登录'
 const PAGE_INCOMPLETE = '登录未完成，请返回 DSH 重试'
 
+export type LoopbackRedirectHost = 'localhost' | '127.0.0.1'
+
 export interface LoopbackProvider<C> {
-  /** Path of the registered redirect; '' is the bare origin with no trailing slash. */
-  callbackPath: string
+  /**
+   * Path of the registered redirect; '' is the bare origin with no trailing
+   * slash. A function picks it per configuration (fixed for a flow once open).
+   */
+  callbackPath: string | ((cfg: C) => string)
+  /**
+   * Host the redirect names. `127.0.0.1` (default) listens on IPv4 only;
+   * `localhost` listens on 127.0.0.1 and, when available, ::1 on one port.
+   */
+  redirectHost?: LoopbackRedirectHost
   /** What a flow is bound to; a configuration with another binding is another login. */
   binding(cfg: C): string
   authorizeUrl(cfg: C, request: { state: string; challenge: string; redirect: string }): string
@@ -84,7 +108,10 @@ export type PastedCallbackResult = { ok: true } | { ok: false; message: string; 
 
 interface Flow<C> {
   binding: string
-  server: Server
+  /** Every listener of this flow (127.0.0.1, plus ::1 for a localhost redirect). */
+  servers: Server[]
+  /** Host headers the listener accepts (lower case, with the port). */
+  hosts: ReadonlySet<string>
   timer: ReturnType<typeof setTimeout>
   state: string
   verifier: string
@@ -116,6 +143,23 @@ function page(res: ServerResponse, status: number, message: string): void {
     'x-content-type-options': 'nosniff',
   })
   res.end(message)
+}
+
+/** Listen on exactly `host`:`port`; rejects with the listen error. */
+function listenOn(server: Server, host: string, port: number): Promise<void> {
+  return new Promise<void>((resolve, reject) => {
+    const failed = (error: Error) => reject(error)
+    server.once('error', failed)
+    server.listen({ host, port, exclusive: true, ...(host === '::1' ? { ipv6Only: true } : {}) }, () => {
+      server.off('error', failed)
+      resolve()
+    })
+  })
+}
+
+function closeServer(server: Server): void {
+  server.close()
+  server.closeIdleConnections?.()
 }
 
 function sameSecret(given: string, expected: string): boolean {
@@ -188,8 +232,48 @@ export class LoopbackOAuth<C extends { proxy?: string }> {
 
   private close(flow: Flow<C>): void {
     clearTimeout(flow.timer)
-    flow.server.close()
-    flow.server.closeIdleConnections?.()
+    for (const server of flow.servers) closeServer(server)
+  }
+
+  /**
+   * Open the listeners for one flow: 127.0.0.1 on a random port, and for a
+   * localhost redirect ::1 on the same port. Returns the listening servers and
+   * the port; throws the listen failure message.
+   */
+  private async bind(handler: RequestListener): Promise<{ servers: Server[]; port: number }> {
+    const dual = this.provider.redirectHost === 'localhost'
+    for (let attempt = 0; ; attempt++) {
+      const v4 = createServer(handler)
+      try {
+        await listenOn(v4, '127.0.0.1', 0)
+      } catch {
+        closeServer(v4)
+        throw this.provider.error(LISTEN_FAILED)
+      }
+      const address = v4.address()
+      if (address === null || typeof address === 'string') {
+        closeServer(v4)
+        throw this.provider.error(LISTEN_FAILED)
+      }
+      if (!dual) return { servers: [v4], port: address.port }
+      const v6 = createServer(handler)
+      try {
+        await listenOn(v6, '::1', address.port)
+        return { servers: [v4, v6], port: address.port }
+      } catch (error) {
+        closeServer(v6)
+        // Port taken on ::1: whoever holds it could answer a browser that
+        // resolves localhost to ::1, so move both listeners to another port.
+        if ((error as NodeJS.ErrnoException)?.code === 'EADDRINUSE') {
+          closeServer(v4)
+          if (attempt + 1 < DUAL_STACK_ATTEMPTS) continue
+          throw this.provider.error(LISTEN_FAILED)
+        }
+        // No usable ::1 (IPv6 disabled or unsupported): IPv4 alone still works,
+        // because a browser that cannot use ::1 resolves localhost to 127.0.0.1.
+        return { servers: [v4], port: address.port }
+      }
+    }
   }
 
   /** End a flow: drop the secrets and the proxy, stop listening. */
@@ -266,35 +350,30 @@ export class LoopbackOAuth<C extends { proxy?: string }> {
 
   private async open(name: string, cfg: C, stamp: string, generation: number, current?: () => C | undefined): Promise<{ url: string; expiresIn: number }> {
     let flow: Flow<C> | undefined
-    const server = createServer((req, res) => {
+    const { servers, port } = await this.bind((req, res) => {
       this.onRequest(name, flow, req, res).catch(() => page(res, 400, PAGE_INCOMPLETE))
     })
-    try {
-      await new Promise<void>((resolve, reject) => {
-        server.once('error', reject)
-        server.listen(0, '127.0.0.1', () => { server.off('error', reject); resolve() })
-      })
-    } catch {
-      server.close()
-      throw this.provider.error(LISTEN_FAILED)
-    }
-    server.on('error', () => {})
-    server.unref()
-    const address = server.address()
-    if (address === null || typeof address === 'string') {
-      server.close()
-      throw this.provider.error(LISTEN_FAILED)
+    for (const server of servers) {
+      server.on('error', () => {})
+      server.unref()
     }
     // A cancel (or dispose) that landed while the port was opening wins.
     if (this.generationOf(name) !== generation) {
-      server.close()
+      for (const server of servers) closeServer(server)
       throw this.provider.error(CANCELLED)
     }
+    const redirectHost = this.provider.redirectHost ?? '127.0.0.1'
     const state = randomBytes(32).toString('base64url')
     const verifier = randomBytes(32).toString('base64url')
     // No trailing slash for a bare origin: the redirect_uri must match the
     // token request byte for byte.
-    const redirect = 'http://127.0.0.1:' + address.port + this.provider.callbackPath
+    const path = typeof this.provider.callbackPath === 'function' ? this.provider.callbackPath(cfg) : this.provider.callbackPath
+    const redirect = 'http://' + redirectHost + ':' + port + path
+    // A localhost redirect may arrive under any name the browser resolved it
+    // through; anything else (a rebound domain) is refused.
+    const hosts = new Set(redirectHost === 'localhost'
+      ? ['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port]
+      : [redirectHost + ':' + port])
     const url = this.provider.authorizeUrl(cfg, {
       state,
       challenge: createHash('sha256').update(verifier).digest('base64url'),
@@ -305,7 +384,7 @@ export class LoopbackOAuth<C extends { proxy?: string }> {
     }, this.timeoutMs)
     timer.unref?.()
     flow = {
-      binding: stamp, server, timer, state, verifier, redirect, url,
+      binding: stamp, servers, hosts, timer, state, verifier, redirect, url,
       expires: this.now() + this.timeoutMs, status: 'pending',
       cfg: { ...cfg }, current, generation,
     }
@@ -327,8 +406,10 @@ export class LoopbackOAuth<C extends { proxy?: string }> {
       url = undefined
     }
     // A request for another host, origin or path consumes nothing: a stray
-    // request (favicon, a scanner) must not be able to end the sign-in.
-    if (url === undefined || req.headers.host !== authority.host || url.origin !== authority.origin || url.pathname !== authority.pathname) {
+    // request (favicon, a scanner, a DNS-rebound page) must not be able to end
+    // the sign-in.
+    const host = (req.headers.host ?? '').toLowerCase()
+    if (url === undefined || !flow.hosts.has(host) || url.origin !== authority.origin || url.pathname !== authority.pathname) {
       page(res, 403, PAGE_STATE)
       return
     }
@@ -387,9 +468,9 @@ export class LoopbackOAuth<C extends { proxy?: string }> {
   /**
    * Finish the login from a callback address the user pasted back by hand.
    *
-   * When the browser runs on another machine, `127.0.0.1` points at that
-   * machine and the redirect never reaches this process — but its address bar
-   * still holds the code. The address goes through `handleCallback`, the same
+   * When the browser runs on another machine, the loopback redirect
+   * (`localhost` / `127.0.0.1`) points at that machine and never reaches this
+   * process — but its address bar still holds the code. The address goes through `handleCallback`, the same
    * state check, exchange and persistence as a real callback.
    *
    * Host, scheme and port are deliberately not compared: the browser machine
@@ -444,9 +525,14 @@ function pastedParams(text: unknown): URLSearchParams | string {
   try {
     url = new URL(raw)
   } catch {
-    // A copy without the scheme (`127.0.0.1:53682/?code=…`) is still an address.
+    url = undefined
+  }
+  // A copy without the scheme (`127.0.0.1:53682/?code=…`) is still an address.
+  // `localhost:53682/…` even parses, as the scheme `localhost:`, so anything
+  // that is not http(s) and has no `scheme://` gets one more try as http.
+  if ((url === undefined || (url.protocol !== 'http:' && url.protocol !== 'https:')) && !/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) {
     try {
-      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) url = new URL('http://' + raw)
+      url = new URL('http://' + raw)
     } catch {
       url = undefined
     }

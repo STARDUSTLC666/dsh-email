@@ -22,7 +22,7 @@
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { clampInt, OUTLOOK_OAUTH2_CLIENT_ID, type OAuthFlow, type ResolvedEmailConfig } from './config.js'
+import { clampInt, googleOAuthClientOf, OUTLOOK_OAUTH2_CLIENT_ID, type OAuthFlow, type ResolvedEmailConfig } from './config.js'
 import { isLegacyOAuth2Document, OAuth2StorageError, readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
 import { GoogleOAuth } from './google-oauth.js'
 import { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID } from './thunderbird-oauth.js'
@@ -297,7 +297,11 @@ export type OAuth2State = 'none' | 'pending' | 'logged-in'
  * configured address cannot disagree with anything and keeps the token.
  */
 export function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider:'google'|'microsoft'='microsoft',clientSecret?:string,flow?:OAuthFlow): { state: OAuth2State; user?: string } {
-  if (provider === 'google') return google.state(name,{user:configuredUser??'',clientId:configuredClientId,clientSecret})
+  // Google: the Thunderbird mode resolves to Thunderbird's Google application
+  // inside GoogleOAuth, and a token is only a login for the application that
+  // minted it — so a self-registered client's token and a Thunderbird one
+  // never stand in for each other.
+  if (provider === 'google') return google.state(name, { user: configuredUser ?? '', clientId: configuredClientId, clientSecret, ...(flow !== undefined ? { oauthFlow: flow } : {}) })
   const entry = readTokenStore().accounts[name]
   if (entry !== undefined && entry.provider !== 'google') {
     const wanted = (configuredUser ?? '').trim()
@@ -333,7 +337,7 @@ export function isDeviceFlowPending(name: string): boolean {
 export function clientIdOf(cfg: OAuth2AccountConfig): string {
   const explicit = (cfg.clientId ?? '').trim()
   if (explicit !== '') return explicit
-  if (cfg.oauthProvider === 'google') return ''
+  if (cfg.oauthProvider === 'google') return googleOAuthClientOf(cfg).clientId
   return cfg.oauthFlow === 'thunderbird' ? THUNDERBIRD_OAUTH2_CLIENT_ID : OUTLOOK_OAUTH2_CLIENT_ID
 }
 
@@ -477,7 +481,12 @@ export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfi
 
 // --- login dispatch --------------------------------------------------------------
 
-/** How one account signs in: which of the three logins the settings page drives. */
+/**
+ * How one account signs in: which of the three logins the settings page drives.
+ * A Google account in Thunderbird mode is still the `google` login: it only
+ * swaps the application (see `googleOAuthClientOf`), and the loopback flow is
+ * bound to that application, so toggling the mode mid-login voids it.
+ */
 export type OAuthLoginFlow = 'device' | 'thunderbird' | 'google'
 
 export function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow {
