@@ -72,7 +72,7 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, ca
     uiCss: css,
     async draftApi(action, payload = {}, upload) {
       calls.push({ action, payload, upload })
-      const overridden = await onAction?.(action, payload, upload)
+      const overridden = await onAction?.(action, payload, upload, drafts)
       if (overridden !== undefined) return overridden
       if (action === 'list') {
         if (onList) return await onList(drafts)
@@ -328,6 +328,42 @@ test('DraftWorkbench retains confirmed uploads and their revision when a later f
   assert.equal(ui.calls.filter(call => call.action === 'update').length, 1, 'retry does not redundantly save unchanged edits')
   assert.equal(ui.findAll(n => n.type === 'Button' && n.props['aria-label']?.startsWith('Remove attachment ')).length, 2)
   assert.equal(ui.calls.filter(call => ['preview', 'send', 'schedule'].includes(call.action)).length, 0)
+})
+
+test('DraftWorkbench rebases the editor when an upload commits but its response is lost', async () => {
+  const draft = makeDraft(8)
+  let loseResponse = true
+  const ui = mountDraftWorkbench({
+    initialDrafts: [draft],
+    onAction(action, _payload, upload, serverDrafts) {
+      if (action === 'upload' && upload.name === 'first.txt' && loseResponse) {
+        loseResponse = false
+        const serverDraft = serverDrafts.find(value => value.id === draft.id)
+        serverDraft.attachments.push({ id: 'committed-first', filename: upload.name, size: upload.size })
+        serverDraft.revision++
+        throw new Error('upload response lost after server commit')
+      }
+    },
+  })
+  await openDraft(ui, draft)
+  composerSubject(ui).props.onChange({ target: { value: 'Saved before ambiguous upload' } })
+  await ui.flush()
+  await attachmentInput(ui).props.onChange({ target: {
+    files: [{ name: 'first.txt', size: 5 }], value: '',
+  } })
+  await ui.flush()
+
+  assert.equal(composerSubject(ui).props.value, 'Saved before ambiguous upload')
+  assert.ok(ui.findAll(n => n.type === 'Button' && n.props['aria-label'] === 'Remove attachment first.txt')[0])
+  assert.ok(ui.findAll(n => n.type === 'Status' && n.props.tone === 'error').some(n => ui.textOf(n).includes('upload response lost after server commit')))
+  assert.equal(ui.calls.filter(call => call.action === 'upload').length, 1, 'ambiguous uploads are never retried automatically')
+
+  await attachmentInput(ui).props.onChange({ target: { files: [{ name: 'second.txt', size: 6 }], value: '' } })
+  await ui.flush()
+  const uploads = ui.calls.filter(call => call.action === 'upload')
+  assert.deepEqual(uploads.map(call => call.payload.revision), [2, 3], 'a deliberate retry uses the server revision refreshed after the lost response')
+  assert.equal(ui.findAll(n => n.type === 'Button' && n.props['aria-label']?.startsWith('Remove attachment ')).length, 2)
+  assert.equal(composerSubject(ui).props.value, 'Saved before ambiguous upload')
 })
 
 test('DraftWorkbench supports indeterminate select-all, Shift+Click range selection, sending guard and full batch deletion', async () => {

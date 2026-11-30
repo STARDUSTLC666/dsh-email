@@ -356,7 +356,13 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
         if (added) setNotice(dt('已确认添加 ', 'Added ') + added + dt(' 个附件；上传未全部完成，请核对已保存附件后再添加。', ' attachment(s); upload did not finish. Check the saved attachments before adding more.'));
         // Keep every confirmed upload and its new revision even when a later file fails.
         // An ambiguous failed request is never retried automatically.
-        try { await reload(); } catch { /* The upload failure remains the actionable error. */ }
+        try {
+          const refreshed = await reload();
+          const latest = refreshed.drafts.find(draft => draft.id === current.id);
+          // A response can be lost after the server committed an upload. Rebase
+          // the editor on the returned revision so a deliberate retry can work.
+          if (latest) adopt(latest, false);
+        } catch { /* The upload failure remains the actionable error. */ }
         throw error;
       }
       setNotice(dt('附件已添加，尚未发送。请检查预览。', 'Attachments added. Review before sending.'));

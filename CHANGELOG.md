@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.0.3 (2026-11-30)
+
+- 附件上传结果不确定时刷新草稿编辑器，恢复服务端已提交的附件与版本号，便于用户核对后手动重试；不自动重发上传请求。
+- Refresh the draft editor after an ambiguous attachment upload, restoring files and the server revision for review before a deliberate retry. Never retry uploads automatically.
+
 ## 1.0.2 (2026-11-30)
 
 - 账号高级设置新增可选的 IMAP「已发送」副本。默认沿用服务器行为；开启后使用同一份 MIME 和 Message-ID 保存副本，并检查已有记录。SMTP 提交成功后，即使副本保存失败也保留发送回执，单独提示，不自动重发。修复 #70 所述缺少客户端存档能力。
