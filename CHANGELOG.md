@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.0.4 (2026-11-30)
+
+- 更新页使用与安装包一致的版本号，Suite 用户也可看到正确的邮件版本。发布流程会先重建客户端并核对产物。
+- Align the update panel with the installed package version, including in Suite. Rebuild and verify the browser bundle before packing.
+
 ## 1.0.3 (2026-11-30)
 
 - 附件上传结果不确定时刷新草稿编辑器，恢复服务端已提交的附件与版本号，便于用户核对后手动重试；不自动重发上传请求。
