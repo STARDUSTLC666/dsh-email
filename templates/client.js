@@ -3838,6 +3838,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // 编辑器里长得一样，那条给混合/本地租户留的退路就没法从面板操作。
                 authKindSetting: card.authKindDeclared === "oauth2" || card.authKindDeclared === "password" ? card.authKindDeclared : "",
                 inboxFolder: card.inboxFolder === undefined || card.inboxFolder === null ? "INBOX" : String(card.inboxFolder),
+                saveSent: card.saveSent === true,
+                sentFolder: typeof card.sentFolder === 'string' ? card.sentFolder : '',
                 authKind: card.authKind === "oauth2" || card.authKind === "password" ? card.authKind : undefined,
                 oauthState: card.oauthState === "pending" || card.oauthState === "logged-in" ? card.oauthState : "none",
                 oauthUser: card.oauthUser === undefined || card.oauthUser === null ? "" : String(card.oauthUser),
@@ -3944,6 +3946,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 originalName: draft.originalName,
                 user: draft.user,
                 inboxFolder: draft.inboxFolder,
+                saveSent: draft.receiveProtocol !== 'pop3' && !String(draft.provider || '').startsWith('agentmail') && draft.saveSent === true,
+                sentFolder: draft.sentFolder || '',
             };
             const endpoint = value => ({host:String(value?.host || '').trim(),...(String(value?.port ?? '') !== '' ? {port:Number(value.port)} : {}),secure:value?.secure !== false});
             if (draft.receiveProtocol !== undefined) input.receiveProtocol = draft.receiveProtocol;
@@ -5275,6 +5279,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
                                             || Boolean(draft.authUser)
                                             || view.hasAuthPassword
+                                            || draft.saveSent
                                             || (draft.inboxFolder && draft.inboxFolder !== "INBOX");
                                         const isAdvOpen = Object.prototype.hasOwnProperty.call(advOpen, id) ? advOpen[id] : hasAdv;
                                         return h("details", {
@@ -5323,6 +5328,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                 draft.receiveProtocol !== 'pop3' && h("div", { className: "dshe-field" }, [
                                                     h("label", null, t("card.inboxLabel")),
                                                     fieldInput("text", draft.inboxFolder, (v) => patchDraft(name, { inboxFolder: v }), "INBOX"),
+                                                ]),
+                                                draft.receiveProtocol !== 'pop3' && h('div', { className: 'dshe-field' }, [
+                                                    h('label', null, h('input', { type: 'checkbox', checked: draft.saveSent === true, disabled: busy !== '', onChange: e => patchDraft(name, { saveSent: e.target.checked }) }), ' ', dt('通过 IMAP 保存已发送副本', 'Save a Sent copy through IMAP')),
+                                                    h('div', { className: 'dshe-hint' }, dt('仅在服务器未自动保存 SMTP 发信时开启。QQ 邮箱也可在网页版开启“SMTP 发信后保存到服务器”；请选择一种方式，避免重复副本。', 'Enable only if your server does not save SMTP submissions. QQ Mail also offers “Save SMTP messages to server” in web settings. Choose one method to avoid duplicate copies.')),
+                                                    draft.saveSent && h('label', null, dt('已发送文件夹（可选）', 'Sent folder (optional)'), fieldInput('text', draft.sentFolder, v => patchDraft(name, { sentFolder: v }), dt('留空自动识别已发送文件夹', 'Leave blank to detect the Sent folder'))),
                                                 ]),
                                             ]),
                                         ]);

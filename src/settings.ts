@@ -23,6 +23,8 @@ export const EmailSettingsSchema: z = z.object({
   user: z.string().default(''),
   password: z.string().role('secret').default(''),
   inboxFolder: z.string().default('INBOX'),
+  saveSent: z.boolean(),
+  sentFolder: z.string(),
   sendApproval: z.boolean().default(true),
   allowTrustedReply: z.boolean().default(false),
   replyLocale: z.string().default('auto'),
@@ -69,6 +71,8 @@ export interface EmailSettingsValue {
   user: string
   password: string
   inboxFolder: string
+  saveSent?: boolean
+  sentFolder?: string
   sendApproval: boolean
   allowTrustedReply?: boolean
   replyLocale?: string
@@ -98,6 +102,8 @@ export function toSettingsBase(config: EmailConfig): Partial<EmailSettingsValue>
     ...(config.user !== undefined && config.user !== '' ? { user: config.user } : {}),
     ...(config.password !== undefined && config.password !== '' ? { password: config.password } : {}),
     ...(config.inboxFolder !== undefined && config.inboxFolder !== '' ? { inboxFolder: config.inboxFolder } : {}),
+    ...(config.saveSent !== undefined ? { saveSent: config.saveSent } : {}),
+    ...(config.sentFolder !== undefined ? { sentFolder: config.sentFolder } : {}),
     ...(config.sendApproval !== undefined ? { sendApproval: config.sendApproval } : {}),
     ...(config.allowTrustedReply !== undefined ? { allowTrustedReply: config.allowTrustedReply } : {}),
     ...(config.replyLocale !== undefined ? { replyLocale: config.replyLocale } : {}),
@@ -191,6 +197,8 @@ export function toEmailConfig(value: EmailSettingsValue, user?: Partial<EmailSet
   if (has('pop3') && draft.pop3) out.pop3 = { ...draft.pop3 }
   if (has('password')) set('password', draft.password)
   if (has('inboxFolder')) set('inboxFolder', draft.inboxFolder)
+  if (has('saveSent')) set('saveSent', draft.saveSent)
+  if (has('sentFolder')) set('sentFolder', draft.sentFolder)
   if (has('sendApproval')) set('sendApproval', draft.sendApproval)
   if (has('allowTrustedReply')) set('allowTrustedReply', draft.allowTrustedReply)
   if (has('replyLocale')) set('replyLocale', draft.replyLocale)
@@ -266,6 +274,8 @@ function describeValue(value: unknown): string {
  */
 export function validateSettingsValue(value: EmailSettingsValue, extraProviders: readonly string[] = []): void {
   const draft = (value ?? {}) as Partial<EmailSettingsValue>
+  if (draft.saveSent !== undefined && typeof draft.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
+  if (draft.sentFolder !== undefined && (typeof draft.sentFolder !== 'string' || /[\r\n\0]/.test(draft.sentFolder) || draft.sentFolder.length > 1024)) throw new Error('Invalid sentFolder')
   if(draft.allowTrustedReply!==undefined&&typeof draft.allowTrustedReply!=='boolean')throw new Error('可信回复免审开关必须为布尔值')
   if(draft.replyLocale!==undefined&&(typeof draft.replyLocale!=='string'||!/^(?:auto|(?:zh|en|fr)(?:-[a-z0-9]{1,8})*)$/i.test(draft.replyLocale)))throw new Error('回复引用语言请选择 auto、zh、en 或 fr')
   if(draft.uiLocale!==undefined&&(typeof draft.uiLocale!=='string'||!UI_LOCALES.includes(draft.uiLocale as UiLocale)))throw new Error('界面语言请选择 auto、zh 或 en')

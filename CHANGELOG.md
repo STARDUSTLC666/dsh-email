@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.0.2 (2026-11-30)
+
+- 账号高级设置新增可选的 IMAP「已发送」副本。默认沿用服务器行为；开启后使用同一份 MIME 和 Message-ID 保存副本，并检查已有记录。SMTP 提交成功后，即使副本保存失败也保留发送回执，单独提示，不自动重发。修复 #70 所述缺少客户端存档能力。
+- 写邮件时，检查发送预览与添加附件会自动保存当前编辑，不再要求先手动保存；仍需核对预览并确认发送。保存冲突和上传失败保留编辑及已确认上传的附件。
+- Add optional per-account IMAP Sent copies with matching MIME / Message-ID and an existing-copy check. SMTP success remains final if archiving fails; show a separate warning and never resend automatically (#70).
+- Automatically save composer edits before review or attachment upload, retaining explicit final confirmation and conflict / partial-upload recovery.
+
 ## 1.0.1 (2026-11-28)
 
 - 更新详情页现在会保留较新检查的结果，慢轮询返回时不再把版本或任务状态退回旧值。

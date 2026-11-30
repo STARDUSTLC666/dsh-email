@@ -169,6 +169,8 @@ export interface AccountCardData {
   imap: { host: string; port: number; secure: boolean }
   smtp: { host: string; port: number; secure: boolean }
   inboxFolder: string
+  saveSent?: boolean
+  sentFolder?: string
   isDefault: boolean
 }
 
@@ -248,6 +250,8 @@ export interface AccountCardInput {
    */
   authKind?: string
   inboxFolder?: string
+  saveSent?: boolean
+  sentFolder?: string
   imap?: CardEndpointInput
   smtp?: CardEndpointInput
 }
@@ -309,6 +313,7 @@ function buildAccountCards(
   defaultAccount: string | undefined,
   presets: Record<string, ServerPreset>,
   tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
+  sentDefaults: Pick<EmailConfig, 'saveSent' | 'sentFolder'> = {},
 ): AccountCardData[] {
   const list: AccountCardData[] = []
   for (const [name, value] of Object.entries(raw)) {
@@ -341,6 +346,10 @@ function buildAccountCards(
     // password is a secret and only ever reported as a boolean.
     const senderName = typeof account.senderName === 'string' ? account.senderName.trim() : ''
     const authUser = typeof account.authUser === 'string' ? account.authUser.trim() : ''
+    // These options can be shared above an accountsYaml document. Reflect the
+    // effective value without rewriting that document merely to display cards.
+    const saveSent = account.saveSent ?? sentDefaults.saveSent
+    const sentFolder = account.sentFolder ?? sentDefaults.sentFolder
     const oauth = authKind === 'oauth2' ? tokens(name, user,clientId,oauthProvider,typeof account.clientSecret==='string'?account.clientSecret:undefined) : { state: 'none' as OAuth2State }
     list.push({
       proxyMode: account.proxy === 'direct' ? 'direct' : typeof account.proxy === 'string' && account.proxy.trim() !== '' ? 'custom' : 'inherit',
@@ -365,6 +374,8 @@ function buildAccountCards(
       imap,
       smtp: accountEndpoint(preset?.smtp, account.smtp, SMTP_FALLBACK),
       inboxFolder: typeof account.inboxFolder === 'string' && account.inboxFolder !== '' ? account.inboxFolder : 'INBOX',
+      ...(typeof saveSent === 'boolean' ? { saveSent } : {}),
+      ...(typeof sentFolder === 'string' ? { sentFolder } : {}),
       isDefault: name === defaultAccount,
     })
   }
@@ -467,6 +478,7 @@ function readAccountsDraft(
   presets: Record<string, ServerPreset>,
   rowDefault?: string,
   tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
+  sentDefaults: Pick<EmailConfig, 'saveSent' | 'sentFolder'> = {},
 ): AccountsDraft {
   if (isBlankAccountsText(text)) {
     const { defaultAccount, error } = adjudicateAccounts({}, undefined, rowDefault)
@@ -486,7 +498,7 @@ function readAccountsDraft(
   const verdict = adjudicateAccounts(raw, yamlDefault, rowDefault)
   return {
     ...(verdict.defaultAccount !== undefined ? { defaultAccount: verdict.defaultAccount } : {}),
-    list: buildAccountCards(raw, verdict.defaultAccount, presets, tokens),
+    list: buildAccountCards(raw, verdict.defaultAccount, presets, tokens, sentDefaults),
     ...(verdict.error !== undefined ? { error: verdict.error } : {}),
   }
 }
@@ -696,6 +708,15 @@ function normalizeCardForYaml(
     if (authKind !== '') out.authKind = authKind
   }
   if (card.inboxFolder !== undefined) out.inboxFolder = card.inboxFolder
+  if (card.saveSent !== undefined) {
+    if (typeof card.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
+    out.saveSent = card.saveSent
+  }
+  if (card.sentFolder !== undefined) {
+    if (typeof card.sentFolder !== 'string' || /[\r\n\0]/.test(card.sentFolder) || card.sentFolder.length > 1024) throw new Error('Invalid sentFolder')
+    // Empty explicitly opts out of a shared folder and restores discovery.
+    out.sentFolder = card.sentFolder.trim()
+  }
   if (card.senderName !== undefined) {
     const senderName = String(card.senderName).trim()
     if (senderName !== '') out.senderName = senderName
@@ -927,6 +948,14 @@ function serializeAccountsDraft(
       writeField(account, 'authKind', String(card.authKind).trim().toLowerCase())
     }
     writeField(account, 'inboxFolder', card.inboxFolder)
+    if (card.saveSent !== undefined) {
+      if (typeof card.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
+      account.set('saveSent', card.saveSent)
+    }
+    if (card.sentFolder !== undefined) {
+      if (typeof card.sentFolder !== 'string' || /[\r\n\0]/.test(card.sentFolder) || card.sentFolder.length > 1024) throw new Error('Invalid sentFolder')
+      account.set('sentFolder', card.sentFolder.trim())
+    }
     if (card.receiveProtocol !== undefined) {
       if (!['imap', 'pop3'].includes(card.receiveProtocol)) throw new Error('收信协议只能是 IMAP 或 POP3')
       account.set('receiveProtocol', card.receiveProtocol)
@@ -1126,7 +1155,7 @@ function withoutMappedAccountStorage(value: EmailSettingsValue): Record<string, 
   const section: Record<string, unknown> = { ...value }
   for (const key of ['accounts', 'accountsYaml', 'defaultAccount', 'provider', 'user', 'password',
     'authUser', 'authPassword', 'apiKey', 'senderName', 'clientId', 'clientSecret', 'oauthProvider',
-    'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder']) delete section[key]
+    'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder', 'saveSent', 'sentFolder']) delete section[key]
   return section
 }
 
@@ -1174,7 +1203,7 @@ export class EmailSettingsBackend {
     // Cards describe the effective YAML; the browser only retains an opaque
     // reference to that document as its serialization/save baseline.
     const effective = this.effectiveStored()
-    const draft = readAccountsDraft(this.scope.config ? value.accountsYaml : effective.accountsYaml ?? '', presets.custom, effective.defaultAccount, tokenLookup())
+    const draft = readAccountsDraft(this.scope.config ? value.accountsYaml : effective.accountsYaml ?? '', presets.custom, effective.defaultAccount, tokenLookup(), effective)
     const configurationManagedAccounts = this.configurationManagedAccounts()
     return {
       settings: {
@@ -1549,7 +1578,11 @@ export class EmailSettingsBackend {
         const presets = typeof body.serverPresets === 'string'
           ? customPresetsOf(body.serverPresets).custom
           : customPresetsOf((this.scope.get() as EmailSettingsValue).serverPresets).custom
-        const draft = readAccountsDraft(text, presets, this.currentConfig.defaultAccount, tokenLookup())
+        const stored = this.effectiveStored()
+        const draft = readAccountsDraft(text, presets, this.currentConfig.defaultAccount, tokenLookup(), {
+          saveSent: body.value?.saveSent ?? stored.saveSent,
+          sentFolder: body.value?.sentFolder ?? stored.sentFolder,
+        })
         this.responseJson(res, 200, {
           ok: true,
           value: {

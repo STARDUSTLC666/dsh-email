@@ -293,7 +293,14 @@ export function renderSearch(value: EmailSearchResult): TextBlock[] {
 
 export function renderSend(value: EmailSendResult): TextBlock[] {
   const rejected = value.rejected.length > 0 ? '；被拒：' + value.rejected.join(', ') : ''
-  return oneText('账号 ' + value.account + ' 邮件已发送，messageId: ' + value.messageId + '；成功送达：' + value.accepted.join(', ') + rejected + '；服务器响应：' + value.response)
+  return oneText('账号 ' + value.account + ' 邮件已发送，messageId: ' + value.messageId + '；服务器接受：' + value.accepted.join(', ') + rejected + '；服务器响应：' + value.response + sentCopyNote(value))
+}
+
+function sentCopyNote(value: EmailSendResult): string {
+  if (!value.sentCopy) return ''
+  return value.sentCopy.status === 'failed'
+    ? '\n邮件已提交，但已发送副本未能保存：' + value.sentCopy.error + '。不要重新发送邮件。'
+    : '\n已发送副本已保存在 ' + value.sentCopy.folder
 }
 
 export function renderFolders(value: EmailFoldersResult): TextBlock[] {
@@ -329,7 +336,7 @@ export function renderMark(value: EmailMarkResult): TextBlock[] {
 export function renderReply(value: EmailReplyResult): TextBlock[] {
   const rejected = value.rejected.length > 0 ? '；被拒：' + value.rejected.join(', ') : ''
   const cc = value.cc ? '，抄送 ' + value.cc : ''
-  return oneText('账号 ' + value.account + ' 已' + REPLY_LABELS[value.mode] + ' uid=' + value.originalUid + ' 的邮件：收件人 ' + value.to.join(', ') + cc + '，主题「' + value.subject + '」，messageId: ' + value.messageId + rejected)
+  return oneText('账号 ' + value.account + ' 已' + REPLY_LABELS[value.mode] + ' uid=' + value.originalUid + ' 的邮件：收件人 ' + value.to.join(', ') + cc + '，主题「' + value.subject + '」，messageId: ' + value.messageId + rejected + sentCopyNote(value))
 }
 
 export function renderWatch(value: EmailWatchResult): TextBlock[] {

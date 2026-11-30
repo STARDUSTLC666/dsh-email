@@ -422,8 +422,10 @@ interface CachedAttachmentIndex {
 export class EmailPool {
   private readonly imaps = new Map<string, ImapEntry>()
   private readonly smtps = new Map<Transporter, Socket | undefined>()
+  private readonly sentCopyControllers = new Set<AbortController>()
   private readonly queues = new Map<string, Promise<unknown>>()
   private idleTimer: NodeJS.Timeout | undefined
+  private disposed = false
 
   constructor(private readonly settings: ResolvedEmailSettings) {}
 
@@ -700,6 +702,9 @@ export class EmailPool {
   }
 
   dispose(): void {
+    this.disposed = true
+    for (const controller of this.sentCopyControllers) controller.abort(new Error('邮箱连接池已卸载，已取消保存已发送副本'))
+    this.sentCopyControllers.clear()
     if (this.idleTimer !== undefined) clearInterval(this.idleTimer)
     this.idleTimer = undefined
     for (const name of [...this.imaps.keys()]) void this.evictImap(name)
@@ -796,6 +801,19 @@ export class EmailPool {
     // before token refresh or opening any SMTP connection, even with approval off.
     await assertRecipientsAllowed(message.to ?? '', message.cc ?? '', this.settings.recipientPolicies?.get(name))
     signal?.throwIfAborted()
+    // Compose once before delivery. SMTP and IMAP receive the same immutable
+    // MIME (including Message-ID, thread headers, CID images and attachments).
+    let sentSource: { raw: Buffer; messageId: string } | undefined
+    if (cfg.saveSent) {
+      const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' })
+      try {
+        const compiled = await composer.sendMail({ ...message, messageId: '<' + randomUUID() + '@' + (cfg.user.split('@').at(-1) || 'localhost') + '>' })
+        signal?.throwIfAborted()
+        if (!Buffer.isBuffer(compiled.message)) throw new MailError('无法生成已发送副本，邮件尚未提交')
+        sentSource = { raw: compiled.message, messageId: compiled.messageId }
+        message = { envelope: compiled.envelope, raw: sentSource.raw, disableFileAccess: true, disableUrlAccess: true }
+      } finally { composer.close() }
+    }
     const attempt = async (forceToken: boolean): Promise<any> => {
       let token: string | undefined
       if (cfg.authKind === 'oauth2') {
@@ -841,8 +859,9 @@ export class EmailPool {
         this.smtps.delete(transporter)
       }
     }
+    let info: any
     try {
-      return await attempt(false)
+      info = await attempt(false)
     } catch (error) {
       if (signal?.aborted === true) throw error
       if (cfg.authKind !== 'oauth2') throw error
@@ -854,11 +873,79 @@ export class EmailPool {
       // A fresh transporter is created for the retry so it cannot reuse the
       // credential that was just refused.
       try {
-        return await attempt(true)
+        info = await attempt(true)
       } catch (retryError) {
         if (signal !== undefined && Boolean(signal.aborted)) throw retryError
         throw this.oauth2ErrorOf(retryError)
       }
+    }
+    // Nothing below this point may turn an accepted SMTP submission into a
+    // failed send, or enter the OAuth SMTP retry path again.
+    if (sentSource) {
+      info = { ...info, messageId: sentSource.messageId }
+      info.sentCopy = await this.saveSentCopy(name, cfg, sentSource.raw, sentSource.messageId, signal)
+    }
+    return info
+  }
+
+  private async saveSentCopy(name: string, cfg: ResolvedEmailConfig, raw: Buffer, messageId: string, signal?: AbortSignal): Promise<NonNullable<EmailSendResult['sentCopy']>> {
+    const controller = new AbortController()
+    this.sentCopyControllers.add(controller)
+    // SMTP may settle after disposal. Keep its accepted receipt, but never
+    // open an optional connection owned by the replaced or unloaded pool.
+    if (this.disposed) controller.abort(new Error('邮箱连接池已卸载，已取消保存已发送副本'))
+    const onCallerAbort = (): void => controller.abort(signal?.reason)
+    signal?.addEventListener('abort', onCallerAbort, { once: true })
+    if (signal?.aborted) onCallerAbort()
+    const timer = setTimeout(() => controller.abort(new Error('保存已发送副本超时')), 15000)
+    timer.unref?.()
+    const copySignal = controller.signal
+    let client: ImapFlow | undefined
+    let folder: string | undefined
+    const onAbort = (): void => { try { client?.close() } catch { /* already closed */ } }
+    copySignal.addEventListener('abort', onAbort, { once: true })
+    let rejectAborted: (() => void) | undefined
+    const aborted = new Promise<never>((_resolve, reject) => {
+      rejectAborted = () => reject(copySignal.reason ?? new Error('保存已发送副本已取消'))
+      copySignal.addEventListener('abort', rejectAborted, { once: true })
+      if (copySignal.aborted) rejectAborted()
+    })
+    const work = async (): Promise<NonNullable<EmailSendResult['sentCopy']>> => {
+      copySignal.throwIfAborted()
+      if (cfg.transport) throw new MailError('此账号不支持 IMAP 已发送副本')
+      const token = cfg.authKind === 'oauth2' ? await getFreshAccessToken(name, cfg) : undefined
+      copySignal.throwIfAborted()
+      // A separate connection lets cancellation close only this optional copy,
+      // leaving a reader or another account operation untouched.
+      client = this.createImap(imapAuthOf(cfg, token), cfg)
+      await client.connect()
+      copySignal.throwIfAborted()
+      const listed = (await client.list()).filter(row => !row.flags?.has('\\Noselect'))
+      copySignal.throwIfAborted()
+      const matches = cfg.sentFolder ? listed.filter(row => row.path === cfg.sentFolder) : listed.filter(row => row.specialUse === '\\Sent')
+      if (matches.length !== 1) throw new MailError(cfg.sentFolder ? '指定的已发送文件夹不存在或不可选择' : '无法唯一识别已发送文件夹，请设置 sentFolder 为已有文件夹路径')
+      folder = matches[0].path
+      await client.mailboxOpen(folder, { readOnly: true })
+      copySignal.throwIfAborted()
+      const existing = await client.search({ header: { 'message-id': messageId } }, { uid: true })
+      copySignal.throwIfAborted()
+      if (existing && existing.length > 0) return { status: 'exists', folder }
+      const saved = await client.append(folder, raw, ['\\Seen'], new Date())
+      copySignal.throwIfAborted()
+      if (!saved) throw new MailError('IMAP 未确认已发送副本保存成功')
+      this.folderCache.delete(name)
+      return { status: 'saved', folder }
+    }
+    try { return await Promise.race([work(), aborted]) }
+    catch (error) {
+      return { status: 'failed', ...(folder ? { folder } : {}), error: '邮件已通过 SMTP 提交；已发送副本未确认保存，请先核对邮箱，不要重发邮件。' + redactCredentials(messageOf(error, 'IMAP 保存失败')).slice(0, 400) }
+    } finally {
+      this.sentCopyControllers.delete(controller)
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', onCallerAbort)
+      copySignal.removeEventListener('abort', onAbort)
+      if (rejectAborted) copySignal.removeEventListener('abort', rejectAborted)
+      try { client?.close() } catch { /* closing this optional connection cannot fail delivery */ }
     }
   }
 
@@ -1523,6 +1610,7 @@ export class EmailPool {
       accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [],
       rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [],
       response: typeof info.response === 'string' ? info.response : String(info.response ?? ''),
+      ...(info.sentCopy ? { sentCopy: info.sentCopy } : {}),
     }
   }
 
@@ -1545,7 +1633,7 @@ export class EmailPool {
       thread.references = [...(ids.references ?? '').split(' ').filter(Boolean), ids.messageId].map(id => '<' + id + '>')
     }, true, signal)
     const info = await this.sendMail(name, cfg, { from: senderOf(cfg), to, cc, subject, ...prepareMailBody(text, html), attachments, ...thread, disableFileAccess: true, disableUrlAccess: true }, signal)
-    return { account: name, messageId: String(info.messageId ?? ''), accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [], rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [], response: String(info.response ?? '') }
+    return { account: name, messageId: String(info.messageId ?? ''), accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [], rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [], response: String(info.response ?? ''), ...(info.sentCopy ? { sentCopy: info.sentCopy } : {}) }
   }
 
   async reply(accountName: string | undefined, folder: string, uid: number, mode: EmailReplyMode, text: string, forwardTo: string, cc: string | undefined, signal?: AbortSignal, options: ReplyOptions = {}): Promise<EmailReplyResult> {
@@ -1593,6 +1681,7 @@ export class EmailPool {
       accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [],
       rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [],
       response: typeof info.response === 'string' ? info.response : String(info.response ?? ''),
+      ...(info.sentCopy ? { sentCopy: info.sentCopy } : {}),
       to: built.to.split(',').map(part => part.trim()).filter(part => part !== ''),
       ...(copy ? { cc: copy } : {}),
       subject: built.subject,

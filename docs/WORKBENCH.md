@@ -14,13 +14,23 @@ Update the plugin, restart DSH and open its native sidebar panel (or More if it 
 
 「收发邮件」默认进入**「信桌」**视图：顶部检索条集成账号、带未读计数的文件夹树下拉、搜索、未读/附件筛选、「待阅」计数与「信桌 / 三栏 / 列表」1 键切换；中间为 3 层堆叠航空信纸卡片，左滑跳过下一封、右滑展开信纸全文，点「翻面看信封头」（或按 `Space`/`F`）3D 翻转查看原始信封与服务器元数据，点「展开信纸全文」进入沉浸信纸阅读并支持回复与下载附件。切回「三栏」可浏览完整左侧折叠文件夹树与未读角标、拖动分隔线调宽及批量移入废纸篓。还可在切换器中选「列表」：保留左侧文件夹栏，中间是一行一封的 Gmail 式列表（发件人 / 主题 / 时间），没有第三栏；点开邮件后列表区域整块换成阅读页，点顶部「返回邮件列表」回到列表。切换器会记住你上次选中的视图，下次打开邮件工作台时沿用。外链图片默认拦截，可为当前邮件单独允许。
 
-写信和回复在原生弹窗中打开草稿，To/Cc 支持本地通讯录姓名/全拼/首字母/工号补全。切换 HTML、纯文本和安全预览，保存后核对发件人、收件人、附件与发送时间，再确认发送。
+写信和回复在原生弹窗中打开草稿，To/Cc 支持本地通讯录姓名/全拼/首字母/工号补全。切换 HTML、纯文本和安全预览；检查发送预览与添加附件会自动保存编辑，核对发件人、收件人、附件与发送时间后再确认发送。
 
 The workbench follows the host language and light/dark theme, with **13 bright/soft styles** and **8 dual-layer font pairings (default: style-matched font)** synced across plugins, an interactive **`? Tour`** walkthrough, and a topbar **Courier** trigger to summon the interactive whale-girl courier anytime.
 
 **Mailbox** opens in **Letter Desk (`Desk`)** by default: the compact top ribbon combines account & folder-tree selection (with unread counts), search, Unread/Attachments filters, remaining count, and the 1-click **Desk / 3-Pane / List** toggle. Drag stacked airmail Letter Cards left to skip or right to unfold full stationery, click **Envelope header** (`Space`/`F`) to 3D-flip to raw server metadata, or click **Unfold full letter** for formatted reading, replies, and attachment downloads. Switch to **3-Pane** anytime for the collapsible folder tree with unread badges, resizable split panes, and bulk Trash. The segmented toggle also offers a Gmail-style **List** view: the folder rail stays, every message is one line (sender / subject / time), there is no third pane, and opening a message replaces the list with a full-width reader plus **Back to messages**. The segmented toggle remembers the last view you picked and restores it the next time the workbench opens. External images stay blocked by default and can be allowed per message.
 
-Compose and reply open a draft in a native dialog with local Contacts pinyin/ID autocomplete. Switch between HTML, plain text and safe preview, then save and review the sender, recipients, attachments and any scheduled time before confirming.
+Compose and reply open a draft in a native dialog with local Contacts pinyin/ID autocomplete. Switch between HTML, plain text and safe preview. Review and attachment upload automatically save your edits; check the sender, recipients, attachments and any scheduled time before confirming.
+
+### 已发送副本 / Sent copies
+
+SMTP 提交和服务器「已发送」存档是两个步骤。QQ 邮箱可在网页设置中开启「SMTP 发信后保存到服务器」。如果服务器没有自动保存，在本插件的「账号 → 高级设置」开启「通过 IMAP 保存已发送副本」；默认关闭。通常自动识别服务器标记的已发送文件夹，识别失败时可填写工作台显示的准确文件夹路径。此选项适用于 IMAP 账号，POP3 和 AgentMail 不使用它。
+
+两种保存方式请选择一种：插件会按 Message-ID 检查已有副本，但服务器延迟存档仍可能产生重复。副本保存失败会单独提示，发送回执仍保留；不要为补副本再次发送邮件。
+
+SMTP submission and Sent archiving are separate. QQ Mail offers “Save SMTP messages to server” in its web settings. If your server does not save submissions, enable **Save a Sent copy through IMAP** under the account's advanced settings (off by default). The plugin detects the server's Sent mailbox; if unavailable, enter the exact folder path shown in the workbench. This applies to IMAP accounts, not POP3 or AgentMail.
+
+Choose one archiving method. Message-ID checks skip existing copies, but delayed server archiving may still cause duplicates. An archive failure shows a separate warning while preserving the send receipt. Do not resend to retry archiving.
 
 ## 源码 / Source
 

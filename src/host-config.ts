@@ -18,6 +18,7 @@ export const Config: z = z.object({
   receiveProtocol: z.union(['imap', 'pop3']).volatile(), pop3: endpoint().volatile(),
   imap: endpoint().volatile(), smtp: endpoint().volatile(),
   inboxFolder: z.string().volatile(), sendApproval: z.boolean().volatile(),
+  saveSent: z.boolean().volatile(), sentFolder: z.string().volatile(),
   allowTrustedReply: z.boolean().volatile(),
   replyLocale: z.string().volatile(), uiLocale: z.union(['auto', 'zh', 'en']).volatile(), replyTimeZone: z.string().volatile(),
   newMailPopup: z.boolean().volatile(),

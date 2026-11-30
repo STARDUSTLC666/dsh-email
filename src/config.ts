@@ -192,6 +192,10 @@ export interface AccountConfig {
   authKind?: AuthKind
   imap?: ImapConfig
   smtp?: SmtpConfig
+  /** Save a copy through IMAP after SMTP succeeds. Off by default; many servers already save it. */
+  saveSent?: boolean
+  /** Existing Sent mailbox path. Empty discovers the server's \\Sent special-use mailbox. */
+  sentFolder?: string
   /**
    * Proxy every IMAP/SMTP connection of this account goes through, e.g.
    * `http://127.0.0.1:7897` or `socks5://127.0.0.1:1080`. Left empty, the
@@ -304,6 +308,8 @@ export function draftAttachmentLimit(configuredBytes: number, transport?: Resolv
 
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
+  saveSent: boolean
+  sentFolder?: string
   replyLocale?: string
   replyTimeZone?: string
   transport?: 'agentmail' | 'pop3'
@@ -554,6 +560,8 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     authKind: raw.authKind,
     imap: raw.imap,
     smtp: raw.smtp,
+    saveSent: raw.saveSent,
+    sentFolder: raw.sentFolder,
     proxy: raw.proxy,
     inboxFolder: raw.inboxFolder,
     replyLocale: raw.replyLocale,
@@ -691,13 +699,20 @@ function resolveAccount(
   // Public settings persist the form's empty custom-server selection directly.
   // Normalize it like the legacy projection and YAML writer before preset lookup.
   const requested = (acc.provider === '' ? undefined : acc.provider) ?? (common.provider === '' ? undefined : common.provider)
+  const saveSent = acc.saveSent ?? common.saveSent ?? false
+  const rawSentFolder = acc.sentFolder ?? common.sentFolder
+  if (typeof saveSent !== 'boolean') throw new Error('saveSent 必须为布尔值')
+  if (rawSentFolder !== undefined && typeof rawSentFolder !== 'string') throw new Error('sentFolder 必须为文件夹路径文本')
+  const sentFolder = rawSentFolder?.trim() || undefined
+  if (sentFolder && (sentFolder.length > 1024 || /[\r\n\0]/.test(sentFolder))) throw new Error('sentFolder 路径无效')
   const preset = requested === undefined ? undefined : providers[requested]
   if (requested === 'agentmail' || requested === 'agentmail-eu') {
+    if (saveSent) throw new Error('AgentMail 由服务器保存发信记录，不支持 saveSent IMAP 副本')
     const user = String(acc.user ?? common.user ?? '').trim()
     const sharedApi = common.provider === requested
     const key = String(acc.password || acc.apiKey || (sharedApi ? common.password || common.apiKey : '') || (allowEnvPassword ? process.env.DSH_AGENTMAIL_API_KEY ?? '' : '')).trim()
     if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user) || !key || key.length > 4096 || /[^\x21-\x7e]/.test(key)) throw new Error('AgentMail 账号需要有效邮箱地址和 API Key，请在「设置 → 邮件」补全后测试连接。')
-    return { transport: 'agentmail', apiBase: requested === 'agentmail-eu' ? 'https://api.agentmail.eu' : 'https://api.agentmail.to', user,
+    return { saveSent: false, transport: 'agentmail', apiBase: requested === 'agentmail-eu' ? 'https://api.agentmail.eu' : 'https://api.agentmail.to', user,
       senderName: '', authUser: user, authPassword: key, password: key, authKind: 'password',
       imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true }, inboxFolder: 'INBOX',
       ...(acc.replyLocale ?? common.replyLocale ? {replyLocale:acc.replyLocale ?? common.replyLocale}:{}),
@@ -738,6 +753,7 @@ function resolveAccount(
   }
   const problems: string[] = []
   const receiveProtocol = acc.receiveProtocol ?? common.receiveProtocol ?? 'imap'
+  if (saveSent && receiveProtocol === 'pop3') problems.push('POP3 不支持保存 IMAP 已发送副本；请关闭 saveSent 或切换 IMAP')
   if (!['imap', 'pop3'].includes(receiveProtocol)) problems.push('receiveProtocol 只能是 imap 或 pop3')
   const pop3Host = splitMailHost(merged.pop3?.host?.trim() || POP3_PRESETS[requested ?? ''] || '')
   const pop3 = { host: pop3Host.host,
@@ -805,6 +821,8 @@ function resolveAccount(
   const clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
   return {
     ...(receiveProtocol === 'pop3' ? { transport: 'pop3' as const, pop3 } : {}),
+    saveSent,
+    ...(sentFolder ? { sentFolder } : {}),
     user,
     senderName,
     // OAuth2 logs in with the token's own account, so the alias login pair only

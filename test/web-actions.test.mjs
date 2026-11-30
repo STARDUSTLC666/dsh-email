@@ -393,6 +393,61 @@ test('parseAccounts: multiple accounts without defaultAccount reports the adjudi
 
 // --- serializeAccounts ------------------------------------------------------
 
+test('Sent-copy account option round-trips, preserves omitted values and rejects malformed cards', async t => {
+  const { post } = mount(t)
+  let source = '# keep this comment\nwork: {provider: qq, user: work@qq.com, password: fixture-secret}\n'
+  for (const saveSent of [true, undefined, false]) {
+    const result = await post({ action: 'serializeAccounts', accountsYaml: source, accounts: [{ name: 'work', provider: 'qq', user: 'work@qq.com', ...(saveSent === undefined ? {} : { saveSent }) }] })
+    assert.equal(result.status, 200)
+    source = result.body.value.accountsYaml
+    assert.match(source, /keep this comment/)
+    const account = parseAccountsYaml(source).map.work
+    assert.equal(account.saveSent, saveSent ?? true)
+    assert.equal(account.password, 'fixture-secret')
+    const parsed = await post({ action: 'parseAccounts', value: { accountsYaml: source } })
+    assert.equal(parsed.body.value.list[0].saveSent, saveSent ?? true)
+    assert.equal(JSON.stringify(parsed.body.value.list).includes('fixture-secret'), false)
+  }
+  for (const accountsYaml of [source, 'invalid: [']) {
+    const bad = await post({ action: 'serializeAccounts', accountsYaml, accounts: [{ name: 'work', provider: 'qq', user: 'work@qq.com', saveSent: 'false' }] })
+    assert.equal(bad.status, 400)
+    assert.match(bad.body.error.message, /saveSent/)
+  }
+})
+
+test('YAML account cards reflect shared Sent options and preserve explicit overrides through form saves', async t => {
+  const source = '# shared Sent defaults remain outside this document\ninherited: {provider: qq, user: inherited@qq.com, password: fixture-secret}\ndisabled: {provider: qq, user: disabled@qq.com, password: fixture-secret, saveSent: false}\nautomatic: {provider: qq, user: automatic@qq.com, password: fixture-secret, saveSent: true, sentFolder: ""}\ndefaultAccount: inherited\n'
+  const { get, post, stored } = mount(t, { config: { saveSent: true, sentFolder: 'SharedSent' }, value: { accountsYaml: source } })
+  const snapshot = (await get()).body.value
+  assert.equal(stored.accountsYaml, source, 'displaying cards must not rewrite YAML')
+  const cards = new Map(snapshot.accountsDetail.list.map(card => [card.name, card]))
+  assert.equal(cards.get('inherited').saveSent, true)
+  assert.equal(cards.get('inherited').sentFolder, 'SharedSent')
+  assert.equal(cards.get('disabled').saveSent, false)
+  assert.equal(cards.get('automatic').sentFolder, '')
+
+  const parsed = await post({ action: 'parseAccounts', value: { accountsYaml: source } })
+  assert.deepEqual(parsed.body.value.list.map(card => [card.name, card.saveSent, card.sentFolder]),
+    snapshot.accountsDetail.list.map(card => [card.name, card.saveSent, card.sentFolder]))
+  const written = await post({ action: 'serializeAccounts', accountsYaml: source, defaultAccount: 'inherited',
+    accounts: snapshot.accountsDetail.list.map(card => ({ name: card.name, provider: card.provider, user: card.user, saveSent: card.saveSent, sentFolder: card.sentFolder })) })
+  assert.equal(written.body.ok, true)
+  assert.match(written.body.value.accountsYaml, /shared Sent defaults/)
+  const saved = await post({ action: 'save', value: { ...stored, accountsYaml: written.body.value.accountsYaml }, expectedRevision: 3 })
+  assert.equal(saved.body.ok, true)
+  const effective = resolveEmailSettings({ ...stored, saveSent: true, sentFolder: 'SharedSent' }).accounts
+  assert.equal(effective.get('inherited').saveSent, true)
+  assert.equal(effective.get('inherited').sentFolder, 'SharedSent')
+  assert.equal(effective.get('disabled').saveSent, false)
+  assert.equal(effective.get('automatic').sentFolder, undefined)
+
+  const draft = await post({ action: 'parseAccounts', value: { accountsYaml: source, saveSent: false, sentFolder: 'DraftSent' } })
+  assert.equal(draft.body.value.list[0].saveSent, false)
+  assert.equal(draft.body.value.list[0].sentFolder, 'DraftSent')
+  assert.equal(draft.body.value.list[2].saveSent, true, 'account-owned values outrank edited shared defaults')
+  assert.equal(draft.body.value.list[2].sentFolder, '')
+})
+
 test('serializeAccounts keeps comments (the step-1 writer cannot)', async t => {
   const { post } = mount(t)
   const source = [

@@ -91,7 +91,7 @@ function mapBackedFixture(overrides = {}) {
 }
 
 test('an empty account form never erases mailboxes stored as an accounts map', async () => {
-  const f = mapBackedFixture(), value = { ...EmailSettingsSchema({}), accountsYaml: '', newMailPopup: false }
+  const f = mapBackedFixture(), value = { ...EmailSettingsSchema({}), accountsYaml: '', saveSent: false, sentFolder: '', newMailPopup: false }
   await f.backend.save(value, 0)
   const section = f.writes[0]
   assert.equal(Object.hasOwn(section, 'accounts'), false)
@@ -99,6 +99,8 @@ test('an empty account form never erases mailboxes stored as an accounts map', a
   assert.equal(Object.hasOwn(section, 'accountsYaml'), false)
   assert.equal(Object.hasOwn(section, 'provider'), false)
   assert.equal(Object.hasOwn(section, 'pop3'), false)
+  assert.equal(Object.hasOwn(section, 'saveSent'), false)
+  assert.equal(Object.hasOwn(section, 'sentFolder'), false)
   assert.equal(section.newMailPopup, false)
 })
 

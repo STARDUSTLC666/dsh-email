@@ -22,6 +22,8 @@ export interface EmailSettingsValue {
     user: string;
     password: string;
     inboxFolder: string;
+    saveSent?: boolean;
+    sentFolder?: string;
     sendApproval: boolean;
     allowTrustedReply?: boolean;
     replyLocale?: string;

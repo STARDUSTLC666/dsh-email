@@ -134,6 +134,10 @@ export interface AccountConfig {
     authKind?: AuthKind;
     imap?: ImapConfig;
     smtp?: SmtpConfig;
+    /** Save a copy through IMAP after SMTP succeeds. Off by default; many servers already save it. */
+    saveSent?: boolean;
+    /** Existing Sent mailbox path. Empty discovers the server's \\Sent special-use mailbox. */
+    sentFolder?: string;
     /**
      * Proxy every IMAP/SMTP connection of this account goes through, e.g.
      * `http://127.0.0.1:7897` or `socks5://127.0.0.1:1080`. Left empty, the
@@ -240,6 +244,8 @@ export declare function normalizeAttachmentLimit(value: unknown): number;
 export declare function draftAttachmentLimit(configuredBytes: number, transport?: ResolvedEmailConfig['transport']): number;
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
+    saveSent: boolean;
+    sentFolder?: string;
     replyLocale?: string;
     replyTimeZone?: string;
     transport?: 'agentmail' | 'pop3';

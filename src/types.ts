@@ -142,6 +142,8 @@ export interface EmailSendResult {
   accepted: string[]
   rejected: string[]
   response: string
+  /** SMTP success is final even when storing the optional Sent copy fails. Never resend to retry this step. */
+  sentCopy?: { status: 'saved' | 'exists' | 'failed'; folder?: string; error?: string }
 }
 
 export interface EmailFolderRow {
@@ -299,6 +301,7 @@ export interface EmailReplyResult {
   accepted: string[]
   rejected: string[]
   response: string
+  sentCopy?: EmailSendResult['sentCopy']
   to: string[]
   cc?: string
   subject: string

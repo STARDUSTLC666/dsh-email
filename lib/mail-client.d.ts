@@ -105,8 +105,10 @@ export declare class EmailPool {
     private readonly settings;
     private readonly imaps;
     private readonly smtps;
+    private readonly sentCopyControllers;
     private readonly queues;
     private idleTimer;
+    private disposed;
     constructor(settings: ResolvedEmailSettings);
     account(name: string): ResolvedEmailConfig;
     resolveName(name?: string): string;
@@ -159,6 +161,7 @@ export declare class EmailPool {
      * single attempt they always had.
      */
     private sendMail;
+    private saveSentCopy;
     /**
      * Download one MIME part through imapflow's decode pipeline: transfer
      * encoding and charset are handled there, maxBytes caps what is fetched.

@@ -80,6 +80,8 @@ export interface AccountCardData {
         secure: boolean;
     };
     inboxFolder: string;
+    saveSent?: boolean;
+    sentFolder?: string;
     isDefault: boolean;
 }
 interface Endpoint {
@@ -144,6 +146,8 @@ export interface AccountCardInput {
      */
     authKind?: string;
     inboxFolder?: string;
+    saveSent?: boolean;
+    sentFolder?: string;
     imap?: CardEndpointInput;
     smtp?: CardEndpointInput;
 }

@@ -234,6 +234,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   function adopt(draft, resetMode = true) {
     setSelected(draft);
     setForm(draftForm(draft));
+    setData(old => ({ ...old, drafts: old.drafts.map(value => value.id === draft.id ? draft : value) }));
     if (resetMode) setMode(draft.html ? 'html' : 'text');
     setPreview(null);
     setAcknowledged(false);
@@ -241,11 +242,12 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
     setNotice('');
   }
 
-  async function save() {
+  async function save({ refresh = true } = {}) {
     const value = await draftApi('update', { ...form, id: selected.id, revision: selected.revision });
     adopt(value, false);
-    await reload();
+    if (refresh) await reload();
     setNotice(dt('草稿已保存，邮件未发送。', 'Draft saved. No email was sent.'));
+    return value;
   }
 
   async function switchTo(target) {
@@ -323,22 +325,40 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
     });
   }
 
+  function review() {
+    return run(async () => {
+      const current = dirty ? await save({ refresh: false }) : selected;
+      setPreview(await draftApi('preview', { id: current.id, revision: current.revision }));
+      setAcknowledged(false);
+      setNotice('');
+    });
+  }
+
   function upload(event) {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
     if (!files.length) return;
     return run(async () => {
-      const fresh = await draftApi('get', { id: selected.id, revision: selected.revision, checkAttachments: true });
+      let current = dirty ? await save({ refresh: false }) : selected;
+      const fresh = await draftApi('get', { id: current.id, revision: current.revision, checkAttachments: true });
       setData(old => ({ ...old, attachmentLimits: { ...old.attachmentLimits, [sender]: fresh.attachmentLimit } }));
       if (fresh.attachmentCount + files.length > 10) throw new Error(t("draft.attachmentCount"));
       const total = files.reduce((bytes, file) => bytes + file.size, fresh.attachmentSize);
       if (total > fresh.attachmentLimit) throw new Error(t("draft.attachmentTotal", { size: draftAttachmentSize(fresh.attachmentLimit) }));
-      let current = selected;
-      for (const file of files) {
-        current = await draftApi('upload', { id: current.id, revision: current.revision }, file);
-        adopt(current, false);
+      let added = 0;
+      try {
+        for (const file of files) {
+          current = await draftApi('upload', { id: current.id, revision: current.revision }, file);
+          adopt(current, false);
+          added++;
+        }
+      } catch (error) {
+        if (added) setNotice(dt('已确认添加 ', 'Added ') + added + dt(' 个附件；上传未全部完成，请核对已保存附件后再添加。', ' attachment(s); upload did not finish. Check the saved attachments before adding more.'));
+        // Keep every confirmed upload and its new revision even when a later file fails.
+        // An ambiguous failed request is never retried automatically.
+        try { await reload(); } catch { /* The upload failure remains the actionable error. */ }
+        throw error;
       }
-      await reload();
       setNotice(dt('附件已添加，尚未发送。请检查预览。', 'Attachments added. Review before sending.'));
     });
   }
@@ -485,11 +505,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
         busy ? dt('正在提交…', 'Submitting…') : preview.draft.sendAt ? dt('确认定时发送', 'Confirm scheduled send') : dt('确认发送', 'Confirm send')))
       : !locked ? h(React.Fragment, null,
         h(W.Button, { disabled: busy || !dirty, onClick: () => run(save) }, dt('保存草稿', 'Save draft')),
-        h(W.Button, { variant: 'primary', disabled: busy || dirty || !!denied.length, onClick: () => run(async () => {
-          setPreview(await draftApi('preview', { id: selected.id, revision: selected.revision }));
-          setAcknowledged(false);
-          setNotice('');
-        }) }, dt('检查发送预览', 'Review before sending'))) : null,
+        h(W.Button, { variant: 'primary', disabled: busy || !!denied.length, onClick: review }, dt('检查发送预览', 'Review before sending'))) : null,
   },
   preview ? h(React.Fragment, null, h(W.Status, { tone: 'error' }, error),
     h(DraftSendReview, { preview, busy, acknowledged, onAcknowledge: setAcknowledged })) :
@@ -530,14 +546,17 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
         !locked ? h(W.Button, { variant: 'ghost', disabled: busy, 'aria-label': dt('移除附件 ', 'Remove attachment ') + file.filename,
           onClick: () => change('attachments', form.attachments.filter(id => id !== file.id)) }, dt('移除', 'Remove')) : null))) : null,
       !locked ? h('label', { className: draftCss.upload },
-        h('span', { className: draftCss.hint }, dt('添加附件（先保存编辑，最多 10 个 / 合计 ', 'Add attachments (save edits first; up to 10 files / ') + capLabel + dt('）', ' total)')),
-        h('input', { type: 'file', multiple: true, disabled: busy || dirty, 'aria-label': dt('添加附件', 'Add attachments'), onChange: upload })) : null,
-      selected.receipt ? h(W.Status, { tone: selected.receipt.rejected.length ? 'warn' : 'success' },
+        h('span', { className: draftCss.hint }, dt('添加附件（最多 10 个 / 合计 ', 'Add attachments (up to 10 files / ') + capLabel + dt('）', ' total)')),
+        h('input', { type: 'file', multiple: true, disabled: busy, 'aria-label': dt('添加附件', 'Add attachments'), onChange: upload })) : null,
+      selected.receipt ? h(W.Status, { tone: selected.receipt.rejected.length || selected.receipt.sentCopy?.status === 'failed' ? 'warn' : 'success' },
         (selected.receipt.rejected.length ? dt('部分地址被服务器拒绝，邮件不会自动重发。服务器接受：', 'Some addresses were rejected. This email will not retry automatically. Server accepted: ')
           : dt('服务器已返回回执，邮件不会再次发送。服务器接受：', 'Server receipt saved. This draft will not send again. Server accepted: ')) +
           (selected.receipt.accepted.join(', ') || dt('无', 'none')),
         h('div', null, dt('服务器拒绝：', 'Server rejected: ') + (selected.receipt.rejected.join(', ') || dt('无', 'none'))),
-        h('div', null, dt('这是服务器提交结果，不代表已送达收件人的收件箱。', 'This confirms the server response, not delivery to the recipient inbox.'))) : null,
+        h('div', null, dt('这是服务器提交结果，不代表已送达收件人的收件箱。', 'This confirms the server response, not delivery to the recipient inbox.')),
+        selected.receipt.sentCopy ? h('div', null, selected.receipt.sentCopy.status === 'failed'
+          ? dt('邮件已提交，但已发送副本未确认保存。不要重新发送邮件。', 'Email submitted, but the Sent copy was not confirmed. Do not resend the email.') + ' ' + (selected.receipt.sentCopy.error || '')
+          : dt('已发送副本已保存到：', 'Sent copy saved to: ') + selected.receipt.sentCopy.folder) : null) : null,
       selected.state === 'uncertain' || selected.state === 'sending' ? h(W.Status, { tone: 'warn' },
         selected.error || dt('提交尚未留下回执。先核对邮箱，再刷新列表；不要重复发送。', 'No receipt yet. Check your mailbox, then refresh the list. Do not send again.')) : null,
       h('div', { className: uiCss.actions },
@@ -600,7 +619,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
       h('header', { className: draftCss.toolbar },
         h('h2', { 'data-dsh-serif': '' }, dt('本地草稿', 'Local drafts') + ' · ' + data.drafts.length),
         h(W.Button, { icon: 'refresh', 'aria-busy': busy || undefined, disabled: busy, onClick: () => { setListNotice(null); void run(reload); } }, dt('刷新列表', 'Refresh list'))),
-      h('p', { className: draftCss.hint }, dt('草稿只保存在本机。模型可用 email_draft 准备内容，你在这里编辑、保存和确认发送。', 'Drafts stay on this device. Ask the model to prepare one with email_draft, then edit, save and confirm here.')),
+      h('p', { className: draftCss.hint }, dt('草稿只保存在本机。模型可用 email_draft 准备内容，你在这里编辑、预览和确认发送。添加附件或检查发送预览时会自动保存编辑。', 'Drafts stay on this device. Ask the model to prepare one with email_draft, then edit, review and confirm here. Adding attachments or reviewing a send saves your edits automatically.')),
       !editorOpen && !batchDeleteOpen ? h(W.Status, { tone: 'error' }, error) : null,
       !editorOpen && !batchDeleteOpen && listNotice ? h(W.Status, { tone: listNotice.tone }, listNotice.text) : null,
       data.drafts.length ? h('div', { className: draftCss.draftList, 'data-dsh-card': '' },

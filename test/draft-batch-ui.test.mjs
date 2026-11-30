@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
-function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, cached = null } = {}) {
+function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, cached = null } = {}) {
   const source = readFileSync(new URL('../templates/panels/drafts.js', import.meta.url), 'utf8')
     .replace('let draftUiCache = null;', `let draftUiCache = ${cached ? JSON.stringify(cached) : 'null'};`)
     .replace('async function draftApi(', 'async function _unusedDraftApi(') + '\nthis.DraftWorkbench = DraftWorkbench;'
@@ -70,8 +70,10 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, cached = nul
     draftCss: css,
     mailCss: css,
     uiCss: css,
-    async draftApi(action, payload = {}) {
-      calls.push({ action, payload })
+    async draftApi(action, payload = {}, upload) {
+      calls.push({ action, payload, upload })
+      const overridden = await onAction?.(action, payload, upload)
+      if (overridden !== undefined) return overridden
       if (action === 'list') {
         if (onList) return await onList(drafts)
         return { drafts: structuredClone(drafts), accounts: ['default'], attachmentLimits: {}, attachmentLimit: 20 * 1024 * 1024 }
@@ -81,6 +83,34 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, cached = nul
         const created = makeDraft(drafts.length + 100)
         drafts = [created, ...drafts]
         return structuredClone(created)
+      }
+      if (['get', 'update', 'upload', 'preview'].includes(action)) {
+        const draft = drafts.find(value => value.id === payload.id)
+        if (!draft) throw new Error('draft missing')
+        if (payload.revision !== undefined && draft.revision !== payload.revision) throw new Error('draft revision conflict')
+        if (action === 'get') return structuredClone(payload.checkAttachments ? {
+          ...draft,
+          attachmentCount: draft.attachments.length,
+          attachmentSize: draft.attachments.reduce((sum, file) => sum + (file.size || 0), 0),
+          attachmentLimit: 20 * 1024 * 1024,
+        } : draft)
+        if (action === 'update') {
+          const { id, revision, attachments, ...fields } = payload
+          Object.assign(draft, fields)
+          draft.attachments = draft.attachments.filter(file => attachments.includes(file.id))
+          draft.revision++
+          return structuredClone(draft)
+        }
+        if (action === 'upload') {
+          draft.attachments.push({ id: 'file-' + (draft.attachments.length + 1), filename: upload.name, size: upload.size })
+          draft.revision++
+          return structuredClone(draft)
+        }
+        return {
+          id: 'preview-' + draft.revision, draft: structuredClone(draft),
+          from: { address: 'sender@example.test', name: '' },
+          matching: { blocked: false, rows: [] }, attachments: structuredClone(draft.attachments),
+        }
       }
       if (action === 'deleteMany') {
         if (onDeleteMany) {
@@ -169,6 +199,135 @@ const makeDraft = (n, extra = {}) => ({
   createdAt: '2026-11-26T00:00:00.000Z',
   updatedAt: '2026-11-26T00:00:00.000Z',
   ...extra,
+})
+
+async function openDraft(ui, draft) {
+  await ui.flush()
+  ui.setProps({ composeRequest: { id: 'open-' + draft.id, draftId: draft.id } })
+  await ui.flush()
+}
+
+const composerSubject = ui => ui.findAll(n => n.type === 'Input' && n.props.id === 'draft-id-subject')[0]
+const reviewButton = ui => ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Review before sending')[0]
+const attachmentInput = ui => ui.findAll(n => n.type === 'input' && n.props.type === 'file')[0]
+
+test('DraftWorkbench saves current edits before review and still requires the final send confirmation', async () => {
+  const draft = makeDraft(1)
+  const ui = mountDraftWorkbench({ initialDrafts: [draft] })
+  await openDraft(ui, draft)
+  composerSubject(ui).props.onChange({ target: { value: 'Edited just before review' } })
+  await ui.flush()
+
+  assert.equal(reviewButton(ui).props.disabled, false, 'unsaved edits do not block review')
+  await reviewButton(ui).props.onClick()
+  await ui.flush()
+
+  const actions = ui.calls.filter(call => ['update', 'preview', 'send', 'schedule'].includes(call.action))
+  assert.deepEqual(actions.map(call => call.action), ['update', 'preview'])
+  assert.equal(actions[0].payload.subject, 'Edited just before review')
+  assert.equal(actions[0].payload.revision, 1)
+  assert.equal(actions[1].payload.revision, 2, 'preview uses the returned saved revision, not stale React state')
+  const review = ui.findAll(n => typeof n.type === 'function' && n.type.name === 'DraftSendReview')[0]
+  assert.equal(review.props.preview.draft.subject, 'Edited just before review')
+  assert.equal(review.props.acknowledged, false)
+  const confirm = ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Confirm send')[0]
+  assert.equal(confirm.props.disabled, true, 'the separate explicit review acknowledgement remains required')
+  assert.equal(ui.findAll(n => n.type === 'small' && ui.textOf(n) === 'Unsaved').length, 0)
+})
+
+test('DraftWorkbench saves edits and attachment removals once before uploading sequential file revisions', async () => {
+  const draft = makeDraft(2, { attachments: [{ id: 'old-file', filename: 'old.txt', size: 4 }] })
+  const ui = mountDraftWorkbench({ initialDrafts: [draft] })
+  await openDraft(ui, draft)
+  composerSubject(ui).props.onChange({ target: { value: 'Edited with files' } })
+  ui.findAll(n => n.type === 'Button' && n.props['aria-label'] === 'Remove attachment old.txt')[0].props.onClick()
+  await ui.flush()
+
+  const input = attachmentInput(ui)
+  assert.equal(input.props.disabled, false, 'unsaved edits do not block the file chooser')
+  const files = [{ name: 'first.txt', size: 5 }, { name: 'second.txt', size: 6 }]
+  const target = { files, value: 'selected files' }
+  await input.props.onChange({ target })
+  await ui.flush()
+
+  const actions = ui.calls.filter(call => ['update', 'get', 'upload'].includes(call.action))
+  assert.deepEqual(actions.map(call => call.action), ['get', 'update', 'get', 'upload', 'upload'])
+  const update = actions.find(call => call.action === 'update')
+  assert.equal(update.payload.subject, 'Edited with files')
+  assert.equal(update.payload.attachments.length, 0, 'queued removals persist before attachment-size preflight')
+  const uploads = actions.filter(call => call.action === 'upload')
+  assert.deepEqual(uploads.map(call => call.payload.revision), [2, 3])
+  assert.equal(uploads[0].upload, files[0], 'upload the selected File itself')
+  assert.equal(uploads[1].upload, files[1])
+  assert.equal(target.value, '', 'file input can select the same file again after the action')
+  assert.equal(composerSubject(ui).props.value, 'Edited with files')
+  assert.equal(ui.findAll(n => n.type === 'Button' && n.props['aria-label']?.startsWith('Remove attachment ')).length, 2)
+  assert.equal(ui.findAll(n => n.type === 'Button' && n.props['aria-label'] === 'Remove attachment old.txt').length, 0)
+  assert.equal(ui.calls.filter(call => ['send', 'schedule', 'preview'].includes(call.action)).length, 0)
+})
+
+test('DraftWorkbench preserves unsaved edits and stops review or upload if its automatic save conflicts', async () => {
+  for (const action of ['review', 'upload']) {
+    const draft = makeDraft(3)
+    const ui = mountDraftWorkbench({
+      initialDrafts: [draft],
+      onAction(name) { if (name === 'update') throw new Error('changed in another window') },
+    })
+    await openDraft(ui, draft)
+    composerSubject(ui).props.onChange({ target: { value: 'Keep my unsaved subject' } })
+    await ui.flush()
+    if (action === 'review') await reviewButton(ui).props.onClick()
+    else await attachmentInput(ui).props.onChange({ target: { files: [{ name: 'pending.txt', size: 7 }], value: '' } })
+    await ui.flush()
+
+    assert.equal(composerSubject(ui).props.value, 'Keep my unsaved subject')
+    assert.ok(ui.findAll(n => n.type === 'Status' && n.props.tone === 'error').some(n => ui.textOf(n).includes('changed in another window')))
+    assert.equal(ui.calls.filter(call => ['preview', 'upload', 'send', 'schedule'].includes(call.action)).length, 0)
+    assert.equal(ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Save draft')[0].props.disabled, false)
+  }
+})
+
+test('DraftWorkbench retains confirmed uploads and their revision when a later file fails and list refresh also fails', async () => {
+  const draft = makeDraft(4)
+  let failList = false
+  let failSecond = true
+  const ui = mountDraftWorkbench({
+    initialDrafts: [draft],
+    onAction(action, _payload, upload) {
+      if (action === 'upload' && upload.name === 'second.txt' && failSecond) {
+        failList = true
+        throw new Error('second upload failed')
+      }
+    },
+    onList(drafts) {
+      if (failList) throw new Error('list refresh also failed')
+      return { drafts: structuredClone(drafts), accounts: ['default'] }
+    },
+  })
+  await openDraft(ui, draft)
+  composerSubject(ui).props.onChange({ target: { value: 'Save before the partial upload' } })
+  await ui.flush()
+  await attachmentInput(ui).props.onChange({ target: {
+    files: [{ name: 'first.txt', size: 5 }, { name: 'second.txt', size: 6 }], value: '',
+  } })
+  await ui.flush()
+
+  assert.equal(composerSubject(ui).props.value, 'Save before the partial upload')
+  assert.ok(ui.findAll(n => n.type === 'Button' && n.props['aria-label'] === 'Remove attachment first.txt')[0])
+  assert.equal(ui.findAll(n => n.type === 'Button' && n.props['aria-label'] === 'Remove attachment second.txt').length, 0)
+  assert.ok(ui.findAll(n => n.type === 'Status' && n.props.tone === 'error').some(n => ui.textOf(n).includes('second upload failed')))
+  assert.ok(ui.findAll(n => n.type === 'Status' && n.props.tone === 'success').some(n => ui.textOf(n).includes('Added 1 attachment(s); upload did not finish')))
+  assert.equal(ui.calls.filter(call => call.action === 'upload').length, 2, 'no automatic retry on failure')
+
+  failList = false
+  failSecond = false
+  await attachmentInput(ui).props.onChange({ target: { files: [{ name: 'second.txt', size: 6 }], value: '' } })
+  await ui.flush()
+  const uploads = ui.calls.filter(call => call.action === 'upload')
+  assert.deepEqual(uploads.map(call => call.payload.revision), [2, 3, 3], 'retry uses the revision returned by the confirmed first upload')
+  assert.equal(ui.calls.filter(call => call.action === 'update').length, 1, 'retry does not redundantly save unchanged edits')
+  assert.equal(ui.findAll(n => n.type === 'Button' && n.props['aria-label']?.startsWith('Remove attachment ')).length, 2)
+  assert.equal(ui.calls.filter(call => ['preview', 'send', 'schedule'].includes(call.action)).length, 0)
 })
 
 test('DraftWorkbench supports indeterminate select-all, Shift+Click range selection, sending guard and full batch deletion', async () => {
