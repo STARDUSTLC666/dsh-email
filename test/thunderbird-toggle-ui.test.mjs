@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
-// 「Thunderbird 兼容登录」开关：登录面板不再有登录方式下拉，开关只在 OAuth 卡片的高级设置里。
+// 「Thunderbird 兼容模式」开关：登录面板不再有登录方式下拉，开关只在 OAuth 卡片的高级设置里。
 // 渲染方式同 editor-save-state.test.mjs：在 vm 里跑打包后的 lib/client.js，React 用最小桩。
 const source = readFileSync(new URL('../lib/client.js', import.meta.url), 'utf8')
 const MOZILLA_GOOGLE_ID = '406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com'
@@ -35,7 +35,7 @@ function editor(props) {
   const text = (node, pattern) => find(node, n => n.children.some(v => typeof v === 'string' && pattern.test(v)))
   const open = () => find(render(), n => n.type === 'button' && n.children.includes('编辑')).props.onClick()
   const advanced = () => find(render(), n => n.type === 'details' && /dshe-advanced-box/.test(n.props.className ?? ''))
-  const toggle = () => find(render(), n => typeof n.type === 'function' && n.props.label === 'Thunderbird 兼容登录')
+  const toggle = () => find(render(), n => typeof n.type === 'function' && n.props.label === 'Thunderbird 兼容模式')
   const panel = () => {
     const node = find(render(), n => typeof n.type === 'function' && n.type.name === 'OauthLoginPanel')
     return node ? node.type(node.props) : undefined
@@ -63,7 +63,7 @@ test('OAuth 卡片的高级设置里有开关，默认关闭且高级区不展�
     assert.equal(view.advanced().props.open, false)
     const panel = view.panel()
     assert.equal(view.find(panel, n => n.type === 'select'), undefined, '登录面板没有下拉框')
-    assert.equal(view.text(panel, /当前使用 Thunderbird 兼容登录/), undefined)
+    assert.equal(view.text(panel, /当前使用 Thunderbird 兼容模式/), undefined)
   }
 })
 
@@ -81,7 +81,7 @@ test('Google 卡片已开启：高级区默认展开，隐藏客户端 ID 输入
   assert.equal(view.advanced().props.open, true)
   assert.ok(view.text(view.advanced(), /开启后无需填写自己的 Google 客户端 ID/))
   const panel = view.panel()
-  assert.ok(view.text(panel, /当前使用 Thunderbird 兼容登录（可在高级设置中关闭）/))
+  assert.ok(view.text(panel, /当前使用 Thunderbird 兼容模式（可在高级设置中关闭）/))
   assert.equal(view.find(panel, n => n.type === 'input'), undefined, '没有客户端 ID / 密钥输入')
   assert.equal(view.text(panel, /请先填写自己的 Google Desktop app 客户端 ID/), undefined)
   assert.ok(view.text(panel, new RegExp('Thunderbird 的公开客户端 ID：' + MOZILLA_GOOGLE_ID.replace(/\./g, '\\.'))))
@@ -103,10 +103,10 @@ test('切换开关写回草稿（未保存时草稿优先），开启后高级�
   view.toggle().props.onChange(true)
   assert.equal(view.toggle().props.checked, true, '快照还是旧值时草稿优先')
   assert.equal(view.advanced().props.open, true)
-  assert.ok(view.text(view.panel(), /当前使用 Thunderbird 兼容登录/))
+  assert.ok(view.text(view.panel(), /当前使用 Thunderbird 兼容模式/))
   assert.equal(saves.at(-1)?.[0]?.[0]?.oauthFlow, 'thunderbird', '开 → 写入 thunderbird')
   view.toggle().props.onChange(false)
   assert.equal(view.toggle().props.checked, false)
   assert.equal(saves.at(-1)?.[0]?.[0]?.oauthFlow, '', '关 → 空串（后端删键）')
-  assert.equal(view.text(view.panel(), /当前使用 Thunderbird 兼容登录/), undefined)
+  assert.equal(view.text(view.panel(), /当前使用 Thunderbird 兼容模式/), undefined)
 })

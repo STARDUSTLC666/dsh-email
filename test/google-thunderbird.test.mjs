@@ -1,5 +1,5 @@
 /**
- * Gmail 的 Thunderbird 兼容登录：配置解析、Google 浏览器登录（Mozilla 的 Google Desktop
+ * Gmail 的 Thunderbird 兼容模式：配置解析、Google 浏览器登录（Mozilla 的 Google Desktop
  * 客户端 + PKCE + http://127.0.0.1 回环）、令牌续期、令牌互不冒充、设置卡片与路由。
  *
  * 所有发往 Google 的请求都是假的（模块层注入 fetch，路由层替换 globalThis.fetch）；
@@ -205,7 +205,7 @@ test('兑换失败的错误消息不含密钥', async t => {
   const response = await fetch(callbackOf(start))
   assert.equal(response.status, 400)
   const text = await response.text()
-  assert.match(text, /Thunderbird 兼容登录/)
+  assert.match(text, /Thunderbird 兼容模式/)
   assert.doesNotMatch(text, new RegExp(MOZILLA_SECRET))
 })
 

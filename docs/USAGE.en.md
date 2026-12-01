@@ -208,7 +208,7 @@ Security & privacy guarantees:
 | `accounts` | — | Named account map; account-level fields override top-level shorthand |
 | `accountsYaml` | — | YAML text of the account map, written by the settings-page card editor; overrides `accounts` when non-empty |
 | `clientId` | built-in community app (below) | Application (client) ID for OAuth2 accounts: empty uses the plugin's built-in public client, a value overrides it (account-level also overrides the top-level shorthand) |
-| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (normal sign-in: Outlook device code; Gmail with your own Desktop app client), `thunderbird` (Thunderbird-compatible sign-in that borrows Mozilla's application identity, for Outlook and Gmail; use it only when the normal sign-in is blocked by your school or company, see below) |
+| `oauthFlow` | `device` | Sign-in method for OAuth2 accounts: `device` (normal sign-in: Outlook device code; Gmail with your own Desktop app client), `thunderbird` (Thunderbird compatibility mode that borrows Mozilla's application identity, for Outlook and Gmail; use it only when the normal sign-in is blocked by your school or company, see below) |
 | `authKind` | derived from provider | Authentication method override: `oauth2` / `password`. When omitted, derived from provider and IMAP host; hybrid or on-premises tenants that still accept app passwords for Exchange Online can pin `password`. The card's "Authentication method" selector writes this key |
 | `serverPresets` | — | YAML text of custom provider presets (key = preset name, value has optional `label` + `imap`/`smtp`); endpoints only, no credentials. The settings-page dropdown lists preset names and pre-fills endpoints into account cards; editing a preset does not reconnect established connections |
 | `defaultAccount` | auto (single account) | Account used when the `account` argument is omitted (required for multi-account) |
@@ -280,13 +280,13 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 - The token is bound to the application ID that issued it: changing `clientId` is treated as "switched apps" and requires re-login (this is intentional — it prevents using the old app's credentials against the new one). The bundled app is shared by every account that names none: a future release that replaces it with the project's own registration will ask those accounts to sign in once more.
 - If your tenant is hybrid or on-premises and SMTP AUTH is still enabled, app passwords work: select "Password / authorization code" in the card's "Authentication method" selector — no OAuth2 needed.
 
-### Thunderbird-compatible sign-in (only when the normal sign-in is blocked)
+### Thunderbird compatibility mode (only when the normal sign-in is blocked)
 
-**When to turn it on**: only when the normal sign-in is blocked by your school or company — for example, it asks for administrator approval or says the app is not authorized. Some organisations only let users consent to applications from verified publishers or applications an administrator approved in advance; Thunderbird is often already approved there, so the plugin's bundled community app (or your own unapproved registration) is refused while the Thunderbird-compatible sign-in may get through. Leave it off when the normal sign-in works: it borrows Mozilla Thunderbird's application identity, may violate the provider's terms, and can stop working at any time (see "Risks and compliance" below).
+**When to turn it on**: only when the normal sign-in is blocked by your school or company — for example, it asks for administrator approval or says the app is not authorized. Some organisations only let users consent to applications from verified publishers or applications an administrator approved in advance; Thunderbird is often already approved there, so the plugin's bundled community app (or your own unapproved registration) is refused while the Thunderbird compatibility mode may get through. Leave it off when the normal sign-in works: it borrows Mozilla Thunderbird's application identity, may violate the provider's terms, and can stop working at any time (see "Risks and compliance" below).
 
 **How to enable it**:
 
-- In the UI: Settings → Mail (dsh-email) → an OAuth account card (Outlook or Gmail) → expand "Advanced settings" → check "Thunderbird-compatible sign-in". The switch appears only on OAuth cards; while it is on, the sign-in panel shows one line, "Using Thunderbird-compatible sign-in (can be turned off in Advanced settings)", and Advanced settings open by default. Sign in again after switching.
+- In the UI: Settings → Mail (dsh-email) → an OAuth account card (Outlook or Gmail) → expand "Advanced settings" → check "Thunderbird compatibility mode". The switch appears only on OAuth cards; while it is on, the sign-in panel shows one line, "Using Thunderbird compatibility mode (can be turned off in Advanced settings)", and Advanced settings open by default. Sign in again after switching.
 - In YAML: set `oauthFlow: thunderbird` on the account; it can also be set at the top level as the default for all accounts. Turning it off removes the key (or set `device`).
 
 ```yaml
@@ -310,7 +310,7 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 - With it on, you do not need your own Google client ID: the plugin uses the Google desktop-app client Mozilla registered for Thunderbird (ID `406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com`, together with the client secret published in Mozilla's source), with authorization code + PKCE. The consent page names the application **Thunderbird**.
 - The redirect is `http://127.0.0.1:<random port>` (as Thunderbird does, using the IPv4 loopback address Google recommends); pasting the callback address also works when the browser runs elsewhere.
 - If the card already holds your own Google client ID, it takes precedence over Thunderbird's built-in ID (as for Outlook); clear it to use the built-in ID.
-- Tokens from your own client and tokens from the Thunderbird-compatible sign-in are not interchangeable: sign in again after switching.
+- Tokens from your own client and tokens obtained in Thunderbird compatibility mode are not interchangeable: sign in again after switching.
 
 **Differences from device-code mode**:
 
@@ -320,7 +320,7 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 
 #### When the browser is not on the DSH machine
 
-The redirect `http://localhost:<port>` (for the Google sign-in, `http://127.0.0.1:<port>/oauth/google/callback`; for Gmail's Thunderbird-compatible sign-in, `http://127.0.0.1:<port>`) points at **the machine running the browser**. When DSH runs on a server or another computer, the browser shows a "can't connect" / "connection refused" page after you authorize — that is expected; the authorization code is already in the address bar:
+The redirect `http://localhost:<port>` (for the Google sign-in, `http://127.0.0.1:<port>/oauth/google/callback`; for Gmail's Thunderbird compatibility mode, `http://127.0.0.1:<port>`) points at **the machine running the browser**. When DSH runs on a server or another computer, the browser shows a "can't connect" / "connection refused" page after you authorize — that is expected; the authorization code is already in the address bar:
 
 1. Copy the **full address** from the browser's address bar (like `http://localhost:53682/?code=…&state=…`; Microsoft sometimes shows `https://localhost/?code=…`).
 2. Back in DSH settings, paste it into the sign-in panel and click "Submit callback address".
@@ -347,7 +347,7 @@ The address contains a one-time authorization code. It is bound by PKCE (only th
 
 ## Known limitations
 
-- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application or your own public client; Gmail needs your own Google Desktop app client, see the new-features guide (only when the normal sign-in is blocked, the Thunderbird-compatible sign-in can be turned on in Advanced settings). Existing app-password accounts remain compatible; whether they work depends on the account's policy.
+- **OAuth2 supports Outlook / Exchange Online and Gmail**: Outlook can use the bundled community application or your own public client; Gmail needs your own Google Desktop app client, see the new-features guide (only when the normal sign-in is blocked, the Thunderbird compatibility mode can be turned on in Advanced settings). Existing app-password accounts remain compatible; whether they work depends on the account's policy.
 - **Search match counts**. With `searchSource: "server"`, `count` is the server's candidate count. Every displayed message is verified against its envelope. `hasMore: true` confirms a match beyond the page. `hasMore: false` means all candidates were checked. The field is omitted if verification reached its limit before finding another match. The body fallback checks up to `bodySearchLimit` recent messages and reports its coverage in `bodyScan`.
 - **Body search**: the server side only searches subject / from / to / cc. Most servers (e.g. QQ) have unreliable IMAP `TEXT` / `HEADER` search, so with no results it falls back to a body scan of the most recent `bodySearchLimit` messages (slower; disable with `bodySearchFallback`).
 - **Attachments**: inline images aren't downloadable separately yet; a failed attachment match errors instead of downloading the wrong file (safe default).
