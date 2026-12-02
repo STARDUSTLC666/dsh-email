@@ -34,9 +34,9 @@ Choose one archiving method. Message-ID checks skip existing copies, but delayed
 
 ## 源码 / Source
 
-编辑 templates 下的工作台源码与 CSS Modules，运行 pnpm run build，并随源码提交生成的 lib/client.js。按钮、菜单与弹窗优先使用 DSH 0.2.2-rc.3 起提供的 ui-primitives；宿主未提供时插件自动回落到自带实现，因此 rc.1 也能完整使用。
+编辑 templates 下的工作台源码与 CSS Modules，运行 pnpm run build，并随源码提交生成的 lib/client.js。按钮、输入框、复选框、开关、分段控件、菜单与弹窗优先使用 DSH 0.2.2-rc.3 起提供的 ui-primitives；宿主未提供时，resolveHostPrimitives() 自动回落到插件自带实现，因此 rc.1 也能完整使用。页签（Tabs）与确认对话框（Dialog）始终由插件自带实现提供，与宿主原语无关。
 
-Edit the workbench sources and CSS Modules in templates, run pnpm run build, and commit the generated lib/client.js with the sources. Buttons, menus and dialogs prefer the ui-primitives provided by DSH 0.2.2-rc.3 and later, and fall back to the bundled implementation when the host does not provide them, so rc.1 works as well.
+Edit the workbench sources and CSS Modules in templates, run pnpm run build, and commit the generated lib/client.js with the sources. Buttons, inputs, checkboxes, switches, segmented controls, menus and modals prefer the ui-primitives provided by DSH 0.2.2-rc.3 and later; resolveHostPrimitives() falls back to the bundled implementation when the host does not provide them, so rc.1 works as well. Tabs and the confirmation dialog always come from the bundled implementation and never depend on the host primitives.
 
 ## 验收范围 / Validation boundary
 
