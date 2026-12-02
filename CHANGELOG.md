@@ -1,6 +1,6 @@
 # 更新记录
 
-## 未发布 Unreleased
+## 1.1.1 (2026-12-02)
 
 - 最低 Harness 版本声明放宽到 `>=0.2.2-rc.1`：`0.2.2-rc.1` 与 `0.2.2-rc.3` 之间本插件用到的宿主 API 没有破坏性变化，`0.2.2-rc.3` 新增的 UI 原语本就是可选加载并自带兜底。运行时代码、业务逻辑、配置结构与交互均未改动。
 - Relax the minimum Harness declaration to `>=0.2.2-rc.1`: no host API used by this plugin changed in a breaking way between `0.2.2-rc.1` and `0.2.2-rc.3`, and the UI primitives introduced in `0.2.2-rc.3` were already optional with bundled fallbacks. Runtime code, business logic, configuration structure and interactions are unchanged.

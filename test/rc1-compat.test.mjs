@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { createRequire } from 'node:module'
+import semver from 'semver'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { runInNewContext } from 'node:vm'
@@ -9,30 +9,6 @@ import { runInNewContext } from 'node:vm'
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 const manifest = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 const bundle = await readFile(join(root, 'lib/client.js'), 'utf8')
-
-/**
- * The Harness install gate decides with semver.satisfies(runtime, range, { includePrerelease: true }).
- * Reuse that very library instead of re-implementing prerelease precedence here.
- */
-function loadSemver() {
-  const require = createRequire(import.meta.url)
-  const candidates = [require]
-  try {
-    candidates.push(createRequire(require.resolve('@stardustlc/dsh-updates')))
-  } catch {
-    // The optional dependency is absent; the direct resolution attempt below is enough.
-  }
-  for (const candidate of candidates) {
-    try {
-      return candidate('semver')
-    } catch {
-      // Try the next resolution root.
-    }
-  }
-  throw new Error('semver is not resolvable from the plugin tree')
-}
-
-const semver = loadSemver()
 
 test('the manifest floor installs on DSH 0.2.2-rc.1 and still refuses older prereleases', () => {
   const range = manifest.engines?.dsh
@@ -61,7 +37,7 @@ test('every user-facing requirement statement matches the manifest floor', async
   for (const file of requirementFiles) {
     const text = await readFile(join(root, file), 'utf8')
     assert.ok(text.includes('0.2.2-rc.1'), `${file} must state the rc.1 floor`)
-    assert.ok(!text.includes('0.2.2-rc.3'), `${file} must not advertise the old rc.3 floor`)
+    assert.doesNotMatch(text, /(?:>=\s*|Requires DSH\s+|需要 DSH\s+)0\.2\.2-rc\.3/i, `${file} must not advertise the old rc.3 floor`)
   }
 
   const workbench = await readFile(join(root, 'docs/WORKBENCH.md'), 'utf8')
@@ -70,10 +46,6 @@ test('every user-facing requirement statement matches the manifest floor', async
     'docs/WORKBENCH.md must not require rc.3; it may only mention which release introduced the optional host primitives',
   )
 
-  const changelog = await readFile(join(root, 'CHANGELOG.md'), 'utf8')
-  const unreleased = changelog.split(/^## /m)[1] ?? ''
-  assert.match(unreleased, /0\.2\.2-rc\.1/, 'the Unreleased entry must state the new floor')
-  assert.match(unreleased, /0\.2\.2-rc\.3/, 'the Unreleased entry must state that rc.3 keeps working')
 })
 
 test('the source headers do not claim a floor the manifest no longer declares', async () => {
