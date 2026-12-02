@@ -29,6 +29,20 @@ test.after(() => {
   rmSync(SUITE_HOME, { recursive: true, force: true })
 })
 
+// A developer machine may export HTTPS_PROXY / ALL_PROXY (Clash, corporate
+// proxies). Every exchange in this file is mocked; an ambient proxy would take
+// the request out of the mocked fetch and onto the real token endpoint, so the
+// suite clears these for its own process and restores them at the end.
+const PROXY_ENV_KEYS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy']
+const AMBIENT_PROXY = Object.fromEntries(PROXY_ENV_KEYS.map(key => [key, process.env[key]]))
+for (const key of PROXY_ENV_KEYS) delete process.env[key]
+test.after(() => {
+  for (const [key, value] of Object.entries(AMBIENT_PROXY)) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
+})
+
 const TEST_CLIENT = 'fixture-owned-outlook-app'
 const CODE = 'synthetic-authorization-code-5e1b'
 const ACCESS = 'synthetic-access-token-77aa'
@@ -450,7 +464,10 @@ function mount(t, value) {
   return { post, stored, revision: () => revision }
 }
 
-const BROWSER_YAML = 'work: { provider: outlook, user: w@outlook.com, oauthFlow: browser, clientId: fixture-owned-outlook-app }\n'
+// Hermetic by construction: the browser login is mocked, so the account must
+// declare a direct connection. Without it an ambient HTTPS_PROXY would carry the
+// exchange to the real Microsoft endpoint and the mock would never be called.
+const BROWSER_YAML = 'work: { provider: outlook, user: w@outlook.com, oauthFlow: browser, clientId: fixture-owned-outlook-app, proxy: direct }\n'
 
 test('路由：oauthLogin 报 flow，oauthSubmit 返回扁平对象（输入错误 retryable，成功 ok），oauthPoll 随后 ok', async t => {
   isolate(t)
@@ -517,6 +534,26 @@ test('路由：保存不相关的改动不会取消进行中的浏览器登录',
   assert.deepEqual((await mounted.post({ action: 'oauthPoll', account: 'work' })).body, { ok: true, status: 'pending' })
   const done = await mounted.post({ action: 'oauthSubmit', account: 'work', callback: callback(login.body).href })
   assert.equal(done.body.ok, true)
+})
+
+test('测试不依赖环境代理：HTTPS_PROXY 指向不可达端口时仍走注入的 fetch', async t => {
+  isolate(t)
+  const { calls } = fakeMicrosoft(t)
+  t.after(() => clearTokenFor('work'))
+  const saved = Object.fromEntries(PROXY_ENV_KEYS.map(key => [key, process.env[key]]))
+  for (const key of PROXY_ENV_KEYS) process.env[key] = 'http://127.0.0.1:1'
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+  })
+  const mounted = mount(t, { accountsYaml: BROWSER_YAML })
+  const login = await mounted.post({ action: 'oauthLogin', account: 'work' })
+  assert.equal(login.body.flow, 'browser')
+  const done = await mounted.post({ action: 'oauthSubmit', account: 'work', callback: callback(login.body).href })
+  assert.deepEqual(done.body, { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' })
+  assert.equal(calls.length, 1, '兑换必须命中被替换的 fetch，不能落到环境代理')
 })
 
 test('接线：pollOAuthLogin 按账号分派（Google 账号走 Google 流程）', async t => {
