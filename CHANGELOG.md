@@ -1,10 +1,14 @@
 # 更新记录
 
-## Unreleased
+## 1.1.0 (2026-12-02)
 
 - Outlook 新增使用自有桌面应用的浏览器登录。每个账号可继承全局登录方式，或明确选用设备码或浏览器。
 - 新的 Microsoft 登录会先验证目标邮箱的访问权限，再保存授权。Google 继续使用用户自己的桌面客户端，并验证邮箱地址。
 - Outlook 与 Gmail 的浏览器登录支持在 DSH 运行于另一台机器时，将授权后的回调地址粘贴到设置页。
+
+- Sign in to Outlook in a browser with your own registered desktop app. Each account can follow the global sign-in setting or explicitly use a device code or a browser.
+- Microsoft sign-in checks access to the selected mailbox before saving the authorization. Gmail uses your own desktop client and verifies the signed-in address.
+- When DSH runs on another machine, paste the browser callback URL into settings to finish Outlook or Gmail sign-in.
 
 ## 1.0.4 (2026-11-30)
 
