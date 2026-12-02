@@ -102,6 +102,32 @@ expected: { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' }
 | headless Edge CDP | 侧栏「邮件」入口存在并可点击 → 展开完整邮件详情（信封头、发件人/收件人/时间、UID 225、VALIDITY 1617845331、未读、8 KiB 无附件、完整 From/To/Subject/Date/X-DSH-Account 信封头）；`Runtime.exceptionThrown` 计数 **0** |
 | 控制台 | 无未捕获异常、无未处理 Promise 拒绝 |
 
+## 10.1 交付 tarball 的多轮复验（重新打包 → 重装 → 重启）
+
+第 10 节是交付 tarball 的第一轮实机复验（58420）。为排除「打包后偶发」与「安装残留」，
+又做了三轮**重新打包 → 卸载重装 → 重启宿主 → 逐项复验**（端口 58430 / 58440 / 58450）。
+三轮之间**源码零改动**，唯一差异是本节文字要写进包里导致 tarball 字节变化；因此最终交付字节
+自身的复验轮次单独记录在交付目录的 `README-DELIVERY.md` 第三节（交付 tarball 的 sha256 也只在
+那里给出，不写进包内文档，避免自指）。
+
+三轮复验逐项结果完全一致：
+
+| 检查 | 结果 |
+| --- | --- |
+| 安装状态 | `dsh plugin --profile rc1mail list` → `dsh-email@1.1.0`；profile 依赖指向 `file:F:/dsh插件工作区/_work/delivery/dsh-email-1.1.0.tgz`；`compatibility.json` = `{}`（**无任何版本豁免**）；`dsh.profile.bundles` 含 `dsh-email` |
+| manifest（直接解包读取） | `version 1.1.0`；`engines = {"node":"^22.19.0||>=24.0.0","dsh":">=0.2.2-rc.1"}` |
+| 离线测试（重新跑全量） | `node --test --test-concurrency=2 --test-reporter=tap "test/*.test.mjs"` → **tests 839 / pass 837 / fail 2 / skipped 0 / todo 0 / duration_ms 65961**（2 条失败仍是第 9 节那两条上游 OAuth 用例） |
+| 应用页 | `GET /` → `303` + cookie → `200`，长度 **40307** 字节，模块清单含 `dsh-email/client` |
+| `GET /api/dsh-email/whale` | `200`，`image/png` |
+| `GET /api/dsh-email/settings`（头 `x-dsh-email-settings: 1`） | `200`，`uiLocale = 'zh'`（重启后持久化值仍在） |
+| 无自定义头访问 settings | `403`（同源守卫生效） |
+| `POST /api/dsh-email/mailbox`（头 `x-dsh-email-mailbox: 1`，`action:'accounts'`） | `200`，`{accounts:[{name:'default',user:'1148792406@qq.com',api:false,incoming:'imap',trashSupported:true}],defaultAccount:'default'}` |
+| `action:'list' folder='INBOX'` | `200`，`count: 199`，首封 `uid 225`（GitHub 通知） |
+| headless Edge CDP | 侧栏「邮件」入口存在 → 点击成功 → 邮件工作台展开；`Runtime.exceptionThrown` 计数 **0** |
+
+结论：交付 tarball 在 DSH 0.2.2-rc.1 上可复现地完整运行——安装闸门、应用页与路由、设置读写与持久化、
+真实 IMAP 列表、侧栏 UI 入口、零未捕获异常，六项在三轮独立复验中均无差异。
+
 ## 11. 未覆盖 / 未验证（如实列出）
 
 - **OAuth 浏览器登录（Outlook / Gmail）**：未跑通真实授权回环（上游基线的两条 OAuth 用例本身失败）。
