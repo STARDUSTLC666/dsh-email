@@ -15,7 +15,7 @@
 
 | 阶段 | tests | pass | fail | 说明 |
 | --- | --- | --- | --- | --- |
-| 上游未改动基线（upstream/main 1.1.0） | 832 | 830 | 2 | 失败点 `test/loopback-oauth.test.mjs:455`、`:509`（**同样在未改动的上游基线上失败**，见第 8 节） |
+| 上游未改动基线（upstream/main 1.1.0） | 832 | 830 | 2 | 失败点 `test/loopback-oauth.test.mjs:455`、`:509`（**同样在未改动的上游基线上失败**，见第 9 节） |
 | 本分支（含新增 rc1 护栏） | 839 | 837 | 2 | 仍为同两条上游 OAuth 用例；新增的 7 条 rc1 护栏全部通过 |
 
 两条失败用例的报错（上游代码原样、与版本无关）：
@@ -34,11 +34,11 @@ expected: { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' }
 | 兼容构建（无任何豁免） | **安装成功，闸门无告警**；`dsh.profile.bundles` 自动追加 `dsh-email` |
 | `remove` 卸载 | bundles 回落为 `@deepseek-ai/dsh-base` + `@deepseek-ai/dsh-web-app`，无残留 |
 
-## 4. 实机加载与初始化（127.0.0.1:58392，profile `rc1mail`）
+## 4. 实机加载与初始化（127.0.0.1:58402，profile `rc1mail`，1.1.0 兼容构建）
 
 | 检查 | 结果 |
 | --- | --- |
-| 启动 | `dsh web: http://127.0.0.1:58392/?token=…`，无兼容/跳过告警，无 require 失败 |
+| 启动 | `dsh web: http://127.0.0.1:58402/?token=…`，无兼容/跳过告警，无 require 失败 |
 | 服务端 HTML 模块清单 | 含 `dsh-email/client.js`（与 `@deepseek-ai/dsh-client-ui-settings` 等并列） |
 | `GET /api/dsh-email/whale` | `200 image/png`（apply 执行完成的强证据） |
 | `GET /api/dsh-email/settings` | `200`，`revision 0 / writable true / applies live` |
@@ -74,7 +74,7 @@ expected: { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' }
 | 账号连通性 `action: 'test'` | `200 {ok:true, value:{ok:true, ms:568, account:'default', imapHost:'imap.qq.com', imapPort:993}}` → IMAP 真实连通 |
 | 草稿 create → preview → send | `send` 返回 `200 {state:'sent', receipt:{messageId:'<5cbd2c1c-…@qq.com>', accepted:['1148792406@qq.com'], response:'250 OK: queued as.'}}` → **SMTP 真实投递成功** |
 | 收件箱回查 `action: 'list' folder='INBOX'` | 命中 uid 223，subject「DSH 插件 rc1 兼容验收测试邮件」，from `1148792406@qq.com`，时间 2026-12-02T06:59:26Z |
-| 文件夹列表 | INBOX / Sent Messages / Drafts / Junk 等返回正常；INBOX 共 178 封 |
+| 文件夹列表 | INBOX / Sent Messages / Drafts / Junk 等返回正常；INBOX 共 199 封（最终复验时） |
 | 账号列表 | `[{name:'default', user:'1148792406@qq.com', api:false, incoming:'imap', trashSupported:true}]`，`defaultAccount='default'` |
 
 ## 8. 卸载 / 重装
@@ -85,7 +85,23 @@ expected: { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' }
 
 `test/loopback-oauth.test.mjs:455` 与 `:509` 在**未改动的 upstream/main 基线**上以同样方式失败（`授权码已过期或已被使用，请重新登录`）。属上游 OAuth 回环时序问题，与 DSH 版本无关；本分支未擅自改动上游业务代码与用例。
 
-## 10. 未覆盖 / 未验证（如实列出）
+## 10. 最终复验轮次（1.1.0 兼容构建，127.0.0.1:58402）
+
+评审修复提交（`778c388`）落地后重新打包、重装、重启，并再做一轮完整实机复验：
+
+| 检查 | 结果 |
+| --- | --- |
+| 安装 | `dsh plugin --profile rc1mail remove dsh-email` → `add file:…/dsh-email-1.1.0.tgz` → **安装成功，闸门无告警**；`compatibility.json` = `{}`（无任何版本豁免） |
+| 应用页 | 带认证 cookie `GET /` → `200`，页面长度 40307，模块清单含 `dsh-email/client` |
+| `GET /api/dsh-email/whale` | `200 image/png` |
+| `GET /api/dsh-email/settings`（头 `x-dsh-email-settings: 1`） | `200`，`uiLocale = 'zh'`（此前的持久化值仍在） |
+| 无自定义头访问 settings | `403`（同源守卫生效） |
+| `POST /api/dsh-email/mailbox`（头 `x-dsh-email-mailbox: 1`，`action: 'accounts'`） | `200`，`{accounts:[{name:'default',user:'1148792406@qq.com',api:false,incoming:'imap',trashSupported:true}],defaultAccount:'default'}` |
+| `action: 'list' folder='INBOX'` | `200`，`count: 199`，首封 `uid 225`（GitHub 通知） |
+| headless Edge CDP | 侧栏「邮件」入口存在并可点击 → 展开完整邮件详情（信封头、发件人/收件人/时间、UID 225、VALIDITY 1617845331、未读、8 KiB 无附件、完整 From/To/Subject/Date/X-DSH-Account 信封头）；`Runtime.exceptionThrown` 计数 **0** |
+| 控制台 | 无未捕获异常、无未处理 Promise 拒绝 |
+
+## 11. 未覆盖 / 未验证（如实列出）
 
 - **OAuth 浏览器登录（Outlook / Gmail）**：未跑通真实授权回环（上游基线的两条 OAuth 用例本身失败）。
 - **AgentMail**：无 API Key，未验证。
