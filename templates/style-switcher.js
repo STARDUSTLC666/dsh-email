@@ -1,5 +1,5 @@
 /**
- * DeepSeek Harness (>=0.2.2-rc.3) Unified Style Switcher, Layout & Motion Primitives v3
+ * DeepSeek Harness (>=0.2.2-rc.1) Unified Style Switcher, Layout & Motion Primitives v3
  * Shared across STARDUSTLC666 workbench plugins:
  *   dsh-email, dsh-calendar, dsh-cite, dsh-dream, dsh-code-security,
  *   dsh-rss, dsh-ppt, dsh-remotion, dsh-hyperframes

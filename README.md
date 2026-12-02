@@ -88,7 +88,7 @@
 dsh plugin --profile desktop add dsh-email
 ```
 
-网页版将 `desktop` 改为 `web`，安装后重启 DSH。宿主要求：`>=0.2.2-rc.3`。
+网页版将 `desktop` 改为 `web`，安装后重启 DSH。宿主要求：`>=0.2.2-rc.1`。
 
 ## 开始使用
 
