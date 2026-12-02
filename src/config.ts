@@ -57,6 +57,17 @@ export const OUTLOOK_OAUTH2_CLIENT_ID = '15dcd5aa-00dd-487f-82d7-1d2b2c299e14'
  */
 export type AuthKind = 'oauth2' | 'password'
 
+/** Outlook supports a device code or a browser login with an explicitly configured desktop app. */
+export type OAuthFlow = 'device' | 'browser'
+
+/** Preview configurations used a different name for browser login. They still require an explicit app. */
+export function accountOAuthFlow(value: unknown): OAuthFlow | undefined {
+  const method = typeof value === 'string' ? value.trim().toLowerCase() : ''
+  if (method === 'browser' || method === 'thunderbird') return 'browser'
+  if (method === 'device') return 'device'
+  return undefined
+}
+
 export interface ImapConfig {
   host?: string
   port?: number
@@ -180,6 +191,8 @@ export interface AccountConfig {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
+  /** Individual Outlook accounts can inherit this choice or explicitly override it. */
+  oauthFlow?: OAuthFlow
   /**
    * Escape hatch over the derived authentication scheme. Left unset, an account
    * pointed at the `outlook` provider or the Exchange Online IMAP host is an
@@ -336,6 +349,8 @@ export interface ResolvedEmailConfig {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
+  /** The default Outlook device-code flow stays implicit. */
+  oauthFlow?: OAuthFlow
   imap: ImapConfig & { host: string; port: number; secure: boolean }
   smtp: SmtpConfig & { host: string; port: number; secure: boolean }
   /**
@@ -557,6 +572,7 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     clientId: raw.clientId,
     clientSecret: raw.clientSecret,
     oauthProvider: raw.oauthProvider,
+    oauthFlow: raw.oauthFlow,
     authKind: raw.authKind,
     imap: raw.imap,
     smtp: raw.smtp,
@@ -770,6 +786,10 @@ function resolveAccount(
   const oauth2 = forcedAuthKind === 'password'
     ? false
     : forcedAuthKind === 'oauth2' || isOAuth2Account(requested, imap.host)
+  const flowSetting = String(acc.oauthFlow ?? common.oauthFlow ?? '').trim()
+  const flow = accountOAuthFlow(flowSetting)
+  if (flowSetting && !flow) problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 browser`)
+  const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
   // An OAuth2 account has no password on purpose: its credential is the token
   // in the OAuth2 store, and requiring a password would demand a secret
   // Microsoft no longer accepts for Exchange Online.
@@ -814,7 +834,6 @@ function resolveAccount(
     throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
   }
   const clientId = (acc.clientId ?? common.clientId ?? '').trim()
-  const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
   if (!['google','microsoft'].includes(oauthProvider)) throw new Error('oauthProvider 只能是 google 或 microsoft')
   // Application secrets belong to one registration; a different account-level
   // client ID must not silently inherit the shared registration's secret.
@@ -835,6 +854,7 @@ function resolveAccount(
     authKind: oauth2 ? 'oauth2' : 'password',
     ...(clientId !== '' ? { clientId } : {}),
     ...(oauth2 ? { oauthProvider, ...(clientSecret ? { clientSecret } : {}) } : {}),
+    ...(oauth2 && oauthProvider === 'microsoft' && flow === 'browser' ? { oauthFlow: flow } : {}),
     ...(proxyValue !== '' ? { proxy: proxyValue } : {}),
     imap: { ...imap, host: imap.host!, port: imap.port!, secure: imap.secure! },
     smtp: { ...smtp, host: smtp.host ?? '', port: smtp.port ?? 465, secure: smtp.secure ?? true },

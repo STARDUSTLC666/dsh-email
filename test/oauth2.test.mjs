@@ -1,3 +1,4 @@
+import { mockOutlookMailbox } from './outlook-mailbox-fixture.mjs'
 /**
  * Outlook OAuth2 (device-code flow) backend.
  *
@@ -215,6 +216,7 @@ test('device flow: a successful login returns url/code/interval/expires_in and p
   assert.equal(calls[0].params.scope.includes('IMAP.AccessAsUser.All'), true)
   assert.equal(calls[0].params.scope.includes('SMTP.Send'), true)
 
+  mockOutlookMailbox(t)
   const polled = await pollDeviceFlow('work')
   assert.deepEqual(polled, { status: 'ok', user: 'me@outlook.com' })
   assert.equal(calls[1].url, TOKEN_URL)
@@ -890,4 +892,44 @@ test('Outlook OAuth2 device-code login, poll and token refresh route through con
   assert.equal(socks.seen.length, 2)
   assert.equal(socks.seen[1].host, 'login.microsoftonline.com')
   assert.equal(readTokenStore().accounts['proxied-refresh'].refreshToken, 'refresh-keep-me')
+})
+
+test('a device code arriving after an account switch never reinstates the old sign-in', async t => {
+  const { cancelOAuthFlow, isDeviceFlowPending } = await import('../lib/oauth2.js')
+  let resolveRequest
+  const response = new Promise(resolve => { resolveRequest = resolve })
+  const entered = Promise.withResolvers()
+  mockFetch(t, () => { entered.resolve(); return response })
+  const result = startDeviceFlow('switching', OAUTH_ACCOUNT)
+  await entered.promise
+  cancelOAuthFlow('switching')
+  resolveRequest(jsonResponse(DEVICE_OK))
+  await assert.rejects(result, /已取消/)
+  assert.equal(isDeviceFlowPending('switching'), false)
+})
+
+test('Microsoft accepts only the target mailbox and the requested Exchange scopes', async t => {
+  const { verifyMicrosoftMailbox } = await import('../lib/microsoft-mailbox.js')
+  const target = 'shared@example.test'
+  const grant = 'https://outlook.office365.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send'
+  const dial = mockOutlookMailbox(t, auth => {
+    if (auth.user !== target) throw Error('Fixture mailbox has no delegation')
+  })
+  for (const partial of ['', 'SMTP.Send', 'IMAP.AccessAsUser.All', 'https://example.test/IMAP.AccessAsUser.All SMTP.Send']) {
+    await assert.rejects(verifyMicrosoftMailbox(target, 'fixture-access', 'direct', partial), /permissions were not granted/)
+  }
+  assert.equal(dial.mock.callCount(), 0)
+  await verifyMicrosoftMailbox(target, 'fixture-access', 'direct', grant)
+  await assert.rejects(verifyMicrosoftMailbox('other@example.test', 'fixture-access', 'direct', grant), /Could not verify access/)
+  assert.equal(dial.mock.callCount(), 2)
+})
+
+test('device sign-in preserves the previous login when the new grant cannot access the configured mailbox', async t => {
+  const previous = { user: OAUTH_ACCOUNT.user, clientId: OAUTH_ACCOUNT.clientId, refreshToken: 'previous-fixture', accessToken: 'previous-access', expiresAt: Date.now() + 3600000 }
+  writeTokens({ switchingMailbox: previous })
+  mockFetch(t, call => call.url === DEVICE_CODE_URL ? jsonResponse(DEVICE_OK) : jsonResponse(tokenPayload()))
+  mockOutlookMailbox(t, () => { throw Error('No mailbox delegation') })
+  await startDeviceFlow('switchingMailbox', OAUTH_ACCOUNT)
+  await assert.rejects(pollDeviceFlow('switchingMailbox'), /Could not verify access/)
+  assert.deepEqual(readTokenStore().accounts.switchingMailbox, previous)
 })

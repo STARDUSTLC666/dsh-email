@@ -1,0 +1,210 @@
+import { OAUTH2_SCOPE_TEXT, verifyMicrosoftMailbox } from './microsoft-mailbox.js'
+import { fetchWithProxy } from './proxy.js'
+import { redactCredentials } from './credential-redaction.js'
+import { BoundedReadError, LOOPBACK_FLOW_TIMEOUT_MS, LoopbackOAuth, readBoundedText, type LoopbackRedirectHost, type PastedCallbackResult } from './loopback-oauth.js'
+
+export const MS_AUTHORIZE_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+export const MS_TOKEN_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+export const MS_FLOW_TIMEOUT_MS = LOOPBACK_FLOW_TIMEOUT_MS
+/** Entra desktop registrations match the localhost redirect independently of its port. */
+export const MS_REDIRECT_HOST: LoopbackRedirectHost = 'localhost'
+
+const TOKEN_TIMEOUT_MS = 15000
+const MAX_RESPONSE_BYTES = 65536
+const UNREACHABLE = '无法连接微软登录服务（login.microsoftonline.com）'
+const RETRY_NETWORK = '，请检查网络或代理后重新登录'
+
+export interface MicrosoftBrowserAccount {
+  user: string
+  clientId?: string
+  proxy?: string
+  /** Carried by resolved configurations; this module never sets it. */
+  oauthFlow?: string
+  oauthProvider?: string
+}
+
+/** The identity a minted token is stored under. */
+export interface MicrosoftLogin {
+  user: string
+  clientId: string
+}
+
+export class MicrosoftBrowserOAuthError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'MicrosoftBrowserOAuthError'
+  }
+}
+
+interface Dependencies {
+  verifyMailbox?: typeof verifyMicrosoftMailbox
+  /** Persist the token response; throws a user-facing message on failure. */
+  persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string
+  /** Base user-facing text for a failed token response (AADSTS mapping). */
+  mapTokenFailure?: (payload: unknown, status: number) => string
+  proxyFetch?: (input: string | URL, init: RequestInit | undefined, proxy?: string) => Promise<Response>
+  now?: () => number
+  /** Override of MS_REDIRECT_HOST (tests, or a code-level fallback). */
+  redirectHost?: LoopbackRedirectHost
+}
+
+function browserClientId(cfg: { clientId?: string }): string {
+  return (cfg.clientId ?? '').trim()
+}
+
+const bindingOf = (cfg: MicrosoftBrowserAccount) => JSON.stringify([cfg.user.trim().toLowerCase(), browserClientId(cfg)])
+
+/** Specialise the failures this login can hit beyond the shared AADSTS mapping. */
+function exchangeFailure(payload: unknown, status: number, base: string | undefined): string {
+  const doc = (payload !== null && typeof payload === 'object' && !Array.isArray(payload) ? payload : {}) as Record<string, unknown>
+  const description = typeof doc.error_description === 'string' ? doc.error_description : ''
+  const codes = (Array.isArray(doc.error_codes) ? doc.error_codes : []).map(code => String(code))
+  const has = (code: string) => codes.includes(code) || description.includes('AADSTS' + code)
+  if (has('50011')) {
+    return '重定向地址未被接受（AADSTS50011）：请在该应用注册的「身份验证」里为「移动和桌面应用程序」平台登记重定向 URI http://localhost，或改用设备码模式'
+  }
+  if (has('7000218')) {
+    return '该应用注册未开启公共客户端流（AADSTS7000218）：请在应用注册里开启「允许公共客户端流」，或改用自带的设备码应用'
+  }
+  if (doc.error === 'invalid_grant') return '授权码已过期或已被使用，请重新登录'
+  return base !== undefined && base !== '' ? base : '登录失败：HTTP ' + status
+}
+
+export class MicrosoftBrowserOAuth {
+  private readonly loop: LoopbackOAuth<MicrosoftBrowserAccount>
+  private readonly fetcher: (input: string | URL, init: RequestInit | undefined, proxy?: string) => Promise<Response>
+
+  constructor(private readonly deps: Dependencies) {
+    this.fetcher = deps.proxyFetch ?? ((input, init, proxy) => fetchWithProxy(input, init, proxy))
+    this.loop = new LoopbackOAuth<MicrosoftBrowserAccount>({
+      callbackPath: '',
+      redirectHost: deps.redirectHost ?? MS_REDIRECT_HOST,
+      binding: bindingOf,
+      authorizeUrl: (cfg, { state, challenge, redirect }) => {
+        const url = new URL(MS_AUTHORIZE_URL)
+        for (const [key, value] of Object.entries({
+          response_type: 'code',
+          client_id: browserClientId(cfg),
+          scope: OAUTH2_SCOPE_TEXT,
+          state,
+          code_challenge_method: 'S256',
+          code_challenge: challenge,
+          login_hint: cfg.user.trim(),
+          redirect_uri: redirect,
+        })) url.searchParams.set(key, value)
+        return url.href
+      },
+      redeem: input => this.redeem(input),
+      narrow: cfg => ({ user: cfg.user, ...(cfg.clientId !== undefined ? { clientId: cfg.clientId } : {}) }),
+      error: message => new MicrosoftBrowserOAuthError(message),
+      isError: caught => caught instanceof MicrosoftBrowserOAuthError,
+      fallback: '登录失败，请重新发起登录',
+      doneText: '登录完成，请返回 DSH',
+    }, { ...(deps.now !== undefined ? { now: deps.now } : {}) })
+  }
+
+  cancel(name: string): void {
+    this.loop.cancel(name)
+  }
+
+  dispose(): void {
+    this.loop.dispose()
+  }
+
+  flowState(name: string, cfg: MicrosoftBrowserAccount): 'none' | 'pending' {
+    const view = this.loop.peek(name)
+    if (view === undefined) return 'none'
+    if (view.expired) {
+      this.loop.cancel(name)
+      return 'none'
+    }
+    return this.loop.isPending(name, cfg) ? 'pending' : 'none'
+  }
+
+  start(name: string, cfg: MicrosoftBrowserAccount, current?: () => MicrosoftBrowserAccount | undefined): Promise<{ url: string; expiresIn: number }> {
+    if (!browserClientId(cfg)) return Promise.reject(new MicrosoftBrowserOAuthError(
+      '请先填写自己的 Microsoft Entra 桌面应用客户端 ID / Enter the client ID of your registered Microsoft desktop app'))
+    return this.loop.start(name, cfg, current)
+  }
+
+  poll(name: string, cfg: MicrosoftBrowserAccount): { status: 'pending' | 'ok'; user?: string } {
+    const view = this.loop.peek(name)
+    if (view === undefined || view.binding !== bindingOf(cfg)) throw new MicrosoftBrowserOAuthError('请先开始 Outlook 浏览器登录 / Start Outlook browser sign-in first')
+    if (view.status === 'pending' && view.expired) {
+      this.loop.expire(name)
+      return this.poll(name, cfg)
+    }
+    if (view.status === 'failed') throw new MicrosoftBrowserOAuthError(view.message ?? '登录失败，请重新发起登录')
+    if (view.status === 'ok') return { status: 'ok', user: cfg.user }
+    return { status: 'pending' }
+  }
+
+  submitCallback(name: string, cfg: MicrosoftBrowserAccount, text: unknown): Promise<PastedCallbackResult> {
+    return this.loop.submitCallback(name, cfg, text)
+  }
+
+  /** POST the authorization code; returns the persistence step once the answer is a usable token. */
+  private async redeem(input: { name: string; code: string; redirect: string; verifier: string; cfg: MicrosoftBrowserAccount; proxy?: string }): Promise<() => void> {
+    const clientId = browserClientId(input.cfg)
+    const { status, doc } = await this.exchange(input, clientId)
+    if (status !== 200 || typeof doc.access_token !== 'string' || doc.access_token === '') {
+      throw new MicrosoftBrowserOAuthError(exchangeFailure(doc, status, this.deps.mapTokenFailure?.(doc, status)))
+    }
+    if (typeof doc.refresh_token !== 'string' || !doc.refresh_token) throw new MicrosoftBrowserOAuthError('未获得离线访问授权，请重新登录 / Offline access was not granted')
+    try {
+      await (this.deps.verifyMailbox ?? verifyMicrosoftMailbox)(input.cfg.user, doc.access_token, input.proxy, doc.scope)
+    } catch (error) {
+      throw new MicrosoftBrowserOAuthError(error instanceof Error ? error.message : '无法验证 Outlook 邮箱访问权限 / Could not verify mailbox access')
+    }
+    const login: MicrosoftLogin = { user: input.cfg.user.trim(), clientId }
+    return () => {
+      try {
+        this.deps.persist(input.name, login, doc)
+      } catch (caught) {
+        throw new MicrosoftBrowserOAuthError(caught instanceof Error && caught.message !== '' ? caught.message : '无法保存登录数据，请重新发起登录')
+      }
+    }
+  }
+
+  /** The body is streamed, size-capped and must be a JSON object. */
+  private async exchange(input: { code: string; redirect: string; verifier: string; proxy?: string }, clientId: string): Promise<{ status: number; doc: Record<string, unknown> }> {
+    let response: Response
+    try {
+      response = await this.fetcher(MS_TOKEN_URL, {
+        method: 'POST',
+        redirect: 'error',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'authorization_code',
+          code: input.code,
+          redirect_uri: input.redirect,
+          client_id: clientId,
+          code_verifier: input.verifier,
+        }).toString(),
+        signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+      }, input.proxy)
+    } catch (error) {
+      const raw = error instanceof Error ? error.message : String(error)
+      throw new MicrosoftBrowserOAuthError(UNREACHABLE + '：' + redactCredentials(raw) + RETRY_NETWORK)
+    }
+    let text: string
+    try {
+      text = await readBoundedText(response, MAX_RESPONSE_BYTES)
+    } catch (error) {
+      if (error instanceof BoundedReadError && error.reason === 'too-large') throw new MicrosoftBrowserOAuthError('微软登录服务响应过大，请重新登录')
+      const raw = error instanceof BoundedReadError ? error.detail : ''
+      throw new MicrosoftBrowserOAuthError(UNREACHABLE + (raw !== '' ? '：' + redactCredentials(raw) : '') + RETRY_NETWORK)
+    }
+    let doc: unknown
+    try {
+      doc = JSON.parse(text)
+    } catch {
+      doc = undefined
+    }
+    if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
+      if (response.ok) throw new MicrosoftBrowserOAuthError('微软登录服务返回了无效响应，请重新登录')
+      doc = {}
+    }
+    return { status: response.status, doc: doc as Record<string, unknown> }
+  }
+}

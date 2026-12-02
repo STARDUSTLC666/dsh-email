@@ -210,6 +210,7 @@ work:
 | `accounts` | 无 | 具名账号表；账号级字段覆盖顶层简写 |
 | `accountsYaml` | 无 | 账号映射的 YAML 文本，由设置页的卡片编辑器写入；非空时覆盖 accounts |
 | `clientId` | 内置社区应用（见下） | OAuth2 账号的应用（客户端）ID：留空即用插件内置的公共客户端，填了则覆盖内置值（账号级也可覆盖顶层简写） |
+| `oauthFlow` | `device` | Outlook 登录方式。账号留空继承全局，也可以明确选择 `device`（设备码）或 `browser`（浏览器）。 |
 | `authKind` | 按 provider 派生 | 认证方式覆盖，取值 `oauth2` / `password`。缺省时按 provider 与 IMAP 主机派生；仍能用应用密码连 Exchange Online 的混合或本地租户可钉 `password`。设置页卡片的「认证方式」选择器即写此键 |
 | `serverPresets` | 无 | 自定义服务商预设的 YAML 文本（键=预设名，值含 `label?`/`imap`/`smtp`）；只存端点、不含凭证，设置页下拉会列出预设名并把端点预填进账号卡片，改预设不会重连已建立的连接 |
 | `defaultAccount` | 单账号时自动 | 工具省略 account 参数时使用的账号（多账号必填） |
@@ -278,6 +279,16 @@ work:
 - 企业租户可能还需要管理员在 Exchange 管理中心开启该邮箱的 **IMAP** 与 **SMTP AUTH**。没开 SMTP AUTH 时的典型症状是：收信一切正常，发信被拒。
 - token 与签发它的应用 ID 绑定：换了 `clientId` 会被判为"换了应用"，需要重新登录（这是有意的，避免拿旧应用的凭据去撞新应用）。内置应用是所有没填 `clientId` 的账号共用的一份：将来某个版本把它换成项目自己的注册时，这些账号也会需要重新登录一次。
 - 如果你的租户是混合或本地部署、SMTP AUTH 仍然开着，用应用密码也能连：在卡片的「认证方式」里选「密码 / 授权码」即可，不必走 OAuth2。
+
+### 用自己登记的 Microsoft 应用在浏览器登录
+
+在「邮件 → 账号 → 编辑 → 高级设置」中将「Outlook 登录方式」选为「浏览器登录」，填写为此插件登记的 Microsoft Entra 桌面应用客户端 ID。在该应用的桌面重定向地址中登记 `http://localhost`，并授予 Exchange Online 的 IMAP 收信与 SMTP 发信委托权限。单位账号按组织要求由管理员批准。
+
+用能够访问目标邮箱的账号完成授权。插件会通过 TLS 连接 Exchange，验证访问该邮箱的 IMAP 权限，再保存新的微软登录。验证只进行认证，不打开文件夹或发送邮件。浏览器与 DSH 在不同机器时，将授权后的完整回调地址粘贴到正在等待的设置面板即可。
+
+试用过旧 PR 的用户可以保留原来的浏览器登录选择，需填写自己登记的应用 ID 并重新授权。
+
+「继承全局」会跟随全局设置变化。「设备码登录」和「浏览器登录」会单独保存在这个账号上。Gmail 使用自己登记的 Google 桌面应用，插件会核对 Google 返回的已验证邮箱。[Microsoft Exchange 授权说明](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
 
 ## 已知限制
 

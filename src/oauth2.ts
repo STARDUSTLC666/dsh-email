@@ -1,13 +1,15 @@
 /**
- * Outlook / Microsoft 365 OAuth2 authentication (device-code flow) for the
- * `outlook` provider.
+ * Outlook / Microsoft 365 and Gmail OAuth2 authentication.
  *
  * Microsoft retired basic (password) authentication for IMAP/SMTP on Exchange
- * Online, so an outlook account authenticates with an OAuth2 access token
- * instead of a password. This module owns three things and nothing else:
+ * Online, so an OAuth2 account authenticates with an access token instead of a
+ * password. This module is the one entry point for that:
  *
- *  1. the device-code login (`startDeviceFlow` / `pollDeviceFlow`), which is
- *     what the settings page drives with「登录」and「我已完成登录」;
+ *  1. the logins the settings page drives — `startOAuthLogin` /
+ *     `pollOAuthLogin` / `submitOAuthCallback` dispatch to the Microsoft
+ *     device-code flow (implemented here), the registered-app
+ *     Microsoft browser login (`microsoft-browser-oauth.ts`) or the Google browser
+ *     login (`google-oauth.ts`); both browser logins share `loopback-oauth.ts`;
  *  2. the on-disk token store (`~/.dsh/data/dsh-email/oauth2-tokens.json`,
  *     i.e. `$DSH_HOME/data/dsh-email/oauth2-tokens.json` when DSH_HOME is set);
  *  3. `getFreshAccessToken`, which hands the connection code a usable access
@@ -20,9 +22,12 @@
  */
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { clampInt, OUTLOOK_OAUTH2_CLIENT_ID, type ResolvedEmailConfig } from './config.js'
+import { clampInt, OUTLOOK_OAUTH2_CLIENT_ID, type OAuthFlow, type ResolvedEmailConfig } from './config.js'
 import { isLegacyOAuth2Document, OAuth2StorageError, readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
 import { GoogleOAuth } from './google-oauth.js'
+import { MicrosoftBrowserOAuth } from './microsoft-browser-oauth.js'
+import { OAUTH2_SCOPE_TEXT, verifyMicrosoftMailbox } from './microsoft-mailbox.js'
+export { OAUTH2_SCOPES, OAUTH2_SCOPE_TEXT } from './microsoft-mailbox.js'
 import { redactCredentials } from './credential-redaction.js'
 import { fetchWithProxy } from './proxy.js'
 
@@ -31,18 +36,6 @@ export const OAUTH2_TENANT = 'common'
 
 export const DEVICE_CODE_URL = 'https://login.microsoftonline.com/' + OAUTH2_TENANT + '/oauth2/v2.0/devicecode'
 export const TOKEN_URL = 'https://login.microsoftonline.com/' + OAUTH2_TENANT + '/oauth2/v2.0/token'
-
-/**
- * The delegated permissions the plugin needs: offline_access (a refresh token),
- * IMAP.AccessAsUser.All and SMTP.Send. All three must be granted on the app
- * registration, otherwise the token request answers AADSTS65001.
- */
-export const OAUTH2_SCOPES = [
-  'offline_access',
-  'https://outlook.office.com/IMAP.AccessAsUser.All',
-  'https://outlook.office.com/SMTP.Send',
-]
-export const OAUTH2_SCOPE_TEXT = OAUTH2_SCOPES.join(' ')
 
 /** Reuse an access token only while this much of its life is left. */
 export const ACCESS_TOKEN_MARGIN_MS = 2 * 60 * 1000
@@ -70,6 +63,7 @@ export function oauth2TokenFile(): string {
 export interface OAuth2TokenEntry {
   /** Absent on legacy Microsoft records. Never mix issuers. */
   provider?: 'google' | 'microsoft'
+  mailboxVerified?: true
   /** The mailbox address the token was issued for. */
   user: string
   clientId: string
@@ -85,12 +79,24 @@ export interface OAuth2TokenStore {
 }
 
 /** The part of a resolved account this module needs. */
-export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'proxy'>
+export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>
 const google = new GoogleOAuth({ read: readTokenStore, write: writeTokenStore })
-export const startGoogleFlow = (name:string,cfg:OAuth2AccountConfig,current?:()=>OAuth2AccountConfig|undefined)=>google.start(name,cfg,current)
-export const pollGoogleFlow = (name:string,cfg:OAuth2AccountConfig)=>google.poll(name,cfg)
-export const disposeOAuthFlows = ()=>google.dispose()
-export function cancelOAuthFlow(name:string):void { google.cancel(name);pending.delete(name) }
+const browser = new MicrosoftBrowserOAuth({
+  persist: (name, login, doc) => storeToken(name, login, doc, '', true),
+  mapTokenFailure: (payload, status) => classifyOAuthFailure(payload, status).message,
+})
+export function disposeOAuthFlows(): void {
+  google.dispose()
+  browser.dispose()
+  starting.clear()
+  pending.clear()
+}
+export function cancelOAuthFlow(name: string): void {
+  google.cancel(name)
+  browser.cancel(name)
+  starting.delete(name)
+  pending.delete(name)
+}
 
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */
 export class OAuth2Error extends Error {
@@ -113,7 +119,7 @@ interface PendingFlow {
 }
 
 const pending = new Map<string, PendingFlow>()
-const starting = new Map<string, Promise<DeviceFlowStart>>()
+const starting = new Map<string, { identity: { user: string; clientId: string }; task: Promise<DeviceFlowStart> }>()
 const refreshing = new Map<string, Promise<string>>()
 
 export interface DeviceFlowStart {
@@ -247,6 +253,7 @@ function tokenEntryOf(value: unknown): OAuth2TokenEntry | undefined {
   if (typeof doc.refreshToken !== 'string' || doc.refreshToken === '') return undefined
   return {
     ...(doc.provider === 'google' || doc.provider === 'microsoft' ? { provider: doc.provider } : {}),
+    ...(doc.mailboxVerified === true ? { mailboxVerified: true } : {}),
     user: typeof doc.user === 'string' ? doc.user : '',
     clientId: typeof doc.clientId === 'string' ? doc.clientId : '',
     refreshToken: doc.refreshToken,
@@ -265,8 +272,7 @@ export function writeTokenStore(store: OAuth2TokenStore): void {
 
 /** Drop one account's tokens (a dead refresh token, or a mailbox that moved). */
 export function clearTokenFor(name: string): boolean {
-  google.cancel(name)
-  pending.delete(name)
+  cancelOAuthFlow(name)
   const store = readTokenStore()
   if (!Object.prototype.hasOwnProperty.call(store.accounts, name)) return false
   delete store.accounts[name]
@@ -286,18 +292,22 @@ export type OAuth2State = 'none' | 'pending' | 'logged-in'
  * the verdict is「none」and the user is sent through the flow again. An empty
  * configured address cannot disagree with anything and keeps the token.
  */
-export function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider:'google'|'microsoft'='microsoft',clientSecret?:string): { state: OAuth2State; user?: string } {
-  if (provider === 'google') return google.state(name,{user:configuredUser??'',clientId:configuredClientId,clientSecret})
+export function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider:'google'|'microsoft'='microsoft',clientSecret?:string,flow?:OAuthFlow): { state: OAuth2State; user?: string } {
+  if (provider === 'google') return google.state(name, { user: configuredUser ?? '', clientId: configuredClientId, clientSecret })
   const entry = readTokenStore().accounts[name]
-  if (entry !== undefined && entry.provider !== 'google') {
-    const wanted = (configuredUser ?? '').trim()
-    const hasToken = entry.user !== '' && wanted !== '' && entry.user.toLowerCase() !== wanted.toLowerCase()
-    const clientMatches = configuredClientId === undefined || entry.clientId === clientIdOf({ clientId: configuredClientId, user: configuredUser ?? '' })
-    if (!hasToken && clientMatches) return { state: 'logged-in', ...(entry.user !== '' ? { user: entry.user } : {}) }
+  const mailbox = configuredUser?.trim().toLowerCase()
+  const expectedClient = clientIdOf({ user: mailbox ?? '', clientId: configuredClientId, oauthFlow: flow })
+  // An unscoped store inspection is part of the original API. Settings cards supply an app.
+  const inspectOnly = configuredClientId === undefined && flow === undefined
+  if (entry && entry.provider !== 'google' && (!mailbox || !entry.user || entry.user.toLowerCase() === mailbox)
+      && (inspectOnly || (expectedClient !== '' && entry.clientId === expectedClient))
+      && (flow !== 'browser' || entry.mailboxVerified === true)) {
+    return { state: 'logged-in', ...(entry.user ? { user: entry.user } : {}) }
   }
-  const flow = pending.get(name)
-  if (flow !== undefined) {
-    if (Date.now() < flow.expiresAt) return { state: 'pending' }
+  if (flow === 'browser') return { state: browser.flowState(name, { user: configuredUser ?? '', clientId: configuredClientId }) }
+  const device = pending.get(name)
+  if (device !== undefined) {
+    if (Date.now() < device.expiresAt) return { state: 'pending' }
     pending.delete(name)
   }
   return { state: 'none' }
@@ -308,8 +318,9 @@ export function isDeviceFlowPending(name: string): boolean {
 }
 
 export function clientIdOf(cfg: OAuth2AccountConfig): string {
-  if (cfg.oauthProvider === 'google') return cfg.clientId?.trim() || ''
-  return (cfg.clientId ?? '').trim() || OUTLOOK_OAUTH2_CLIENT_ID
+  const explicit = (cfg.clientId ?? '').trim()
+  if (explicit !== '') return explicit
+  return cfg.oauthProvider === 'google' || cfg.oauthFlow === 'browser' ? '' : OUTLOOK_OAUTH2_CLIENT_ID
 }
 
 // --- HTTP --------------------------------------------------------------------
@@ -348,7 +359,8 @@ function expiresInMs(payload: Record<string, unknown>): number {
   return Math.max(0, Math.trunc(seconds)) * 1000
 }
 
-function storeToken(name: string, cfg: OAuth2AccountConfig, payload: Record<string, unknown>, fallbackRefresh: string): string {
+/** Persist one token response under the exact identity (`user`, `clientId`) it was minted for. */
+function storeToken(name: string, login: { user: string; clientId: string }, payload: Record<string, unknown>, fallbackRefresh: string, mailboxVerified = false): string {
   const accessToken = typeof payload.access_token === 'string' ? payload.access_token : ''
   const refreshToken = typeof payload.refresh_token === 'string' && payload.refresh_token !== ''
     ? payload.refresh_token
@@ -358,8 +370,9 @@ function storeToken(name: string, cfg: OAuth2AccountConfig, payload: Record<stri
   }
   const store = readTokenStore()
   store.accounts[name] = {
-    user: (cfg.user ?? '').trim(),
-    clientId: clientIdOf(cfg),
+    user: (login.user ?? '').trim(),
+    ...(mailboxVerified ? { mailboxVerified: true as const } : {}),
+    clientId: login.clientId,
     refreshToken,
     accessToken,
     expiresAt: Date.now() + expiresInMs(payload),
@@ -375,15 +388,17 @@ function storeToken(name: string, cfg: OAuth2AccountConfig, payload: Record<stri
  * concurrent calls share the same request instead of creating two codes.
  */
 export async function startDeviceFlow(name: string, cfg: OAuth2AccountConfig): Promise<DeviceFlowStart> {
+  const clientId = clientIdOf(cfg)
+  const identity = { clientId, user: cfg.user.trim().toLowerCase() }
   const running = starting.get(name)
-  if (running !== undefined) return await running
+  if (running && running.identity.clientId === clientId && running.identity.user === identity.user) return running.task
   const task = (async (): Promise<DeviceFlowStart> => {
-    const clientId = clientIdOf(cfg)
     // Refuse locally rather than letting the authority answer AADSTS700011
     // (「application not found」), which tells the user nothing about the one
     // field they have to fill in.
     if (clientId === '') throw new OAuth2Error(NO_CLIENT_ID_MESSAGE)
     const { status, payload } = await postForm(DEVICE_CODE_URL, { client_id: clientId, scope: OAUTH2_SCOPE_TEXT }, cfg.proxy)
+    if (starting.get(name)?.identity !== identity) throw new OAuth2Error('登录已取消或被替换，请重新登录')
     const doc = (payload !== null && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
     if (status !== 200 || typeof doc.device_code !== 'string' || typeof doc.user_code !== 'string') {
       throw new OAuth2Error(classifyOAuthFailure(payload, status).message)
@@ -407,11 +422,11 @@ export async function startDeviceFlow(name: string, cfg: OAuth2AccountConfig): P
     pending.set(name, flow)
     return { url, code: flow.userCode, interval: flow.interval, expiresIn }
   })()
-  starting.set(name, task)
+  starting.set(name, { identity, task })
   try {
     return await task
   } finally {
-    starting.delete(name)
+    if (starting.get(name)?.identity === identity) starting.delete(name)
   }
 }
 
@@ -434,10 +449,16 @@ export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfi
     device_code: flow.deviceCode,
   }, cfg !== undefined ? cfg.proxy : flow.proxy)
   const doc = (payload !== null && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
-  if (pending.get(name) !== flow) throw new OAuth2Error('登录已取消或被替换，请重新登录 / Sign-in cancelled or replaced')
+  if (pending.get(name) !== flow) throw new OAuth2Error('登录已取消或被替换，请重新登录')
   if (status === 200 && typeof doc.access_token === 'string') {
-    pending.delete(name)
-    storeToken(name, { user: flow.user, clientId: flow.clientId }, doc, '')
+    try {
+      if (typeof doc.refresh_token !== 'string' || !doc.refresh_token) throw new OAuth2Error('登录响应里没有可用的令牌，请重新发起登录')
+      await verifyMicrosoftMailbox(flow.user, doc.access_token, cfg?.proxy ?? flow.proxy, doc.scope)
+      if (pending.get(name) !== flow || Date.now() >= flow.expiresAt) throw new OAuth2Error('登录已取消或过期，请重新登录')
+      storeToken(name, { user: flow.user, clientId: flow.clientId }, doc, '', true)
+    } finally {
+      if (pending.get(name) === flow) pending.delete(name)
+    }
     return { status: 'ok', user: flow.user }
   }
   const verdict = classifyOAuthFailure(payload, status)
@@ -447,6 +468,71 @@ export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfi
   }
   pending.delete(name)
   throw new OAuth2Error(verdict.message)
+}
+
+// --- login dispatch --------------------------------------------------------------
+
+/** Choose the provider and authorization method from the effective account settings. */
+export type OAuthLoginFlow = 'device' | 'browser' | 'google'
+
+export function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow {
+  if (cfg.oauthProvider === 'google') return 'google'
+  return cfg.oauthFlow === 'browser' ? 'browser' : 'device'
+}
+
+export interface OAuthLoginStart {
+  flow: OAuthLoginFlow
+  /** The page the user opens: the device-code page or the authorization URL. */
+  url: string
+  /** Device-code flow only: what the user types on that page. */
+  code?: string
+  /** Seconds between two polls. */
+  interval: number
+  /** Seconds until the login expires. */
+  expiresIn: number
+}
+
+export type OAuthCallbackResult =
+  | { ok: true; flow: OAuthLoginFlow; user: string }
+  /** `retryable`: an input problem; the login is still waiting for a callback. */
+  | { ok: false; message: string; retryable: boolean }
+
+/**
+ * Start the login `cfg` asks for. `current` re-reads the account; a browser
+ * login stores its token only while that still names the same sign-in
+ * method, so switching back to the device code mid-login voids the callback.
+ */
+export async function startOAuthLogin(
+  name: string,
+  cfg: OAuth2AccountConfig,
+  current?: () => OAuth2AccountConfig | undefined,
+): Promise<OAuthLoginStart> {
+  const flow = oauthLoginFlowOf(cfg)
+  const same = current === undefined
+    ? undefined
+    : () => {
+      const latest = current()
+      return latest !== undefined && oauthLoginFlowOf(latest) === flow ? latest : undefined
+    }
+  if (flow === 'google') return { flow, interval: 2, ...(await google.start(name, cfg, same)) }
+  if (flow === 'browser') return { flow, interval: 2, ...(await browser.start(name, cfg, same)) }
+  const start = await startDeviceFlow(name, cfg)
+  return { flow, url: start.url, code: start.code, interval: start.interval, expiresIn: start.expiresIn }
+}
+
+/** One poll of whichever login `cfg` names. */
+export async function pollOAuthLogin(name: string, cfg: OAuth2AccountConfig): Promise<OAuth2PollResult> {
+  const flow = oauthLoginFlowOf(cfg)
+  const result = flow === 'google' ? google.poll(name, cfg) : flow === 'browser' ? browser.poll(name, cfg) : await pollDeviceFlow(name, cfg)
+  return result.status === 'ok' ? { status: 'ok', user: result.user ?? cfg.user } : { status: 'pending' }
+}
+
+/** Finish a browser login from a callback address the user pasted back. */
+export async function submitOAuthCallback(name: string, cfg: OAuth2AccountConfig, text: unknown): Promise<OAuthCallbackResult> {
+  const flow = oauthLoginFlowOf(cfg)
+  if (flow === 'device') return { ok: false, message: '设备码登录不需要粘贴回调地址，请在微软页面输入代码后等待此处更新', retryable: false }
+  const result = flow === 'google' ? await google.submitCallback(name, cfg, text) : await browser.submitCallback(name, cfg, text)
+  return result.ok ? { ok: true, flow, user: cfg.user } : result
 }
 
 // --- access tokens -------------------------------------------------------------
@@ -467,15 +553,18 @@ export async function getFreshAccessToken(
 ): Promise<string> {
   if (cfg.oauthProvider === 'google') return google.accessToken(name,cfg,options.force)
   const entry = readTokenStore().accounts[name]
-  if (entry === undefined || entry.provider === 'google') throw new OAuth2Error(NOT_LOGGED_IN_MESSAGE)
+  const notLoggedIn = cfg.oauthFlow === 'browser'
+    ? '尚未登录：请先在设置页用浏览器完成 Outlook 登录'
+    : NOT_LOGGED_IN_MESSAGE
+  if (!entry || entry.provider === 'google' || (cfg.oauthFlow === 'browser' && !entry.mailboxVerified)) throw new OAuth2Error(notLoggedIn)
   const wanted = (cfg.user ?? '').trim()
   const clientId = clientIdOf(cfg)
   if (clientId === '') throw new OAuth2Error(NO_CLIENT_ID_MESSAGE)
   if (entry.clientId !== clientId) {
-    throw new OAuth2Error('尚未登录：clientId 已更改，请先在设置页重新完成设备码登录')
+    throw new OAuth2Error('尚未登录：登录方式或 clientId 已更改，请先在设置页重新登录')
   }
   if (entry.user !== '' && wanted !== '' && entry.user.toLowerCase() !== wanted.toLowerCase()) {
-    throw new OAuth2Error('尚未登录：账号地址已改为 ' + wanted + '，请先在设置页完成设备码登录')
+    throw new OAuth2Error('尚未登录：账号地址已改为 ' + wanted + '，请先在设置页重新登录')
   }
   if (options.force !== true && entry.accessToken !== '' && entry.expiresAt - Date.now() > ACCESS_TOKEN_MARGIN_MS) {
     return entry.accessToken
@@ -496,9 +585,9 @@ function refreshAccessToken(name: string, cfg: OAuth2AccountConfig, entry: OAuth
     }, cfg.proxy)
     const doc = (payload !== null && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
     const current = readTokenStore().accounts[name]
-    if (!current || current.provider === 'google' || current.refreshToken !== entry.refreshToken || current.clientId !== entry.clientId || current.user !== entry.user) throw new OAuth2Error('登录数据已改变，请重新操作 / Login data changed')
+    if (!current || current.provider === 'google' || current.refreshToken !== entry.refreshToken || current.clientId !== entry.clientId || current.user !== entry.user) throw new OAuth2Error('登录数据已改变，请重新操作')
     if (status === 200 && typeof doc.access_token === 'string') {
-      return storeToken(name, cfg, doc, entry.refreshToken)
+      return storeToken(name, { user: cfg.user ?? '', clientId: clientIdOf(cfg) }, doc, entry.refreshToken, entry.mailboxVerified === true)
     }
     const verdict = classifyOAuthFailure(payload, status)
     // Only a dead refresh token is dropped. A timeout or a 5xx must leave the

@@ -208,6 +208,7 @@ Security & privacy guarantees:
 | `accounts` | — | Named account map; account-level fields override top-level shorthand |
 | `accountsYaml` | — | YAML text of the account map, written by the settings-page card editor; overrides `accounts` when non-empty |
 | `clientId` | built-in community app (below) | Application (client) ID for OAuth2 accounts: empty uses the plugin's built-in public client, a value overrides it (account-level also overrides the top-level shorthand) |
+| `oauthFlow` | `device` | Outlook sign-in method. Omit it on an account to inherit the global setting, or set `device` or `browser` explicitly. |
 | `authKind` | derived from provider | Authentication method override: `oauth2` / `password`. When omitted, derived from provider and IMAP host; hybrid or on-premises tenants that still accept app passwords for Exchange Online can pin `password`. The card's "Authentication method" selector writes this key |
 | `serverPresets` | — | YAML text of custom provider presets (key = preset name, value has optional `label` + `imap`/`smtp`); endpoints only, no credentials. The settings-page dropdown lists preset names and pre-fills endpoints into account cards; editing a preset does not reconnect established connections |
 | `defaultAccount` | auto (single account) | Account used when the `account` argument is omitted (required for multi-account) |
@@ -278,6 +279,16 @@ Microsoft has disabled username+password basic auth for Exchange Online: persona
 - Enterprise tenants may additionally require an admin to enable **IMAP** and **SMTP AUTH** for the mailbox in the Exchange admin center. The typical symptom of SMTP AUTH being off: receiving works fine, sending is rejected.
 - The token is bound to the application ID that issued it: changing `clientId` is treated as "switched apps" and requires re-login (this is intentional — it prevents using the old app's credentials against the new one). The bundled app is shared by every account that names none: a future release that replaces it with the project's own registration will ask those accounts to sign in once more.
 - If your tenant is hybrid or on-premises and SMTP AUTH is still enabled, app passwords work: select "Password / authorization code" in the card's "Authentication method" selector — no OAuth2 needed.
+
+### Browser sign-in with your own Microsoft app
+
+In **Email → Accounts → Edit → Advanced**, set **Outlook sign-in method** to **Browser sign-in**. Enter the client ID of a Microsoft Entra public desktop app registered for use with this plugin. Register `http://localhost` as a desktop redirect URI and obtain consent for Exchange Online IMAP and SMTP delegated permissions. A managed account may need its administrator's approval.
+
+Sign in with the account that can access the configured mailbox. The plugin verifies mailbox access with a TLS-protected Exchange IMAP authentication before saving a new Microsoft login. The check does not open a folder or send mail. If DSH is running on another machine, paste the complete browser redirect address into the waiting sign-in panel.
+
+If you tried the earlier PR, you can keep the browser sign-in choice. Enter your own registered app ID and sign in again.
+
+**Use global setting** follows future changes to the global method. **Device code** or **Browser sign-in** explicitly overrides it for that account. Gmail uses its own Google Desktop OAuth registration and verifies the address returned by Google. [Microsoft Exchange OAuth](https://learn.microsoft.com/en-us/exchange/client-developer/legacy-protocols/how-to-authenticate-an-imap-pop-smtp-application-by-using-oauth)
 
 ## Known limitations
 

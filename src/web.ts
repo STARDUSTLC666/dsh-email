@@ -17,6 +17,8 @@ import {
   resolveEmailSettings,
   serializeAccountsYaml,
   splitMailHost,
+  accountOAuthFlow,
+  type OAuthFlow,
   type EmailConfig,
   type EndpointPreset,
   type ProviderPreset,
@@ -26,9 +28,10 @@ import {
   clearTokenFor,
   getFreshAccessToken,
   oauth2StateOf,
-  pollDeviceFlow,
-  startDeviceFlow,
-  startGoogleFlow, pollGoogleFlow,
+  oauthLoginFlowOf,
+  pollOAuthLogin,
+  startOAuthLogin,
+  submitOAuthCallback,
   cancelOAuthFlow,
   type OAuth2State,
 } from './oauth2.js'
@@ -147,6 +150,13 @@ export interface AccountCardData {
    */
   clientId?: string
   oauthProvider?: 'google' | 'microsoft'
+  /**
+   * Effective Outlook method, its account-level choice, and the inherited default shown in the editor.
+   */
+  oauthFlow?: OAuthFlow
+  oauthFlowSetting?: OAuthFlow
+  oauthDefaultFlow?: OAuthFlow
+  oauthSharedClientId?: string
   hasClientSecret?: boolean
   /**
    * The application the login falls back to when the account names none: the
@@ -225,6 +235,11 @@ export interface AccountCardInput {
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
+  /**
+   * Sign-in method, three states: undefined = this card says nothing (the
+   * stored key is kept), an empty string inherits, and an explicit method overrides the global choice.
+   */
+  oauthFlow?: string
   /**
    * 发件显示名，三态契约同 clientId：undefined = 本卡片没提供（保留已存的
    * senderName 键），'' = 明确清除，非空 = 写入。只改收件人看到的名称，发件地址
@@ -312,8 +327,8 @@ function buildAccountCards(
   raw: Record<string, unknown>,
   defaultAccount: string | undefined,
   presets: Record<string, ServerPreset>,
-  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
-  sentDefaults: Pick<EmailConfig, 'saveSent' | 'sentFolder'> = {},
+  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
+  defaults: Pick<EmailConfig, 'saveSent' | 'sentFolder' | 'oauthFlow' | 'oauthProvider' | 'clientId' | 'clientSecret' | 'authKind'> = {},
 ): AccountCardData[] {
   const list: AccountCardData[] = []
   for (const [name, value] of Object.entries(raw)) {
@@ -331,16 +346,26 @@ function buildAccountCards(
     // config resolution — a card that disagreed with the pool would offer an
     // OAuth2 login for a mailbox that authenticates with a password.
     const pinned = typeof account.authKind === 'string' ? account.authKind.trim().toLowerCase() : ''
-    const authKind: 'oauth2' | 'password' = pinned === 'oauth2' || pinned === 'password'
-      ? pinned
+    const method = pinned || defaults.authKind
+    const authKind: 'oauth2' | 'password' = method === 'oauth2' || method === 'password'
+      ? method
       : isOAuth2Account(providerName, imap.host) ? 'oauth2' : 'password'
     const user = typeof account.user === 'string' ? account.user : ''
     // A public-client id is not a secret, so unlike the password it is handed
     // back for the editor to prefill: an account that names no application logs
     // in with the built-in one, and the card has to say which that is.
     const clientId = typeof account.clientId === 'string' ? account.clientId.trim() : ''
-    const oauthProvider = account.oauthProvider === 'google' || account.oauthProvider === 'microsoft' ? account.oauthProvider : providerName === 'gmail' || imap.host.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft'
-    const oauthDefaultClientId = authKind === 'oauth2' && oauthProvider === 'microsoft' && clientId === '' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
+    const oauthProvider = account.oauthProvider === 'google' || account.oauthProvider === 'microsoft' ? account.oauthProvider
+      : defaults.oauthProvider ?? (providerName === 'gmail' || imap.host.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
+    const outlook = authKind === 'oauth2' && oauthProvider === 'microsoft'
+    const oauthFlowSetting = accountOAuthFlow(account.oauthFlow)
+    const defaultFlow = accountOAuthFlow(defaults.oauthFlow) ?? 'device'
+    const oauthFlow = outlook ? oauthFlowSetting ?? defaultFlow : undefined
+    const sharedClientId = defaults.clientId?.trim() ?? ''
+    const effectiveClient = typeof account.clientId === 'string' ? clientId : sharedClientId
+    const secret = typeof account.clientSecret === 'string' ? account.clientSecret :
+      (effectiveClient === sharedClientId ? defaults.clientSecret : undefined)
+    const oauthDefaultClientId = outlook && !effectiveClient && oauthFlow === 'device' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
     // The display name and the login user are not secrets, so — like clientId —
     // the card hands them back for the editor to prefill. A separate login
     // password is a secret and only ever reported as a boolean.
@@ -348,9 +373,9 @@ function buildAccountCards(
     const authUser = typeof account.authUser === 'string' ? account.authUser.trim() : ''
     // These options can be shared above an accountsYaml document. Reflect the
     // effective value without rewriting that document merely to display cards.
-    const saveSent = account.saveSent ?? sentDefaults.saveSent
-    const sentFolder = account.sentFolder ?? sentDefaults.sentFolder
-    const oauth = authKind === 'oauth2' ? tokens(name, user,clientId,oauthProvider,typeof account.clientSecret==='string'?account.clientSecret:undefined) : { state: 'none' as OAuth2State }
+    const saveSent = account.saveSent ?? defaults.saveSent
+    const sentFolder = account.sentFolder ?? defaults.sentFolder
+    const oauth = authKind === 'oauth2' ? tokens(name, user,effectiveClient,oauthProvider,secret,oauthFlow) : { state: 'none' as OAuth2State }
     list.push({
       proxyMode: account.proxy === 'direct' ? 'direct' : typeof account.proxy === 'string' && account.proxy.trim() !== '' ? 'custom' : 'inherit',
       hasProxy: typeof account.proxy === 'string' && account.proxy.trim() !== '' && account.proxy !== 'direct',
@@ -362,7 +387,10 @@ function buildAccountCards(
       user,
       hasPassword: typeof account.password === 'string' && account.password !== '' || typeof account.apiKey === 'string' && account.apiKey !== '',
       authKind,
-      oauthProvider,hasClientSecret: typeof account.clientSecret === 'string' && account.clientSecret !== '',
+      oauthProvider,
+      ...(oauthFlow ? { oauthFlow, oauthDefaultFlow: defaultFlow, ...(oauthFlowSetting ? { oauthFlowSetting } : {}) } : {}),
+      ...(authKind === 'oauth2' && sharedClientId && typeof account.clientId !== 'string' ? { oauthSharedClientId: sharedClientId } : {}),
+      hasClientSecret: typeof account.clientSecret === 'string' && account.clientSecret !== '',
       ...(pinned === 'oauth2' || pinned === 'password' ? { authKindDeclared: pinned } : {}),
       ...(clientId !== '' ? { clientId } : {}),
       ...(oauthDefaultClientId !== '' ? { oauthDefaultClientId } : {}),
@@ -477,8 +505,8 @@ function readAccountsDraft(
   text: string,
   presets: Record<string, ServerPreset>,
   rowDefault?: string,
-  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
-  sentDefaults: Pick<EmailConfig, 'saveSent' | 'sentFolder'> = {},
+  tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
+  defaults: Pick<EmailConfig, 'saveSent' | 'sentFolder' | 'oauthFlow' | 'oauthProvider' | 'clientId' | 'clientSecret' | 'authKind'> = {},
 ): AccountsDraft {
   if (isBlankAccountsText(text)) {
     const { defaultAccount, error } = adjudicateAccounts({}, undefined, rowDefault)
@@ -498,7 +526,7 @@ function readAccountsDraft(
   const verdict = adjudicateAccounts(raw, yamlDefault, rowDefault)
   return {
     ...(verdict.defaultAccount !== undefined ? { defaultAccount: verdict.defaultAccount } : {}),
-    list: buildAccountCards(raw, verdict.defaultAccount, presets, tokens, sentDefaults),
+    list: buildAccountCards(raw, verdict.defaultAccount, presets, tokens, defaults),
     ...(verdict.error !== undefined ? { error: verdict.error } : {}),
   }
 }
@@ -510,11 +538,11 @@ function readAccountsDraft(
  */
 function tokenLookup() {
   const cache = new Map<string, { state: OAuth2State; user?: string }>()
-  return (name:string, user:string,clientId?:string,provider?:'google'|'microsoft',secret?:string) => {
-    const key = JSON.stringify([name,user,clientId,provider,secret])
+  return (name:string, user:string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => {
+    const key = JSON.stringify([name,user,clientId,provider,secret,flow])
     const hit = cache.get(key)
     if (hit !== undefined) return hit
-    const fresh = oauth2StateOf(name, user,clientId,provider,secret)
+    const fresh = oauth2StateOf(name, user,clientId,provider,secret,flow as any)
     cache.set(key, fresh)
     return fresh
   }
@@ -706,6 +734,12 @@ function normalizeCardForYaml(
   if (card.authKind !== undefined) {
     const authKind = String(card.authKind).trim().toLowerCase()
     if (authKind !== '') out.authKind = authKind
+  }
+  // An explicit device choice can override a global browser default.
+  if (card.oauthFlow !== undefined) {
+    const flow = String(card.oauthFlow).trim().toLowerCase()
+    if (flow !== '' && flow !== 'device' && flow !== 'browser') throw new Error('登录方式只能是 device 或 browser')
+    if (flow === 'device' || flow === 'browser') out.oauthFlow = flow
   }
   if (card.inboxFolder !== undefined) out.inboxFolder = card.inboxFolder
   if (card.saveSent !== undefined) {
@@ -947,6 +981,12 @@ function serializeAccountsDraft(
     if (card.authKind !== undefined) {
       writeField(account, 'authKind', String(card.authKind).trim().toLowerCase())
     }
+    // Three states again: '' and `device` both take the key off (the default).
+    if (card.oauthFlow !== undefined) {
+      const flow = String(card.oauthFlow).trim().toLowerCase()
+      if (flow !== '' && flow !== 'device' && flow !== 'browser') throw new Error('登录方式只能是 device 或 browser')
+      writeField(account, 'oauthFlow', flow)
+    }
     writeField(account, 'inboxFolder', card.inboxFolder)
     if (card.saveSent !== undefined) {
       if (typeof card.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
@@ -1155,7 +1195,7 @@ function withoutMappedAccountStorage(value: EmailSettingsValue): Record<string, 
   const section: Record<string, unknown> = { ...value }
   for (const key of ['accounts', 'accountsYaml', 'defaultAccount', 'provider', 'user', 'password',
     'authUser', 'authPassword', 'apiKey', 'senderName', 'clientId', 'clientSecret', 'oauthProvider',
-    'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder', 'saveSent', 'sentFolder']) delete section[key]
+    'oauthFlow', 'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder', 'saveSent', 'sentFolder']) delete section[key]
   return section
 }
 
@@ -1246,6 +1286,7 @@ export class EmailSettingsBackend {
     // one of them is a legal choice rather than an unknown provider.
     validateSettingsValue(value, presetNamesIn(value?.serverPresets ?? this.scope.get()?.serverPresets))
     const before = accountNamesOf(this.scope.get() as EmailSettingsValue)
+    const signInBefore = this.signInIdentities()
     if (this.scope.config) {
       // The card editor takes ownership of legacy shorthand/maps. Clear only
       // the superseded account storage, so removing the last card cannot
@@ -1287,7 +1328,41 @@ export class EmailSettingsBackend {
         if (!after.has(name)) clearTokenFor(name)
       }
     }
+    // A login started under one sign-in method, application or issuer must not
+    // land after the account moved to another: its token would overwrite the
+    // credential of the method the account now uses.
+    const signInAfter = this.signInIdentities()
+    for (const [name, identity] of signInBefore) {
+      if (signInAfter.get(name) !== identity) cancelOAuthFlow(name)
+    }
     return this.snapshot()
+  }
+
+  /**
+   * What each stored account signs in with (auth kind, issuer, method, client
+   * id, mailbox). An account that does not resolve gets a marker of its own,
+   * so becoming unresolvable also counts as a change.
+   */
+  private signInIdentities(): Map<string, string> {
+    const identities = new Map<string, string>()
+    const config = this.effectiveStored()
+    let names: string[]
+    try {
+      names = [...resolveEmailSettings(config).accounts.keys()]
+    } catch {
+      names = [...(accountNamesOf(this.scope.get() as EmailSettingsValue) ?? [])]
+    }
+    for (const name of names) {
+      try {
+        const cfg = resolveEmailSettings(config, name).accounts.get(name)
+        identities.set(name, cfg === undefined
+          ? 'missing'
+          : JSON.stringify([cfg.authKind, cfg.oauthProvider ?? '', cfg.oauthFlow ?? 'device', cfg.clientId ?? '', cfg.user.trim().toLowerCase()]))
+      } catch {
+        identities.set(name, 'unresolved')
+      }
+    }
+    return identities
   }
 
   async saveRecipientRules(text: string, expectedRevision: number) {
@@ -1361,7 +1436,7 @@ export class EmailSettingsBackend {
       const lower = raw.toLowerCase()
       if (lower.includes('command failed') || lower.includes('authentication') || lower.includes('login')) {
         throw new Error(cfg.authKind === 'oauth2'
-          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成设备码登录（' + raw + '）'
+          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成' + (cfg.oauthFlow === 'browser' ? 'Outlook 浏览器登录' : cfg.oauthProvider === 'google' ? 'Google 登录' : '设备码登录') + '（' + raw + '）'
           : targetDescription + '：邮箱登录失败：请检查邮箱地址与授权码（' + raw + '）')
       }
       throw new Error(targetDescription + '：' + raw)
@@ -1392,37 +1467,50 @@ export class EmailSettingsBackend {
     if (cfg.authKind !== 'oauth2') {
       // The card only offers the login button on an OAuth2 account; reaching
       // here means the page is stale or the provider was just changed.
-      throw new Error('账号 "' + wanted + '" 未选择 OAuth2 登录 / Select OAuth2 authentication first')
+      throw new Error('账号 "' + wanted + '" 未选择 OAuth2 登录，请先把认证方式切换为 OAuth2')
     }
     return { name: wanted, cfg }
   }
 
+  /** The live configuration of one OAuth2 account, or undefined once it is gone or no longer OAuth2. */
+  private oauthCurrent(account: string): () => ResolvedEmailConfig | undefined {
+    return () => {
+      try {
+        return this.oauthAccount(account, 'oauthLogin').cfg
+      } catch {
+        return undefined
+      }
+    }
+  }
+
   /**
-   * Start (or report) the device-code login for one OAuth2 account.
+   * Start (or report) the login of one OAuth2 account: the Microsoft device
+   * code, the registered Microsoft browser login or the Google
+   * browser login, whichever the account is configured for (`flow`).
    *
    * An account that already holds a token answers `already` — the card shows
-   * 「已登录」and there is no second code to hand out. Otherwise the authority's
-   * device code is returned verbatim: url = verification_uri, code = user_code,
-   * and both interval and expires_in in seconds, which is the unit the page
-   * schedules its polling with.
+   * 「已登录」and there is nothing to hand out. Otherwise `url` is the page to
+   * open (the device-code page, or the authorization URL of a browser login),
+   * `code` the device code to type there (device code only), and both
+   * interval and expires_in are in seconds, the unit the page schedules its
+   * polling with.
    */
-  async oauthLogin(name: unknown,force=false): Promise<Record<string, unknown>> {
+  async oauthLogin(name: unknown, force = false): Promise<Record<string, unknown>> {
     try {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthLogin')
       // Same verdict the card renders: a token belonging to a different
       // address is not a login for this account, so it starts a fresh flow.
-      const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '',cfg.oauthProvider,cfg.clientSecret)
-      if (state.state === 'logged-in'&&!force) return { ok: true, status: 'already' }
-      if (cfg.oauthProvider === 'google') {
-        const start = await startGoogleFlow(account,cfg,()=>{try{return this.oauthAccount(account,'Google sign-in').cfg}catch{return undefined}})
-        return {ok:true,status:'pending',provider:'google',url:start.url,interval:2,expires_in:start.expiresIn}
-      }
-      const start = await startDeviceFlow(account, cfg)
+      const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '', cfg.oauthProvider, cfg.clientSecret, cfg.oauthFlow)
+      if (state.state === 'logged-in' && !force) return { ok: true, status: 'already', flow: oauthLoginFlowOf(cfg) }
+      const start = await startOAuthLogin(account, cfg, this.oauthCurrent(account))
       return {
         ok: true,
         status: 'pending',
+        flow: start.flow,
+        // The browser logins also name their issuer; the device-code answer keeps its frozen fields.
+        ...(start.flow !== 'device' ? { provider: start.flow === 'google' ? 'google' : 'microsoft' } : {}),
         url: start.url,
-        code: start.code,
+        ...(start.code !== undefined ? { code: start.code } : {}),
         interval: start.interval,
         expires_in: start.expiresIn,
       }
@@ -1432,22 +1520,41 @@ export class EmailSettingsBackend {
   }
 
   /**
-   * One poll of an in-flight device-code login.
+   * One poll of an in-flight login.
    *
-   * `authorization_pending` is the ordinary answer for as long as the user has
-   * not finished in the browser, so it is reported as a state rather than an
-   * error: only a refused or expired flow comes back as ok:false.
+   * `pending` is the ordinary answer for as long as the user has not finished
+   * in the browser, so it is reported as a state rather than an error: only a
+   * refused or expired flow comes back as ok:false.
    */
   async oauthPoll(name: unknown): Promise<Record<string, unknown>> {
     try {
-      const { name: account,cfg } = this.oauthAccount(name, 'oauthPoll')
-      const result = cfg.oauthProvider === 'google' ? pollGoogleFlow(account,cfg) : await pollDeviceFlow(account, cfg)
+      const { name: account, cfg } = this.oauthAccount(name, 'oauthPoll')
+      const result = await pollOAuthLogin(account, cfg)
       if (result.status === 'pending') return { ok: true, status: 'pending' }
       return { ok: true, status: 'ok', user: result.user }
     } catch (error) {
       // Every failure of a poll is a login failure the user has to see, so it
       // leaves as the flat { ok:false, message } the page renders.
       return { ok: false, message: safeSettingsMessage(error, '登录失败：请稍后重试') }
+    }
+  }
+
+  /**
+   * Finish a browser login (Microsoft or Google) from a callback
+   * address the user pasted back. The settings page offers this when the
+   * browser runs on another machine, where the loopback redirect (`localhost`
+   * for Microsoft, `127.0.0.1` for Google) cannot reach this process.
+   * `retryable` marks an input problem (wrong address, wrong state, no code):
+   * the login is still waiting and the page keeps it.
+   */
+  async oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>> {
+    try {
+      const { name: account, cfg } = this.oauthAccount(name, 'oauthSubmit')
+      const result = await submitOAuthCallback(account, cfg, callback)
+      if (result.ok) return { ok: true, status: 'ok', flow: result.flow, user: result.user }
+      return { ok: false, message: safeSettingsMessage(new Error(result.message), '登录失败：请稍后重试'), retryable: result.retryable }
+    } catch (error) {
+      return { ok: false, message: safeSettingsMessage(error, '登录失败：请稍后重试'), retryable: false }
     }
   }
 
@@ -1545,14 +1652,16 @@ export class EmailSettingsBackend {
       if (body?.action === 'oauthCancel') {
         if(typeof body.account!=='string'||!body.account.trim())throw new Error('Account required')
         cancelOAuthFlow(body.account);this.responseJson(res,200,{ok:true})
-      } else if (body?.action === 'oauthLogin' || body?.action === 'oauthPoll') {
-        // The two login actions answer with the flat object itself, not the
+      } else if (body?.action === 'oauthLogin' || body?.action === 'oauthPoll' || body?.action === 'oauthSubmit') {
+        // The three login actions answer with the flat object itself, not the
         // { ok, value } envelope the other actions use: their whole meaning is
         // { ok, status }, and a failure is a flat { ok:false, message } rather
         // than the error envelope. The page reads them straight off the body.
         const answer = body.action === 'oauthLogin'
           ? await this.oauthLogin(body.account,body.force===true)
-          : await this.oauthPoll(body.account)
+          : body.action === 'oauthSubmit'
+            ? await this.oauthSubmit(body.account, body.callback)
+            : await this.oauthPoll(body.account)
         this.responseJson(res, 200, answer)
       } else if (body?.action === 'save') {
         if (!Number.isSafeInteger(body.expectedRevision)) throw new Error('expectedRevision must be a non-negative integer')
@@ -1580,6 +1689,7 @@ export class EmailSettingsBackend {
           : customPresetsOf((this.scope.get() as EmailSettingsValue).serverPresets).custom
         const stored = this.effectiveStored()
         const draft = readAccountsDraft(text, presets, this.currentConfig.defaultAccount, tokenLookup(), {
+          ...stored,
           saveSent: body.value?.saveSent ?? stored.saveSent,
           sentFolder: body.value?.sentFolder ?? stored.sentFolder,
         })

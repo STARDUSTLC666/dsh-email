@@ -1,5 +1,5 @@
 import { type EmailSettingsValue } from './settings.js';
-import { type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
+import { type OAuthFlow, type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
 import { type OAuth2State } from './oauth2.js';
 import { type AutodiscoverDependencies, type AutodiscoverResult } from './autodiscover.js';
 import type { EmailWatchResult } from './types.js';
@@ -50,6 +50,13 @@ export interface AccountCardData {
      */
     clientId?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /**
+     * Effective Outlook method, its account-level choice, and the inherited default shown in the editor.
+     */
+    oauthFlow?: OAuthFlow;
+    oauthFlowSetting?: OAuthFlow;
+    oauthDefaultFlow?: OAuthFlow;
+    oauthSharedClientId?: string;
     hasClientSecret?: boolean;
     /**
      * The application the login falls back to when the account names none: the
@@ -121,6 +128,11 @@ export interface AccountCardInput {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /**
+     * Sign-in method, three states: undefined = this card says nothing (the
+     * stored key is kept), an empty string inherits, and an explicit method overrides the global choice.
+     */
+    oauthFlow?: string;
     /**
      * 发件显示名，三态契约同 clientId：undefined = 本卡片没提供（保留已存的
      * senderName 键），'' = 明确清除，非空 = 写入。只改收件人看到的名称，发件地址
@@ -258,6 +270,12 @@ export declare class EmailSettingsBackend {
             credit: string;
         };
     }>;
+    /**
+     * What each stored account signs in with (auth kind, issuer, method, client
+     * id, mailbox). An account that does not resolve gets a marker of its own,
+     * so becoming unresolvable also counts as a change.
+     */
+    private signInIdentities;
     saveRecipientRules(text: string, expectedRevision: number): Promise<{
         settings: {
             value: EmailSettingsValue;
@@ -326,24 +344,38 @@ export declare class EmailSettingsBackend {
      * is by definition already persisted.
      */
     private oauthAccount;
+    /** The live configuration of one OAuth2 account, or undefined once it is gone or no longer OAuth2. */
+    private oauthCurrent;
     /**
-     * Start (or report) the device-code login for one OAuth2 account.
+     * Start (or report) the login of one OAuth2 account: the Microsoft device
+     * code, the registered Microsoft browser login or the Google
+     * browser login, whichever the account is configured for (`flow`).
      *
      * An account that already holds a token answers `already` — the card shows
-     * 「已登录」and there is no second code to hand out. Otherwise the authority's
-     * device code is returned verbatim: url = verification_uri, code = user_code,
-     * and both interval and expires_in in seconds, which is the unit the page
-     * schedules its polling with.
+     * 「已登录」and there is nothing to hand out. Otherwise `url` is the page to
+     * open (the device-code page, or the authorization URL of a browser login),
+     * `code` the device code to type there (device code only), and both
+     * interval and expires_in are in seconds, the unit the page schedules its
+     * polling with.
      */
     oauthLogin(name: unknown, force?: boolean): Promise<Record<string, unknown>>;
     /**
-     * One poll of an in-flight device-code login.
+     * One poll of an in-flight login.
      *
-     * `authorization_pending` is the ordinary answer for as long as the user has
-     * not finished in the browser, so it is reported as a state rather than an
-     * error: only a refused or expired flow comes back as ok:false.
+     * `pending` is the ordinary answer for as long as the user has not finished
+     * in the browser, so it is reported as a state rather than an error: only a
+     * refused or expired flow comes back as ok:false.
      */
     oauthPoll(name: unknown): Promise<Record<string, unknown>>;
+    /**
+     * Finish a browser login (Microsoft or Google) from a callback
+     * address the user pasted back. The settings page offers this when the
+     * browser runs on another machine, where the loopback redirect (`localhost`
+     * for Microsoft, `127.0.0.1` for Google) cannot reach this process.
+     * `retryable` marks an input problem (wrong address, wrong state, no code):
+     * the login is still waiting and the page keeps it.
+     */
+    oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>>;
     responseJson(res: any, status: number, body: unknown): void;
     /** Only registered authenticated connection routes may use this transport. */
     fetch(request: Request, asset?: boolean): Promise<Response>;

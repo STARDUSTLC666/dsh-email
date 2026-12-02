@@ -1,15 +1,9 @@
-import { type ResolvedEmailConfig } from './config.js';
+import { type OAuthFlow, type ResolvedEmailConfig } from './config.js';
+export { OAUTH2_SCOPES, OAUTH2_SCOPE_TEXT } from './microsoft-mailbox.js';
 /** The authority that serves both endpoints. `common` accepts any work/school/personal tenant. */
 export declare const OAUTH2_TENANT = "common";
 export declare const DEVICE_CODE_URL: string;
 export declare const TOKEN_URL: string;
-/**
- * The delegated permissions the plugin needs: offline_access (a refresh token),
- * IMAP.AccessAsUser.All and SMTP.Send. All three must be granted on the app
- * registration, otherwise the token request answers AADSTS65001.
- */
-export declare const OAUTH2_SCOPES: string[];
-export declare const OAUTH2_SCOPE_TEXT: string;
 /** Reuse an access token only while this much of its life is left. */
 export declare const ACCESS_TOKEN_MARGIN_MS: number;
 /** Every request to the authority is bounded: a hung login must not hang a mail tool. */
@@ -28,6 +22,7 @@ export declare function oauth2TokenFile(): string;
 export interface OAuth2TokenEntry {
     /** Absent on legacy Microsoft records. Never mix issuers. */
     provider?: 'google' | 'microsoft';
+    mailboxVerified?: true;
     /** The mailbox address the token was issued for. */
     user: string;
     clientId: string;
@@ -41,16 +36,8 @@ export interface OAuth2TokenStore {
     accounts: Record<string, OAuth2TokenEntry>;
 }
 /** The part of a resolved account this module needs. */
-export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'proxy'>;
-export declare const startGoogleFlow: (name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined) => Promise<{
-    url: string;
-    expiresIn: number;
-}>;
-export declare const pollGoogleFlow: (name: string, cfg: OAuth2AccountConfig) => {
-    status: "pending" | "ok";
-    user?: string;
-};
-export declare const disposeOAuthFlows: () => void;
+export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>;
+export declare function disposeOAuthFlows(): void;
 export declare function cancelOAuthFlow(name: string): void;
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */
 export declare class OAuth2Error extends Error {
@@ -100,7 +87,7 @@ export type OAuth2State = 'none' | 'pending' | 'logged-in';
  * the verdict is「none」and the user is sent through the flow again. An empty
  * configured address cannot disagree with anything and keeps the token.
  */
-export declare function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider?: 'google' | 'microsoft', clientSecret?: string): {
+export declare function oauth2StateOf(name: string, configuredUser?: string, configuredClientId?: string, provider?: 'google' | 'microsoft', clientSecret?: string, flow?: OAuthFlow): {
     state: OAuth2State;
     user?: string;
 };
@@ -122,6 +109,41 @@ export type OAuth2PollResult = {
  * the browser; on success the token is persisted before this returns.
  */
 export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy'>): Promise<OAuth2PollResult>;
+/** Choose the provider and authorization method from the effective account settings. */
+export type OAuthLoginFlow = 'device' | 'browser' | 'google';
+export declare function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow;
+export interface OAuthLoginStart {
+    flow: OAuthLoginFlow;
+    /** The page the user opens: the device-code page or the authorization URL. */
+    url: string;
+    /** Device-code flow only: what the user types on that page. */
+    code?: string;
+    /** Seconds between two polls. */
+    interval: number;
+    /** Seconds until the login expires. */
+    expiresIn: number;
+}
+export type OAuthCallbackResult = {
+    ok: true;
+    flow: OAuthLoginFlow;
+    user: string;
+}
+/** `retryable`: an input problem; the login is still waiting for a callback. */
+ | {
+    ok: false;
+    message: string;
+    retryable: boolean;
+};
+/**
+ * Start the login `cfg` asks for. `current` re-reads the account; a browser
+ * login stores its token only while that still names the same sign-in
+ * method, so switching back to the device code mid-login voids the callback.
+ */
+export declare function startOAuthLogin(name: string, cfg: OAuth2AccountConfig, current?: () => OAuth2AccountConfig | undefined): Promise<OAuthLoginStart>;
+/** One poll of whichever login `cfg` names. */
+export declare function pollOAuthLogin(name: string, cfg: OAuth2AccountConfig): Promise<OAuth2PollResult>;
+/** Finish a browser login from a callback address the user pasted back. */
+export declare function submitOAuthCallback(name: string, cfg: OAuth2AccountConfig, text: unknown): Promise<OAuthCallbackResult>;
 /**
  * A usable access token for one account: the cached one while more than two
  * minutes of its life are left, otherwise a refresh. Concurrent callers share a
@@ -134,4 +156,3 @@ export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountCon
 export declare function getFreshAccessToken(name: string, cfg: OAuth2AccountConfig, options?: {
     force?: boolean;
 }): Promise<string>;
-export {};

@@ -32,6 +32,21 @@ test('Google desktop login uses PKCE, verifies callback authority and binds veri
  assert.equal(s.auth.state('gmail',{...cfg,clientId:'456-other.apps.googleusercontent.com'}).state,'none')
 })
 
+test('Google 回调保持 127.0.0.1：只监听 IPv4，Host 只认 127.0.0.1:端口，redirect_uri 授权与兑换一致',async t=>{
+ const {request}=await import('node:http'),net=await import('node:net')
+ const raw=(url,host,address='127.0.0.1')=>new Promise((resolve,reject)=>{const req=request({host:address,port:url.port,path:url.pathname+url.search,headers:{host},agent:false},res=>{res.resume();res.on('end',()=>resolve(res.statusCode))});req.on('error',reject);req.end()})
+ const open=(host,port)=>new Promise(resolve=>{const socket=net.connect({host,port});socket.once('connect',()=>{socket.destroy();resolve(true)});socket.once('error',()=>resolve(false))})
+ const s=setup(t),start=await s.auth.start('gmail',cfg),redirect=new URL(start.url).searchParams.get('redirect_uri')
+ assert.match(redirect,/^http:\/\/127\.0\.0\.1:\d+\/oauth\/google\/callback$/)
+ const good=callback(start),port=Number(good.port)
+ assert.equal(await open('::1',port),false,'Google 流程不监听 ::1')
+ for(const host of ['localhost:'+port,'[::1]:'+port,'evil.com:'+port])assert.equal(await raw(good,host),403,host)
+ assert.equal(s.calls.length,0)
+ assert.equal(await raw(good,'127.0.0.1:'+port),200)
+ assert.equal(s.calls[0].params.get('redirect_uri'),redirect)
+ assert.equal(await open('127.0.0.1',port),false)
+})
+
 test('mailbox mismatch, missing Gmail permission, configuration changes and logout cannot store a login',async t=>{
  for(const reason of ['identity','scope','config','cancel']){
   let current=cfg

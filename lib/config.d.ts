@@ -45,6 +45,10 @@ export declare const OUTLOOK_OAUTH2_CLIENT_ID = "15dcd5aa-00dd-487f-82d7-1d2b2c2
  * (an app password / 授权码) and is the default, so nothing about them changes.
  */
 export type AuthKind = 'oauth2' | 'password';
+/** Outlook supports a device code or a browser login with an explicitly configured desktop app. */
+export type OAuthFlow = 'device' | 'browser';
+/** Preview configurations used a different name for browser login. They still require an explicit app. */
+export declare function accountOAuthFlow(value: unknown): OAuthFlow | undefined;
 export interface ImapConfig {
     host?: string;
     port?: number;
@@ -122,6 +126,8 @@ export interface AccountConfig {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /** Individual Outlook accounts can inherit this choice or explicitly override it. */
+    oauthFlow?: OAuthFlow;
     /**
      * Escape hatch over the derived authentication scheme. Left unset, an account
      * pointed at the `outlook` provider or the Exchange Online IMAP host is an
@@ -276,6 +282,8 @@ export interface ResolvedEmailConfig {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
+    /** The default Outlook device-code flow stays implicit. */
+    oauthFlow?: OAuthFlow;
     imap: ImapConfig & {
         host: string;
         port: number;
