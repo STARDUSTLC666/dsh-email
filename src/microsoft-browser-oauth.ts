@@ -1,48 +1,20 @@
-/**
- * Thunderbird-compatible Microsoft browser sign-in: authorization code + PKCE
- * through a loopback redirect, with Mozilla's public client id and no client
- * secret. Like Thunderbird, the redirect is `http://localhost:<random port>`:
- * Mozilla's registration lists `http://localhost`, and Microsoft ignores the
- * port when matching a localhost redirect, so this is the form that strictly
- * matches the registration. The loopback skeleton listens on 127.0.0.1 and ::1
- * with the same port (::1 only when available) because a browser may resolve
- * `localhost` to either; it never binds a wildcard address.
- *
- * `TB_REDIRECT_HOST` is the single internal switch back to the
- * `http://127.0.0.1:<port>` form (which Microsoft also accepted for this
- * registration in an earlier live test), should a tenant turn out to reject
- * localhost; it is deliberately not a user setting.
- *
- * Some tenants only let users consent to applications from verified publishers
- * or ones an administrator approved in advance; Thunderbird's registration is
- * often already approved there, the plugin's own community registration is
- * not. The loopback mechanics live in `loopback-oauth.ts`; this module only
- * supplies the Microsoft hooks. Persisting the token (and every later refresh)
- * stays with `oauth2.ts`, which hands its writer in as `persist`. Nothing here
- * imports `oauth2.ts`, so the two modules never form a runtime import cycle.
- *
- * Neither the authorization code nor any token is ever logged, echoed into a
- * callback page or put into an error message.
- */
+import { OAUTH2_SCOPE_TEXT, verifyMicrosoftMailbox } from './microsoft-mailbox.js'
 import { fetchWithProxy } from './proxy.js'
 import { redactCredentials } from './credential-redaction.js'
 import { BoundedReadError, LOOPBACK_FLOW_TIMEOUT_MS, LoopbackOAuth, readBoundedText, type LoopbackRedirectHost, type PastedCallbackResult } from './loopback-oauth.js'
 
-export const THUNDERBIRD_OAUTH2_CLIENT_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753'
-export const TB_AUTHORIZE_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
-export const TB_TOKEN_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
-export const TB_FLOW_TIMEOUT_MS = LOOPBACK_FLOW_TIMEOUT_MS
-/** Redirect host of the browser sign-in; see the header for the fallback. */
-export const TB_REDIRECT_HOST: LoopbackRedirectHost = 'localhost'
+export const MS_AUTHORIZE_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/authorize'
+export const MS_TOKEN_URL = 'https://login.microsoftonline.com/common/oauth2/v2.0/token'
+export const MS_FLOW_TIMEOUT_MS = LOOPBACK_FLOW_TIMEOUT_MS
+/** Entra desktop registrations match the localhost redirect independently of its port. */
+export const MS_REDIRECT_HOST: LoopbackRedirectHost = 'localhost'
 
-/** Same delegated permissions as the device-code flow (see OAUTH2_SCOPE_TEXT). */
-const TB_SCOPE = 'offline_access https://outlook.office.com/IMAP.AccessAsUser.All https://outlook.office.com/SMTP.Send'
 const TOKEN_TIMEOUT_MS = 15000
 const MAX_RESPONSE_BYTES = 65536
 const UNREACHABLE = '无法连接微软登录服务（login.microsoftonline.com）'
 const RETRY_NETWORK = '，请检查网络或代理后重新登录'
 
-export interface ThunderbirdAccount {
+export interface MicrosoftBrowserAccount {
   user: string
   clientId?: string
   proxy?: string
@@ -52,35 +24,35 @@ export interface ThunderbirdAccount {
 }
 
 /** The identity a minted token is stored under. */
-export interface ThunderbirdLogin {
+export interface MicrosoftLogin {
   user: string
   clientId: string
 }
 
-export class ThunderbirdOAuthError extends Error {
+export class MicrosoftBrowserOAuthError extends Error {
   constructor(message: string) {
     super(message)
-    this.name = 'ThunderbirdOAuthError'
+    this.name = 'MicrosoftBrowserOAuthError'
   }
 }
 
 interface Dependencies {
+  verifyMailbox?: typeof verifyMicrosoftMailbox
   /** Persist the token response; throws a user-facing message on failure. */
-  persist(name: string, login: ThunderbirdLogin, doc: Record<string, unknown>): string
+  persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string
   /** Base user-facing text for a failed token response (AADSTS mapping). */
   mapTokenFailure?: (payload: unknown, status: number) => string
   proxyFetch?: (input: string | URL, init: RequestInit | undefined, proxy?: string) => Promise<Response>
   now?: () => number
-  /** Override of TB_REDIRECT_HOST (tests, or a code-level fallback). */
+  /** Override of MS_REDIRECT_HOST (tests, or a code-level fallback). */
   redirectHost?: LoopbackRedirectHost
 }
 
-/** An explicit application id wins; otherwise Thunderbird's own public client. */
-export function thunderbirdClientId(cfg: { clientId?: string }): string {
-  return (cfg.clientId ?? '').trim() || THUNDERBIRD_OAUTH2_CLIENT_ID
+function browserClientId(cfg: { clientId?: string }): string {
+  return (cfg.clientId ?? '').trim()
 }
 
-const bindingOf = (cfg: ThunderbirdAccount) => JSON.stringify([cfg.user.trim().toLowerCase(), thunderbirdClientId(cfg)])
+const bindingOf = (cfg: MicrosoftBrowserAccount) => JSON.stringify([cfg.user.trim().toLowerCase(), browserClientId(cfg)])
 
 /** Specialise the failures this login can hit beyond the shared AADSTS mapping. */
 function exchangeFailure(payload: unknown, status: number, base: string | undefined): string {
@@ -98,22 +70,22 @@ function exchangeFailure(payload: unknown, status: number, base: string | undefi
   return base !== undefined && base !== '' ? base : '登录失败：HTTP ' + status
 }
 
-export class ThunderbirdOAuth {
-  private readonly loop: LoopbackOAuth<ThunderbirdAccount>
+export class MicrosoftBrowserOAuth {
+  private readonly loop: LoopbackOAuth<MicrosoftBrowserAccount>
   private readonly fetcher: (input: string | URL, init: RequestInit | undefined, proxy?: string) => Promise<Response>
 
   constructor(private readonly deps: Dependencies) {
     this.fetcher = deps.proxyFetch ?? ((input, init, proxy) => fetchWithProxy(input, init, proxy))
-    this.loop = new LoopbackOAuth<ThunderbirdAccount>({
+    this.loop = new LoopbackOAuth<MicrosoftBrowserAccount>({
       callbackPath: '',
-      redirectHost: deps.redirectHost ?? TB_REDIRECT_HOST,
+      redirectHost: deps.redirectHost ?? MS_REDIRECT_HOST,
       binding: bindingOf,
       authorizeUrl: (cfg, { state, challenge, redirect }) => {
-        const url = new URL(TB_AUTHORIZE_URL)
+        const url = new URL(MS_AUTHORIZE_URL)
         for (const [key, value] of Object.entries({
           response_type: 'code',
-          client_id: thunderbirdClientId(cfg),
-          scope: TB_SCOPE,
+          client_id: browserClientId(cfg),
+          scope: OAUTH2_SCOPE_TEXT,
           state,
           code_challenge_method: 'S256',
           code_challenge: challenge,
@@ -124,8 +96,8 @@ export class ThunderbirdOAuth {
       },
       redeem: input => this.redeem(input),
       narrow: cfg => ({ user: cfg.user, ...(cfg.clientId !== undefined ? { clientId: cfg.clientId } : {}) }),
-      error: message => new ThunderbirdOAuthError(message),
-      isError: caught => caught instanceof ThunderbirdOAuthError,
+      error: message => new MicrosoftBrowserOAuthError(message),
+      isError: caught => caught instanceof MicrosoftBrowserOAuthError,
       fallback: '登录失败，请重新发起登录',
       doneText: '登录完成，请返回 DSH',
     }, { ...(deps.now !== undefined ? { now: deps.now } : {}) })
@@ -139,7 +111,7 @@ export class ThunderbirdOAuth {
     this.loop.dispose()
   }
 
-  flowState(name: string, cfg: ThunderbirdAccount): 'none' | 'pending' {
+  flowState(name: string, cfg: MicrosoftBrowserAccount): 'none' | 'pending' {
     const view = this.loop.peek(name)
     if (view === undefined) return 'none'
     if (view.expired) {
@@ -149,39 +121,47 @@ export class ThunderbirdOAuth {
     return this.loop.isPending(name, cfg) ? 'pending' : 'none'
   }
 
-  start(name: string, cfg: ThunderbirdAccount, current?: () => ThunderbirdAccount | undefined): Promise<{ url: string; expiresIn: number }> {
+  start(name: string, cfg: MicrosoftBrowserAccount, current?: () => MicrosoftBrowserAccount | undefined): Promise<{ url: string; expiresIn: number }> {
+    if (!browserClientId(cfg)) return Promise.reject(new MicrosoftBrowserOAuthError(
+      '请先填写自己的 Microsoft Entra 桌面应用客户端 ID / Enter the client ID of your registered Microsoft desktop app'))
     return this.loop.start(name, cfg, current)
   }
 
-  poll(name: string, cfg: ThunderbirdAccount): { status: 'pending' | 'ok'; user?: string } {
+  poll(name: string, cfg: MicrosoftBrowserAccount): { status: 'pending' | 'ok'; user?: string } {
     const view = this.loop.peek(name)
-    if (view === undefined || view.binding !== bindingOf(cfg)) throw new ThunderbirdOAuthError('请先开始 Thunderbird 登录')
+    if (view === undefined || view.binding !== bindingOf(cfg)) throw new MicrosoftBrowserOAuthError('请先开始 Outlook 浏览器登录 / Start Outlook browser sign-in first')
     if (view.status === 'pending' && view.expired) {
       this.loop.expire(name)
       return this.poll(name, cfg)
     }
-    if (view.status === 'failed') throw new ThunderbirdOAuthError(view.message ?? '登录失败，请重新发起登录')
+    if (view.status === 'failed') throw new MicrosoftBrowserOAuthError(view.message ?? '登录失败，请重新发起登录')
     if (view.status === 'ok') return { status: 'ok', user: cfg.user }
     return { status: 'pending' }
   }
 
-  submitCallback(name: string, cfg: ThunderbirdAccount, text: unknown): Promise<PastedCallbackResult> {
+  submitCallback(name: string, cfg: MicrosoftBrowserAccount, text: unknown): Promise<PastedCallbackResult> {
     return this.loop.submitCallback(name, cfg, text)
   }
 
   /** POST the authorization code; returns the persistence step once the answer is a usable token. */
-  private async redeem(input: { name: string; code: string; redirect: string; verifier: string; cfg: ThunderbirdAccount; proxy?: string }): Promise<() => void> {
-    const clientId = thunderbirdClientId(input.cfg)
+  private async redeem(input: { name: string; code: string; redirect: string; verifier: string; cfg: MicrosoftBrowserAccount; proxy?: string }): Promise<() => void> {
+    const clientId = browserClientId(input.cfg)
     const { status, doc } = await this.exchange(input, clientId)
     if (status !== 200 || typeof doc.access_token !== 'string' || doc.access_token === '') {
-      throw new ThunderbirdOAuthError(exchangeFailure(doc, status, this.deps.mapTokenFailure?.(doc, status)))
+      throw new MicrosoftBrowserOAuthError(exchangeFailure(doc, status, this.deps.mapTokenFailure?.(doc, status)))
     }
-    const login: ThunderbirdLogin = { user: input.cfg.user.trim(), clientId }
+    if (typeof doc.refresh_token !== 'string' || !doc.refresh_token) throw new MicrosoftBrowserOAuthError('未获得离线访问授权，请重新登录 / Offline access was not granted')
+    try {
+      await (this.deps.verifyMailbox ?? verifyMicrosoftMailbox)(input.cfg.user, doc.access_token, input.proxy, doc.scope)
+    } catch (error) {
+      throw new MicrosoftBrowserOAuthError(error instanceof Error ? error.message : '无法验证 Outlook 邮箱访问权限 / Could not verify mailbox access')
+    }
+    const login: MicrosoftLogin = { user: input.cfg.user.trim(), clientId }
     return () => {
       try {
         this.deps.persist(input.name, login, doc)
       } catch (caught) {
-        throw new ThunderbirdOAuthError(caught instanceof Error && caught.message !== '' ? caught.message : '无法保存登录数据，请重新发起登录')
+        throw new MicrosoftBrowserOAuthError(caught instanceof Error && caught.message !== '' ? caught.message : '无法保存登录数据，请重新发起登录')
       }
     }
   }
@@ -190,7 +170,7 @@ export class ThunderbirdOAuth {
   private async exchange(input: { code: string; redirect: string; verifier: string; proxy?: string }, clientId: string): Promise<{ status: number; doc: Record<string, unknown> }> {
     let response: Response
     try {
-      response = await this.fetcher(TB_TOKEN_URL, {
+      response = await this.fetcher(MS_TOKEN_URL, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -205,15 +185,15 @@ export class ThunderbirdOAuth {
       }, input.proxy)
     } catch (error) {
       const raw = error instanceof Error ? error.message : String(error)
-      throw new ThunderbirdOAuthError(UNREACHABLE + '：' + redactCredentials(raw) + RETRY_NETWORK)
+      throw new MicrosoftBrowserOAuthError(UNREACHABLE + '：' + redactCredentials(raw) + RETRY_NETWORK)
     }
     let text: string
     try {
       text = await readBoundedText(response, MAX_RESPONSE_BYTES)
     } catch (error) {
-      if (error instanceof BoundedReadError && error.reason === 'too-large') throw new ThunderbirdOAuthError('微软登录服务响应过大，请重新登录')
+      if (error instanceof BoundedReadError && error.reason === 'too-large') throw new MicrosoftBrowserOAuthError('微软登录服务响应过大，请重新登录')
       const raw = error instanceof BoundedReadError ? error.detail : ''
-      throw new ThunderbirdOAuthError(UNREACHABLE + (raw !== '' ? '：' + redactCredentials(raw) : '') + RETRY_NETWORK)
+      throw new MicrosoftBrowserOAuthError(UNREACHABLE + (raw !== '' ? '：' + redactCredentials(raw) : '') + RETRY_NETWORK)
     }
     let doc: unknown
     try {
@@ -222,7 +202,7 @@ export class ThunderbirdOAuth {
       doc = undefined
     }
     if (doc === null || typeof doc !== 'object' || Array.isArray(doc)) {
-      if (response.ok) throw new ThunderbirdOAuthError('微软登录服务返回了无效响应，请重新登录')
+      if (response.ok) throw new MicrosoftBrowserOAuthError('微软登录服务返回了无效响应，请重新登录')
       doc = {}
     }
     return { status: response.status, doc: doc as Record<string, unknown> }

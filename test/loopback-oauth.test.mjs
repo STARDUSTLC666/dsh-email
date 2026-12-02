@@ -6,6 +6,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mockOutlookMailbox } from './outlook-mailbox-fixture.mjs'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
 import { syncBuiltinESMExports } from 'node:module'
@@ -15,7 +16,7 @@ import { join } from 'node:path'
 const SUITE_HOME = mkdtempSync(join(tmpdir(), 'dsh-email-loopback-suite-'))
 const ORIGINAL_HOME = process.env.DSH_HOME
 process.env.DSH_HOME = SUITE_HOME
-const { ThunderbirdOAuth } = await import('../lib/thunderbird-oauth.js')
+const { MicrosoftBrowserOAuth } = await import('../lib/microsoft-browser-oauth.js')
 const { GoogleOAuth, GOOGLE_TOKEN_URL, GOOGLE_MAIL_SCOPE } = await import('../lib/google-oauth.js')
 const { LoopbackOAuth } = await import('../lib/loopback-oauth.js')
 const { startOAuthLogin, pollOAuthLogin, submitOAuthCallback, readTokenStore, writeTokenStore, clearTokenFor } = await import('../lib/oauth2.js')
@@ -28,11 +29,11 @@ test.after(() => {
   rmSync(SUITE_HOME, { recursive: true, force: true })
 })
 
-const TB_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753'
+const TEST_CLIENT = 'fixture-owned-outlook-app'
 const CODE = 'synthetic-authorization-code-5e1b'
 const ACCESS = 'synthetic-access-token-77aa'
 const REFRESH = 'synthetic-refresh-token-31cc'
-const cfg = { user: 'owner@contoso.onmicrosoft.com' }
+const cfg = { user: 'owner@contoso.onmicrosoft.com', clientId: TEST_CLIENT }
 const json = (doc, status = 200) => new Response(JSON.stringify(doc), { status, headers: { 'content-type': 'application/json' } })
 const tokenOk = () => json({ access_token: ACCESS, refresh_token: REFRESH, expires_in: 3600, token_type: 'Bearer' })
 
@@ -51,7 +52,8 @@ function setup(t, { handler, now } = {}) {
   isolate(t)
   const calls = []
   const persisted = []
-  const auth = new ThunderbirdOAuth({
+  const auth = new MicrosoftBrowserOAuth({
+    verifyMailbox: async () => {},
     persist: (name, login, doc) => { persisted.push({ name, login, doc }); return doc.access_token },
     proxyFetch: async (url, init, proxy) => {
       const call = { url: String(url), init, proxy, params: new URLSearchParams(init?.body) }
@@ -94,7 +96,7 @@ test('粘贴成功：兑换一次、persist 一次，poll 报 ok，页面回调�
   assert.equal(calls[0].params.get('code'), CODE)
   assert.equal(calls[0].params.get('redirect_uri'), new URL(start.url).searchParams.get('redirect_uri'), 'redirect_uri 仍是本机回环地址')
   assert.equal(persisted.length, 1)
-  assert.deepEqual(persisted[0].login, { user: cfg.user, clientId: TB_ID })
+  assert.deepEqual(persisted[0].login, { user: cfg.user, clientId: TEST_CLIENT })
   assert.deepEqual(auth.poll('work', cfg), { status: 'ok', user: cfg.user })
   await assert.rejects(fetch(callback(start)))
 })
@@ -369,6 +371,7 @@ test('Google 浏览器登录也支持粘贴回调地址', async t => {
 // --- oauth2 接线层 -------------------------------------------------------------
 
 function fakeMicrosoft(t, handler) {
+  mockOutlookMailbox(t)
   const realFetch = globalThis.fetch
   const calls = []
   globalThis.fetch = async (input, init) => {
@@ -390,9 +393,9 @@ test('接线：登录进行中切回 device，回调既不落盘也不覆盖设�
   t.after(() => clearTokenFor(name))
   const deviceToken = { provider: 'microsoft', user: cfg.user, clientId: '15dcd5aa-00dd-487f-82d7-1d2b2c299e14', refreshToken: 'device-refresh', accessToken: 'device-access', expiresAt: Date.now() + 3600_000 }
   writeTokenStore({ version: 1, accounts: { [name]: deviceToken } })
-  let current = { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'thunderbird', proxy: 'direct' }
+  let current = { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'browser', clientId: TEST_CLIENT, proxy: 'direct' }
   const start = await startOAuthLogin(name, current, () => current)
-  assert.equal(start.flow, 'thunderbird')
+  assert.equal(start.flow, 'browser')
   current = { user: cfg.user, oauthProvider: 'microsoft', proxy: 'direct' }
   const response = await realFetch(callback(start))
   assert.equal(response.status, 400)
@@ -447,17 +450,17 @@ function mount(t, value) {
   return { post, stored, revision: () => revision }
 }
 
-const TB_YAML = 'work: { provider: outlook, user: w@outlook.com, oauthFlow: thunderbird }\n'
+const BROWSER_YAML = 'work: { provider: outlook, user: w@outlook.com, oauthFlow: browser, clientId: fixture-owned-outlook-app }\n'
 
 test('路由：oauthLogin 报 flow，oauthSubmit 返回扁平对象（输入错误 retryable，成功 ok），oauthPoll 随后 ok', async t => {
   isolate(t)
   const { calls, realFetch } = fakeMicrosoft(t)
   t.after(() => clearTokenFor('work'))
-  const { post } = mount(t, { accountsYaml: TB_YAML })
+  const { post } = mount(t, { accountsYaml: BROWSER_YAML })
   const login = await post({ action: 'oauthLogin', account: 'work' })
   assert.equal(login.status, 200)
   assert.equal(login.body.ok, true)
-  assert.equal(login.body.flow, 'thunderbird')
+  assert.equal(login.body.flow, 'browser')
   assert.equal(login.body.provider, 'microsoft')
   assert.equal('code' in login.body, false)
 
@@ -471,9 +474,9 @@ test('路由：oauthLogin 报 flow，oauthSubmit 返回扁平对象（输入错�
   assert.equal(notString.body.retryable, true)
 
   const good = await post({ action: 'oauthSubmit', account: 'work', callback: callback(login.body, {}, 'https://localhost/').href })
-  assert.deepEqual(good.body, { ok: true, status: 'ok', flow: 'thunderbird', user: 'w@outlook.com' })
+  assert.deepEqual(good.body, { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' })
   assert.equal(calls.length, 1)
-  assert.equal(readTokenStore().accounts.work.clientId, TB_ID)
+  assert.equal(readTokenStore().accounts.work.clientId, TEST_CLIENT)
   assert.deepEqual((await post({ action: 'oauthPoll', account: 'work' })).body, { ok: true, status: 'ok', user: 'w@outlook.com' })
   await assert.rejects(realFetch(callback(login.body)))
 })
@@ -491,9 +494,9 @@ test('路由：保存设置把登录方式切回 device 时取消进行中的浏
   isolate(t)
   const { calls, realFetch } = fakeMicrosoft(t)
   t.after(() => clearTokenFor('work'))
-  const mounted = mount(t, { accountsYaml: TB_YAML })
+  const mounted = mount(t, { accountsYaml: BROWSER_YAML })
   const login = await mounted.post({ action: 'oauthLogin', account: 'work' })
-  assert.equal(login.body.flow, 'thunderbird')
+  assert.equal(login.body.flow, 'browser')
   const saved = await mounted.post({ action: 'save', expectedRevision: mounted.revision(), value: { ...BASE, accountsYaml: 'work: { provider: outlook, user: w@outlook.com }\n' } })
   assert.equal(saved.status, 200, JSON.stringify(saved.body))
   await assert.rejects(realFetch(callback(login.body)), error => error.cause?.code === 'ECONNREFUSED')
@@ -507,9 +510,9 @@ test('路由：保存不相关的改动不会取消进行中的浏览器登录',
   isolate(t)
   fakeMicrosoft(t)
   t.after(() => clearTokenFor('work'))
-  const mounted = mount(t, { accountsYaml: TB_YAML })
+  const mounted = mount(t, { accountsYaml: BROWSER_YAML })
   const login = await mounted.post({ action: 'oauthLogin', account: 'work' })
-  const saved = await mounted.post({ action: 'save', expectedRevision: mounted.revision(), value: { ...BASE, accountsYaml: TB_YAML, maxBodyChars: 12345 } })
+  const saved = await mounted.post({ action: 'save', expectedRevision: mounted.revision(), value: { ...BASE, accountsYaml: BROWSER_YAML, maxBodyChars: 12345 } })
   assert.equal(saved.status, 200, JSON.stringify(saved.body))
   assert.deepEqual((await mounted.post({ action: 'oauthPoll', account: 'work' })).body, { ok: true, status: 'pending' })
   const done = await mounted.post({ action: 'oauthSubmit', account: 'work', callback: callback(login.body).href })
@@ -519,6 +522,6 @@ test('路由：保存不相关的改动不会取消进行中的浏览器登录',
 test('接线：pollOAuthLogin 按账号分派（Google 账号走 Google 流程）', async t => {
   isolate(t)
   await assert.rejects(pollOAuthLogin('g', { user: 'a@gmail.com', clientId: '1-x.apps.googleusercontent.com', oauthProvider: 'google' }), /请先开始 Google 登录/)
-  await assert.rejects(pollOAuthLogin('t', { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'thunderbird' }), /请先开始 Thunderbird 登录/)
+  await assert.rejects(pollOAuthLogin('t', { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'browser' }), /请先开始 Outlook 浏览器登录/)
   await assert.rejects(pollOAuthLogin('d', { user: cfg.user, oauthProvider: 'microsoft' }), /尚未发起设备码登录/)
 })

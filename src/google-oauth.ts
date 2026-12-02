@@ -5,24 +5,10 @@
  * The redirect stays `http://127.0.0.1:<port>/oauth/google/callback`: Google's
  * native-app guide lists the loopback IP literals (127.0.0.1 or [::1]) and
  * warns that `localhost` "may cause issues with client firewalls".
- *
- * Thunderbird mode (`oauthFlow: thunderbird`, no own `clientId`) swaps in
- * Mozilla's Google Desktop registration and secret (`googleOAuthClientOf`).
- * That client is a Desktop type, which accepts any loopback redirect; the host
- * stays 127.0.0.1 as recommended above, and the path is dropped so the
- * redirect is the bare `http://127.0.0.1:<port>` origin Thunderbird itself
- * sends. The endpoints are the ones this module already uses
- * (accounts.google.com/o/oauth2/v2/auth, oauth2.googleapis.com/token); Mozilla
- * lists the older aliases (/o/oauth2/auth, www.googleapis.com/oauth2/v3/token)
- * of the same Google authorization server. Every entry point normalises the
- * configuration first, so a raw settings card and a resolved account bind and
- * match identically, and the secret used for a refresh is always the one of
- * the application that minted the token.
  */
 import type { OAuth2TokenEntry, OAuth2TokenStore } from './oauth2.js';
 import { fetchWithProxy } from './proxy.js';
 import { BoundedReadError, LoopbackOAuth, readBoundedText, type PastedCallbackResult } from './loopback-oauth.js';
-import { googleOAuthClientOf, THUNDERBIRD_GOOGLE_CLIENT_ID } from './config.js';
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
 export const GOOGLE_USERINFO_URL = 'https://openidconnect.googleapis.com/v1/userinfo';
@@ -33,8 +19,6 @@ export interface GoogleAccount {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
-    /** `thunderbird` selects Thunderbird's Google registration when no clientId is named. */
-    oauthFlow?: string;
     proxy?: string;
 }
 interface Repository {
@@ -48,10 +32,6 @@ interface Dependencies {
 }
 export class GoogleOAuthError extends Error {
 }
-/** Fill in the application the account actually signs in with (idempotent). */
-const normalize = <T extends GoogleAccount>(cfg: T): T => ({ ...cfg, ...googleOAuthClientOf(cfg) });
-/** Whether this login runs on Thunderbird's Google registration. */
-const thunderbirdApp = (cfg: GoogleAccount) => cfg.oauthFlow === 'thunderbird' && cfg.clientId?.trim() === THUNDERBIRD_GOOGLE_CLIENT_ID;
 const binding = (cfg: GoogleAccount) => JSON.stringify([cfg.user.trim().toLowerCase(), cfg.clientId?.trim(), cfg.clientSecret || '']);
 const client = (cfg: GoogleAccount) => {
     const id = cfg.clientId?.trim() || '';
@@ -59,7 +39,7 @@ const client = (cfg: GoogleAccount) => {
         throw new GoogleOAuthError('请在 Google Cloud 创建 Desktop app 客户端，并填写 Google 客户端 ID / Enter a Google Desktop app client ID');
     return id;
 };
-const matches = (entry: OAuth2TokenEntry | undefined, cfg: GoogleAccount): entry is OAuth2TokenEntry => entry?.provider === 'google' && entry.clientId === cfg.clientId?.trim() && entry.user.trim().toLowerCase() === cfg.user.trim().toLowerCase();
+const matches = (entry: OAuth2TokenEntry | undefined, cfg: GoogleAccount): entry is OAuth2TokenEntry => entry?.provider === 'google' && Boolean(cfg.clientId?.trim()) && entry.clientId === cfg.clientId?.trim() && entry.user.trim().toLowerCase() === cfg.user.trim().toLowerCase();
 const UNREACHABLE = '无法连接 Google 登录服务，请检查网络后重试；已有登录数据保留 / Google connection failed; existing login data kept';
 export class GoogleOAuth {
     private readonly loop: LoopbackOAuth<GoogleAccount>;
@@ -71,9 +51,9 @@ export class GoogleOAuth {
             ?? (dependencies.fetch ? ((input, init) => dependencies.fetch!(input, init)) : ((input, init, proxy) => fetchWithProxy(input, init, proxy)));
         this.now = dependencies.now ?? Date.now;
         this.loop = new LoopbackOAuth<GoogleAccount>({
-            callbackPath: cfg => thunderbirdApp(cfg) ? '' : GOOGLE_CALLBACK_PATH,
+            callbackPath: GOOGLE_CALLBACK_PATH,
             redirectHost: '127.0.0.1',
-            binding: cfg => binding(normalize(cfg)),
+            binding,
             authorizeUrl: (cfg, { state, challenge, redirect }) => {
                 const url = new URL(GOOGLE_AUTH_URL);
                 for (const [k, v] of Object.entries({ client_id: client(cfg), redirect_uri: redirect, response_type: 'code', scope: GOOGLE_MAIL_SCOPE + ' openid email', state, code_challenge: challenge, code_challenge_method: 'S256', access_type: 'offline', prompt: 'consent', login_hint: cfg.user }))
@@ -81,7 +61,7 @@ export class GoogleOAuth {
                 return url.href;
             },
             redeem: input => this.redeem(input),
-            narrow: cfg => ({ user: cfg.user, ...(cfg.clientId !== undefined ? { clientId: cfg.clientId } : {}), ...(cfg.oauthFlow !== undefined ? { oauthFlow: cfg.oauthFlow } : {}) }),
+            narrow: cfg => ({ user: cfg.user, ...(cfg.clientId !== undefined ? { clientId: cfg.clientId } : {}) }),
             error: message => new GoogleOAuthError(message),
             isError: caught => caught instanceof GoogleOAuthError,
             fallback: '无法安全保存 Google 登录数据，已有文件保留 / Could not safely save Google login',
@@ -94,28 +74,23 @@ export class GoogleOAuth {
     dispose(): void {
         this.loop.dispose();
     }
-    state(name: string, raw: GoogleAccount): {
+    state(name: string, cfg: GoogleAccount): {
         state: 'none' | 'pending' | 'logged-in';
         user?: string;
     } {
-        const cfg = normalize(raw);
         if (this.loop.isPending(name, cfg))
             return { state: 'pending' };
         return matches(this.repo.read().accounts[name], cfg) ? { state: 'logged-in', user: cfg.user } : { state: 'none' };
     }
-    async start(name: string, raw: GoogleAccount, current?: () => GoogleAccount | undefined): Promise<{
+    async start(name: string, cfg: GoogleAccount, current?: () => GoogleAccount | undefined): Promise<{
         url: string;
         expiresIn: number;
     }> {
-        const cfg = normalize(raw);
         client(cfg);
-        return this.loop.start(name, cfg, current === undefined ? undefined : () => {
-            const latest = current();
-            return latest === undefined ? undefined : normalize(latest);
-        });
+        return this.loop.start(name, cfg, current);
     }
     submitCallback(name: string, cfg: GoogleAccount, text: unknown): Promise<PastedCallbackResult> {
-        return this.loop.submitCallback(name, normalize(cfg), text);
+        return this.loop.submitCallback(name, cfg, text);
     }
     private async json(url: string, init?: RequestInit, proxy?: string): Promise<{
         response: Response;
@@ -159,9 +134,7 @@ export class GoogleOAuth {
         const parameters = { grant_type: 'authorization_code', client_id: client(cfg), code: input.code, redirect_uri: input.redirect, code_verifier: input.verifier, ...(cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}) };
         const { response: result, doc } = await this.json(GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(parameters) }, input.proxy);
         if (!result.ok)
-            throw new GoogleOAuthError(thunderbirdApp(cfg)
-                ? 'Google 授权码交换失败（Thunderbird 兼容模式），请重新登录；该方式可能已失效 / Google code exchange failed (Thunderbird compatibility mode); sign in again, this method may no longer work'
-                : 'Google 授权码交换失败，请核对 Desktop app 客户端配置后重新登录 / Google code exchange failed; check Desktop app credentials');
+            throw new GoogleOAuthError('Google 授权码交换失败，请核对 Desktop app 客户端配置后重新登录 / Google code exchange failed; check Desktop app credentials');
         const accessToken = this.validAccess(doc), identity = await this.json(GOOGLE_USERINFO_URL, { headers: { authorization: 'Bearer ' + accessToken } }, input.proxy);
         if (!identity.response.ok || identity.doc.email_verified !== true || typeof identity.doc.email !== 'string' || identity.doc.email.toLowerCase() !== cfg.user.trim().toLowerCase())
             throw new GoogleOAuthError('登录邮箱与该账号不一致，未保存令牌 / Signed-in mailbox differs from this account; tokens were not saved');
@@ -173,11 +146,10 @@ export class GoogleOAuth {
             this.repo.write(store);
         };
     }
-    poll(name: string, raw: GoogleAccount): {
+    poll(name: string, cfg: GoogleAccount): {
         status: 'pending' | 'ok';
         user?: string;
     } {
-        const cfg = normalize(raw);
         const view = this.loop.peek(name);
         if (view?.status === 'failed')
             throw new GoogleOAuthError(view.message || 'Google 登录失败 / Google sign-in failed');
@@ -188,8 +160,7 @@ export class GoogleOAuth {
             return { status: 'pending' };
         throw new GoogleOAuthError('请先开始 Google 登录 / Start Google sign-in first');
     }
-    async accessToken(name: string, raw: GoogleAccount, force = false): Promise<string> {
-        const cfg = normalize(raw);
+    async accessToken(name: string, cfg: GoogleAccount, force = false): Promise<string> {
         const entry = this.repo.read().accounts[name];
         if (!matches(entry, cfg))
             throw new GoogleOAuthError('尚未登录或 Google 账号/客户端已改变，请在设置中重新登录 / Sign in to this Google account in settings');

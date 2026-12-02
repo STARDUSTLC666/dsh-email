@@ -7,6 +7,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mockOutlookMailbox } from './outlook-mailbox-fixture.mjs'
 import { createHash } from 'node:crypto'
 import { mkdtempSync, rmSync } from 'node:fs'
 import http from 'node:http'
@@ -19,7 +20,7 @@ import { join } from 'node:path'
 const SUITE_HOME = mkdtempSync(join(tmpdir(), 'dsh-email-tb-suite-'))
 const ORIGINAL_HOME = process.env.DSH_HOME
 process.env.DSH_HOME = SUITE_HOME
-const { ThunderbirdOAuth, THUNDERBIRD_OAUTH2_CLIENT_ID, TB_AUTHORIZE_URL, TB_TOKEN_URL, TB_FLOW_TIMEOUT_MS, TB_REDIRECT_HOST } = await import('../lib/thunderbird-oauth.js')
+const { MicrosoftBrowserOAuth, MS_AUTHORIZE_URL, MS_TOKEN_URL, MS_FLOW_TIMEOUT_MS, MS_REDIRECT_HOST } = await import('../lib/microsoft-browser-oauth.js')
 const {
   startOAuthLogin, pollOAuthLogin, submitOAuthCallback, cancelOAuthFlow, oauth2StateOf, readTokenStore, writeTokenStore, clearTokenFor,
 } = await import('../lib/oauth2.js')
@@ -30,11 +31,11 @@ test.after(() => {
   rmSync(SUITE_HOME, { recursive: true, force: true })
 })
 
-const TB_ID = '9e5f94bc-e8a4-4e73-b8be-63364c29d753'
+const TEST_CLIENT = 'fixture-owned-outlook-app'
 const CODE = 'synthetic-authorization-code-7f3a'
 const ACCESS = 'synthetic-access-token-c41d'
 const REFRESH = 'synthetic-refresh-token-9b20'
-const cfg = { user: 'owner@contoso.onmicrosoft.com' }
+const cfg = { user: 'owner@contoso.onmicrosoft.com', clientId: TEST_CLIENT }
 const json = (doc, status = 200) => new Response(JSON.stringify(doc), { status, headers: { 'content-type': 'application/json' } })
 const tokenOk = () => json({ access_token: ACCESS, refresh_token: REFRESH, expires_in: 3600, token_type: 'Bearer' })
 
@@ -51,12 +52,13 @@ function isolate(t) {
   return home
 }
 
-/** 模块层：直接 new ThunderbirdOAuth 并注入假的 token 端点、persist 与时钟。 */
-function setup(t, { handler, persist, now } = {}) {
+/** 模块层：直接 new MicrosoftBrowserOAuth 并注入假的 token 端点、persist 与时钟。 */
+function setup(t, { handler, persist, now, verifyMailbox = async () => {} } = {}) {
   isolate(t)
   const calls = []
   const persisted = []
-  const auth = new ThunderbirdOAuth({
+  const auth = new MicrosoftBrowserOAuth({
+    verifyMailbox,
     persist: persist ?? ((name, account, doc) => { persisted.push({ name, cfg: account, doc }); return doc.access_token }),
     proxyFetch: async (url, init, proxy) => {
       const call = { url: String(url), init, proxy, params: new URLSearchParams(init?.body) }
@@ -143,16 +145,15 @@ function pollError(auth, name, account) {
 
 // --- 模块层 ------------------------------------------------------------------
 
-test('授权 URL：参数齐全，默认用 Thunderbird 客户端 ID，回环地址无尾斜杠', async t => {
+test('授权 URL：参数齐全，使用账号登记的客户端 ID，回环地址无尾斜杠', async t => {
   const { auth } = setup(t)
-  assert.equal(THUNDERBIRD_OAUTH2_CLIENT_ID, TB_ID)
   const start = await auth.start('work', cfg)
   assert.equal(start.expiresIn, 600)
   const url = new URL(start.url)
-  assert.equal(url.origin + url.pathname, TB_AUTHORIZE_URL)
+  assert.equal(url.origin + url.pathname, MS_AUTHORIZE_URL)
   const q = url.searchParams
   assert.equal(q.get('response_type'), 'code')
-  assert.equal(q.get('client_id'), TB_ID)
+  assert.equal(q.get('client_id'), TEST_CLIENT)
   const scopes = q.get('scope').split(' ')
   for (const scope of ['offline_access', 'https://outlook.office.com/IMAP.AccessAsUser.All', 'https://outlook.office.com/SMTP.Send']) {
     assert.ok(scopes.includes(scope), '缺少 scope ' + scope)
@@ -161,7 +162,7 @@ test('授权 URL：参数齐全，默认用 Thunderbird 客户端 ID，回环地
   assert.match(q.get('state'), /^[A-Za-z0-9_-]{43}$/)
   assert.equal(q.get('code_challenge_method'), 'S256')
   assert.match(q.get('code_challenge'), /^[A-Za-z0-9_-]{43}$/)
-  assert.equal(TB_REDIRECT_HOST, 'localhost')
+  assert.equal(MS_REDIRECT_HOST, 'localhost')
   assert.match(q.get('redirect_uri'), /^http:\/\/localhost:\d+$/, 'redirect_uri 为 http://localhost:<端口>，不得带尾斜杠')
   assert.ok(Number(new URL(q.get('redirect_uri')).port) > 0)
   assert.equal(auth.flowState('work', cfg), 'pending')
@@ -198,20 +199,20 @@ test('回环回调成功：页面完成、persist 一次、token 请求无密钥
 
   assert.equal(persisted.length, 1)
   assert.equal(persisted[0].name, 'work')
-  assert.deepEqual(persisted[0].cfg, { user: cfg.user, clientId: TB_ID }, 'persist 显式拿到 user 与 clientId，不带代理等其余字段')
+  assert.deepEqual(persisted[0].cfg, { user: cfg.user, clientId: TEST_CLIENT }, 'persist 显式拿到 user 与 clientId，不带代理等其余字段')
   assert.equal(persisted[0].cfg.user, cfg.user)
   assert.equal(persisted[0].doc.access_token, ACCESS)
 
   assert.equal(calls.length, 1)
   const call = calls[0]
-  assert.equal(call.url, TB_TOKEN_URL)
+  assert.equal(call.url, MS_TOKEN_URL)
   assert.equal(call.init.method, 'POST')
   assert.equal(call.init.redirect, 'error')
   assert.deepEqual([...call.params.keys()].sort(), ['client_id', 'code', 'code_verifier', 'grant_type', 'redirect_uri'])
   assert.ok(!call.params.has('client_secret'), '公共客户端不得发送 client_secret')
   assert.equal(call.params.get('grant_type'), 'authorization_code')
   assert.equal(call.params.get('code'), CODE)
-  assert.equal(call.params.get('client_id'), TB_ID)
+  assert.equal(call.params.get('client_id'), TEST_CLIENT)
   assert.equal(call.params.get('redirect_uri'), redirect, 'redirect_uri 必须与授权请求逐字节一致')
 
   assert.deepEqual(auth.poll('work', cfg), { status: 'ok', user: cfg.user })
@@ -279,7 +280,7 @@ test('用户拒绝授权：400 提示拒绝，poll 抛出同一条消息', async
   assert.equal(calls.length, 0)
   assert.equal(persisted.length, 0)
   const error = pollError(auth, 'work', cfg)
-  assert.equal(error.name, 'ThunderbirdOAuthError')
+  assert.equal(error.name, 'MicrosoftBrowserOAuthError')
   assert.equal(error.message, denied.text)
   assert.equal(auth.flowState('work', cfg), 'none')
 })
@@ -338,16 +339,16 @@ test('cancel：端口关闭（ECONNREFUSED），poll 抛错', async t => {
   await assert.rejects(fetch(callback(start)), error => error.cause?.code === 'ECONNREFUSED')
   assert.equal(calls.length, 0)
   const error = pollError(auth, 'work', cfg)
-  assert.match(error.message, /请先开始 Thunderbird 登录/)
+  assert.match(error.message, /请先开始 Outlook 浏览器登录/)
   assert.equal(auth.flowState('work', cfg), 'none')
 })
 
 test('超时：注入时钟推进 10 分钟后 poll 抛超时，flowState 变 none', async t => {
   let clock = 1_000_000
   const { auth } = setup(t, { now: () => clock })
-  assert.equal(TB_FLOW_TIMEOUT_MS, 600_000)
+  assert.equal(MS_FLOW_TIMEOUT_MS, 600_000)
   const start = await auth.start('work', cfg)
-  clock += TB_FLOW_TIMEOUT_MS - 1
+  clock += MS_FLOW_TIMEOUT_MS - 1
   assert.deepEqual(auth.poll('work', cfg), { status: 'pending' })
   clock += 1
   const error = pollError(auth, 'work', cfg)
@@ -361,7 +362,7 @@ test('超时后的回调不会兑换授权码', async t => {
   let clock = 5_000
   const { auth, calls } = setup(t, { now: () => clock })
   const start = await auth.start('work', cfg)
-  clock += TB_FLOW_TIMEOUT_MS
+  clock += MS_FLOW_TIMEOUT_MS
   const late = await hit(callback(start))
   assert.equal(late.status, 409)
   assert.match(late.text, /已使用或已过期/)
@@ -528,7 +529,7 @@ test('终态（成功 / 拒绝 / 兑换失败 / cancel / 超时 / dispose）后 
     denied: async ({ start }) => assert.equal((await hit(callback(start, { code: null, error: 'access_denied' }))).status, 400),
     failed: async ({ start }) => assert.equal((await hit(callback(start))).status, 400),
     cancel: async ({ auth }) => auth.cancel('work'),
-    timeout: async ({ auth, tick }) => { tick(TB_FLOW_TIMEOUT_MS); assert.throws(() => auth.poll('work', cfg), /超时/) },
+    timeout: async ({ auth, tick }) => { tick(MS_FLOW_TIMEOUT_MS); assert.throws(() => auth.poll('work', cfg), /超时/) },
     dispose: async ({ auth }) => auth.dispose(),
   }
   for (const [kind, finish] of Object.entries(finishes)) {
@@ -571,7 +572,8 @@ test('粘贴：http://localhost:端口/?code=… 与 https://localhost/?code=…
 test('回退开关：redirectHost 设为 127.0.0.1 时只监听 IPv4、Host 只认 127.0.0.1', async t => {
   isolate(t)
   const servers = patchServers(t)
-  const auth = new ThunderbirdOAuth({ persist: (_n, _l, doc) => doc.access_token, proxyFetch: async () => tokenOk(), redirectHost: '127.0.0.1' })
+  const auth = new MicrosoftBrowserOAuth({
+    verifyMailbox: async () => {}, persist: (_n, _l, doc) => doc.access_token, proxyFetch: async () => tokenOk(), redirectHost: '127.0.0.1' })
   t.after(() => auth.dispose())
   const start = await auth.start('work', cfg)
   const good = callback(start)
@@ -585,6 +587,7 @@ test('回退开关：redirectHost 设为 127.0.0.1 时只监听 IPv4、Host 只�
 
 /** 替换 globalThis.fetch：只拦截 token 端点，其余（回环回调）走真实 fetch。 */
 function fakeGlobalFetch(t, handler) {
+  mockOutlookMailbox(t)
   const realFetch = globalThis.fetch
   const calls = []
   globalThis.fetch = async (input, init) => {
@@ -603,12 +606,12 @@ test('接线：start → 回环回调 → 令牌落盘 → oauth2StateOf 报 log
   isolate(t)
   const { calls, realFetch } = fakeGlobalFetch(t)
   const name = 'tb-wire'
-  const account = { user: 'Owner@Contoso.com', oauthProvider: 'microsoft', oauthFlow: 'thunderbird', proxy: 'direct' }
+  const account = { user: 'Owner@Contoso.com', oauthProvider: 'microsoft', oauthFlow: 'browser', clientId: TEST_CLIENT, proxy: 'direct' }
   t.after(() => clearTokenFor(name))
   const start = await startOAuthLogin(name, account)
-  assert.equal(start.flow, 'thunderbird')
-  assert.equal(new URL(start.url).searchParams.get('client_id'), TB_ID)
-  assert.deepEqual(oauth2StateOf(name, account.user, undefined, 'microsoft', undefined, 'thunderbird'), { state: 'pending' })
+  assert.equal(start.flow, 'browser')
+  assert.equal(new URL(start.url).searchParams.get('client_id'), TEST_CLIENT)
+  assert.deepEqual(oauth2StateOf(name, account.user, TEST_CLIENT, 'microsoft', undefined, 'browser'), { state: 'pending' })
 
   const response = await realFetch(callback(start))
   const text = await response.text()
@@ -616,44 +619,37 @@ test('接线：start → 回环回调 → 令牌落盘 → oauth2StateOf 报 log
   assert.match(text, /登录完成/)
   assertNoSecrets(text)
   assert.equal(calls.length, 1)
-  assert.equal(calls[0].url, TB_TOKEN_URL)
+  assert.equal(calls[0].url, MS_TOKEN_URL)
   assert.ok(!calls[0].params.has('client_secret'))
 
   assert.equal((await pollOAuthLogin(name, account)).status, 'ok')
   const entry = readTokenStore().accounts[name]
-  assert.equal(entry.clientId, TB_ID)
+  assert.equal(entry.clientId, TEST_CLIENT)
   assert.equal(entry.user, account.user)
   assert.equal(entry.accessToken, ACCESS)
   assert.equal(entry.refreshToken, REFRESH)
   assert.ok(entry.expiresAt > Date.now())
-  assert.deepEqual(oauth2StateOf(name, account.user, undefined, 'microsoft', undefined, 'thunderbird'), { state: 'logged-in', user: account.user })
-  assert.equal(oauth2StateOf(name, 'owner@contoso.com', '', 'microsoft', undefined, 'thunderbird').state, 'logged-in')
+  assert.deepEqual(oauth2StateOf(name, account.user, TEST_CLIENT, 'microsoft', undefined, 'browser'), { state: 'logged-in', user: account.user })
+  assert.equal(oauth2StateOf(name, 'owner@contoso.com', '', 'microsoft', undefined, 'browser').state, 'none')
 })
 
-test('接线：Thunderbird 令牌不能冒充设备码登录（设置页传空 clientId 的路径）', async t => {
-  isolate(t)
-  writeTokenStore({ version: 1, accounts: { tb: { provider: 'microsoft', user: cfg.user, clientId: TB_ID, refreshToken: REFRESH, accessToken: ACCESS, expiresAt: Date.now() + 3_600_000 } } })
-  assert.equal(oauth2StateOf('tb', cfg.user, undefined, 'microsoft', undefined, 'thunderbird').state, 'logged-in')
-  // web.ts 设置页以 cfg.clientId ?? '' 调用；设备码默认应用 ID 与 TB 不同
-  assert.equal(oauth2StateOf('tb', cfg.user, '', 'microsoft', undefined, undefined).state, 'none')
-  assert.equal(oauth2StateOf('tb', cfg.user, OUTLOOK_OAUTH2_CLIENT_ID, 'microsoft', undefined, undefined).state, 'none')
-  // 反过来：设备码应用的令牌也不能当成 Thunderbird 登录
-  writeTokenStore({ version: 1, accounts: { dc: { provider: 'microsoft', user: cfg.user, clientId: OUTLOOK_OAUTH2_CLIENT_ID, refreshToken: REFRESH, accessToken: ACCESS, expiresAt: Date.now() + 3_600_000 } } })
-  assert.equal(oauth2StateOf('dc', cfg.user, undefined, 'microsoft', undefined, 'thunderbird').state, 'none')
-  assert.equal(oauth2StateOf('dc', cfg.user, '', 'microsoft', undefined, 'thunderbird').state, 'none')
-})
-
-test('接线：Thunderbird 令牌在 clientId 为 undefined 的设备码账号上也应报 none', t => {
-  isolate(t)
-  writeTokenStore({ version: 1, accounts: { tb: { provider: 'microsoft', user: cfg.user, clientId: TB_ID, refreshToken: REFRESH, accessToken: ACCESS, expiresAt: Date.now() + 3_600_000 } } })
-  assert.equal(oauth2StateOf('tb', cfg.user, undefined, 'microsoft', undefined, undefined).state, 'none')
+test('browser sign-in needs its own app and a mailbox-verified token', async t => {
+  const {auth, calls} = setup(t)
+  await assert.rejects(auth.start('missing', {user:cfg.user}), /客户端 ID/)
+  assert.equal(calls.length, 0)
+  const entry = { user: cfg.user, clientId: TEST_CLIENT, refreshToken: REFRESH, accessToken: ACCESS, expiresAt: Date.now() + 3600000 }
+  writeTokenStore({ version: 1, accounts: { work: entry } })
+  assert.equal(oauth2StateOf('work', cfg.user, TEST_CLIENT, 'microsoft', undefined, 'browser').state, 'none')
+  writeTokenStore({ version: 1, accounts: { work: { ...entry, mailboxVerified: true } } })
+  assert.equal(oauth2StateOf('work', cfg.user, TEST_CLIENT, 'microsoft', undefined, 'browser').state, 'logged-in')
+  assert.equal(oauth2StateOf('work', cfg.user, '', 'microsoft', undefined, 'device').state, 'none')
 })
 
 test('接线：token 端点报 AADSTS50011 时不落盘，poll 抛映射后的文案', async t => {
   isolate(t)
   const { realFetch } = fakeGlobalFetch(t, () => json({ error: 'invalid_request', error_description: 'AADSTS50011: The redirect URI does not match.', error_codes: [50011] }, 400))
   const name = 'tb-wire-fail'
-  const account = { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'thunderbird', proxy: 'direct' }
+  const account = { user: cfg.user, oauthProvider: 'microsoft', oauthFlow: 'browser', clientId: TEST_CLIENT, proxy: 'direct' }
   t.after(() => clearTokenFor(name))
   const start = await startOAuthLogin(name, account)
   const response = await realFetch(callback(start))
@@ -663,5 +659,18 @@ test('接线：token 端点报 AADSTS50011 时不落盘，poll 抛映射后的�
   assertNoSecrets(text)
   await assert.rejects(pollOAuthLogin(name, account), /AADSTS50011/)
   assert.deepEqual(readTokenStore().accounts, {})
-  assert.equal(oauth2StateOf(name, account.user, undefined, 'microsoft', undefined, 'thunderbird').state, 'none')
+  assert.equal(oauth2StateOf(name, account.user, TEST_CLIENT, 'microsoft', undefined, 'browser').state, 'none')
+})
+
+test('a denied mailbox never becomes logged in and never writes a token', async t => {
+  const {auth,persisted} = setup(t, { verifyMailbox: async (user, token) => {
+    assert.equal(user, cfg.user)
+    assert.equal(token, ACCESS)
+    throw new Error('Mailbox access denied')
+  } })
+  const start = await auth.start('work', cfg)
+  const result = await auth.submitCallback('work', cfg, callback(start).toString())
+  assert.equal(result.ok, false)
+  assert.equal(persisted.length, 0)
+  assert.throws(() => auth.poll('work', cfg), /Mailbox access denied/)
 })

@@ -81,7 +81,14 @@ export function createEmailRuntime(
       const shared = Object.fromEntries(['provider', 'user', 'password', 'apiKey', 'senderName', 'authUser', 'authPassword', 'clientId', 'clientSecret', 'oauthProvider', 'oauthFlow', 'authKind', 'imap', 'smtp', 'inboxFolder', 'saveSent', 'sentFolder']
         .filter(key => (config as any)[key] !== undefined).map(key => [key, (config as any)[key]]))
       const cards = config.accounts && Object.keys(config.accounts).length > 0
-        ? Object.fromEntries(Object.entries(config.accounts).map(([key, account]) => [key, mergeAccountDefaults(shared, account)]))
+        ? Object.fromEntries(Object.entries(config.accounts).map(([key, account]) => {
+            const projected = mergeAccountDefaults(shared, account)
+            // Inherited OAuth settings must stay inherited when the form serializes the projected account.
+            for (const field of ['oauthFlow', 'clientId', 'clientSecret'] as const) {
+              if (!Object.hasOwn(account, field)) delete projected[field]
+            }
+            return [key, projected]
+          }))
         : typeof config.user === 'string' && config.user !== '' ? { default: shared } : {}
       return EmailSettingsSchema({ ...toSettingsBase(config), ...endpointDefaults,
         accountsYaml: config.accountsYaml ?? serializeAccountsYaml(cards, config.defaultAccount),

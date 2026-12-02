@@ -70,7 +70,7 @@ test('email_health: an OAuth2 account with no token reports 需登录 rather tha
   writeTokenStore({ version: 1, accounts: {} })
 
   const ctx = fakeCtx()
-  apply(ctx, { accounts: { work: { provider: 'outlook', user: 'a@outlook.com' } } })
+  apply(ctx, { accounts: { work: { provider: 'outlook', user: 'a@outlook.com', clientId: 'c' } } })
   const health = ctx.tools.defs.find((d) => d.name === 'email_health')
   const loggedOut = await health.execute({})
   assert.equal(loggedOut.ok, true, 'a missing token is not a configuration failure')

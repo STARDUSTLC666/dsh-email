@@ -41,60 +41,14 @@ export declare const OUTLOOK_IMAP_HOST = "outlook.office365.com";
  */
 export declare const OUTLOOK_OAUTH2_CLIENT_ID = "15dcd5aa-00dd-487f-82d7-1d2b2c299e14";
 /**
- * Thunderbird's Google registration, copied verbatim from Mozilla's
- * `mailnews/base/src/OAuth2Providers.sys.mjs` (issuer `accounts.google.com`:
- * clientId, clientSecret, usePKCE true, useExternalBrowser true). It is a
- * Desktop-type ("installed application") client, so its secret is public by
- * design and Google accepts any loopback redirect for it; Thunderbird itself
- * redirects to the bare `http://127.0.0.1:<port>` origin.
- *
- * Only the opt-in `oauthFlow: thunderbird` of a Google account uses it, and
- * only while the account names no `clientId` of its own. The secret never
- * leaves the process except in the token requests to Google: it is not
- * written to the YAML, not reported on a settings card and not logged.
- */
-export declare const THUNDERBIRD_GOOGLE_CLIENT_ID = "406964657835-aq8lmia8j95dhl1a2bvharmfk3t1hgqj.apps.googleusercontent.com";
-export declare const THUNDERBIRD_GOOGLE_CLIENT_SECRET = "kSmqreRr0qwBWJgbf5Y-PjSU";
-/**
- * The Google application one account signs in with. An explicit `clientId`
- * wins (with whatever secret the account names), exactly like the Microsoft
- * Thunderbird mode; without one, `oauthFlow: thunderbird` falls back to
- * Thunderbird's registration and its published secret. Idempotent, so it can
- * be applied to an already resolved account and to raw card values alike.
- */
-export declare function googleOAuthClientOf(cfg: {
-    clientId?: string;
-    clientSecret?: string;
-    oauthFlow?: string;
-}): {
-    clientId: string;
-    clientSecret: string;
-};
-/**
  * How an account proves who it is. `password` covers every existing provider
  * (an app password / 授权码) and is the default, so nothing about them changes.
  */
 export type AuthKind = 'oauth2' | 'password';
-/**
- * Which application an OAuth2 account signs in through — an account-level
- * choice, because the same user often holds both a personal address (where the
- * normal login works) and a school or corporate mailbox whose administrator
- * only lets allow-listed mail clients through. The settings page exposes it as
- * an advanced opt-in switch, meant only for when the normal login is blocked.
- *
- *  - `device` (default): Microsoft — the plugin's own application with the
- *    device-code flow; Google — the browser login with the user's own Desktop
- *    app client.
- *  - `thunderbird`: the browser sign-in Thunderbird itself performs, reusing
- *    Mozilla's registration (`THUNDERBIRD_OAUTH2_CLIENT_ID` for Microsoft,
- *    `THUNDERBIRD_GOOGLE_CLIENT_ID` + secret for Google). Organisations that
- *    admit only approved mail applications often admit Thunderbird.
- *
- * The value only selects how the *first* login is obtained. A stored token is
- * bound to the application id that issued it, so switching this value or the
- * `clientId` invalidates the login on purpose and asks for one more sign-in.
- */
-export type OAuthFlow = 'device' | 'thunderbird';
+/** Outlook supports a device code or a browser login with an explicitly configured desktop app. */
+export type OAuthFlow = 'device' | 'browser';
+/** Preview configurations used a different name for browser login. They still require an explicit app. */
+export declare function accountOAuthFlow(value: unknown): OAuthFlow | undefined;
 export interface ImapConfig {
     host?: string;
     port?: number;
@@ -172,13 +126,7 @@ export interface AccountConfig {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
-    /**
-     * Which browser login an OAuth2 account uses. Left unset, `device`: the
-     * plugin's own application. `thunderbird` switches to the browser sign-in
-     * Thunderbird performs with Mozilla's registration (Microsoft or Google),
-     * which is what an organisation that only admits allow-listed mail clients
-     * may accept. Meant only for when the normal login is blocked.
-     */
+    /** Individual Outlook accounts can inherit this choice or explicitly override it. */
     oauthFlow?: OAuthFlow;
     /**
      * Escape hatch over the derived authentication scheme. Left unset, an account
@@ -334,7 +282,7 @@ export interface ResolvedEmailConfig {
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
-    /** Present only as `thunderbird`; the default device-code login stays implicit. */
+    /** The default Outlook device-code flow stays implicit. */
     oauthFlow?: OAuthFlow;
     imap: ImapConfig & {
         host: string;

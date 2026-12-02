@@ -17,7 +17,8 @@ import {
   resolveEmailSettings,
   serializeAccountsYaml,
   splitMailHost,
-  THUNDERBIRD_GOOGLE_CLIENT_ID,
+  accountOAuthFlow,
+  type OAuthFlow,
   type EmailConfig,
   type EndpointPreset,
   type ProviderPreset,
@@ -31,7 +32,6 @@ import {
   pollOAuthLogin,
   startOAuthLogin,
   submitOAuthCallback,
-  THUNDERBIRD_OAUTH2_CLIENT_ID,
   cancelOAuthFlow,
   type OAuth2State,
 } from './oauth2.js'
@@ -151,10 +151,12 @@ export interface AccountCardData {
   clientId?: string
   oauthProvider?: 'google' | 'microsoft'
   /**
-   * Present only when the account signs in through the Thunderbird browser
-   * login; an absent value is the default device-code flow.
+   * Effective Outlook method, its account-level choice, and the inherited default shown in the editor.
    */
-  oauthFlow?: 'thunderbird'
+  oauthFlow?: OAuthFlow
+  oauthFlowSetting?: OAuthFlow
+  oauthDefaultFlow?: OAuthFlow
+  oauthSharedClientId?: string
   hasClientSecret?: boolean
   /**
    * The application the login falls back to when the account names none: the
@@ -235,8 +237,7 @@ export interface AccountCardInput {
   oauthProvider?: 'google' | 'microsoft'
   /**
    * Sign-in method, three states: undefined = this card says nothing (the
-   * stored oauthFlow key is kept), '' or 'device' = back to the default
-   * device-code login (the key is removed), 'thunderbird' = written.
+   * stored key is kept), an empty string inherits, and an explicit method overrides the global choice.
    */
   oauthFlow?: string
   /**
@@ -327,7 +328,7 @@ function buildAccountCards(
   defaultAccount: string | undefined,
   presets: Record<string, ServerPreset>,
   tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
-  sentDefaults: Pick<EmailConfig, 'saveSent' | 'sentFolder'> = {},
+  defaults: Pick<EmailConfig, 'saveSent' | 'sentFolder' | 'oauthFlow' | 'oauthProvider' | 'clientId' | 'clientSecret' | 'authKind'> = {},
 ): AccountCardData[] {
   const list: AccountCardData[] = []
   for (const [name, value] of Object.entries(raw)) {
@@ -345,25 +346,26 @@ function buildAccountCards(
     // config resolution — a card that disagreed with the pool would offer an
     // OAuth2 login for a mailbox that authenticates with a password.
     const pinned = typeof account.authKind === 'string' ? account.authKind.trim().toLowerCase() : ''
-    const authKind: 'oauth2' | 'password' = pinned === 'oauth2' || pinned === 'password'
-      ? pinned
+    const method = pinned || defaults.authKind
+    const authKind: 'oauth2' | 'password' = method === 'oauth2' || method === 'password'
+      ? method
       : isOAuth2Account(providerName, imap.host) ? 'oauth2' : 'password'
     const user = typeof account.user === 'string' ? account.user : ''
     // A public-client id is not a secret, so unlike the password it is handed
     // back for the editor to prefill: an account that names no application logs
     // in with the built-in one, and the card has to say which that is.
     const clientId = typeof account.clientId === 'string' ? account.clientId.trim() : ''
-    const oauthProvider = account.oauthProvider === 'google' || account.oauthProvider === 'microsoft' ? account.oauthProvider : providerName === 'gmail' || imap.host.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft'
-    // Only `thunderbird` is carried; anything else is the default device-code login.
-    const oauthFlow = String(account.oauthFlow ?? '').trim().toLowerCase() === 'thunderbird' ? 'thunderbird' as const : undefined
-    // Google has no built-in application of its own; only its Thunderbird mode
-    // falls back to one (Thunderbird's Google client id — its secret is never
-    // put on a card).
-    const oauthDefaultClientId = authKind !== 'oauth2' || clientId !== ''
-      ? ''
-      : oauthProvider === 'microsoft'
-        ? (oauthFlow === 'thunderbird' ? THUNDERBIRD_OAUTH2_CLIENT_ID : OUTLOOK_OAUTH2_CLIENT_ID)
-        : (oauthFlow === 'thunderbird' ? THUNDERBIRD_GOOGLE_CLIENT_ID : '')
+    const oauthProvider = account.oauthProvider === 'google' || account.oauthProvider === 'microsoft' ? account.oauthProvider
+      : defaults.oauthProvider ?? (providerName === 'gmail' || imap.host.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
+    const outlook = authKind === 'oauth2' && oauthProvider === 'microsoft'
+    const oauthFlowSetting = accountOAuthFlow(account.oauthFlow)
+    const defaultFlow = accountOAuthFlow(defaults.oauthFlow) ?? 'device'
+    const oauthFlow = outlook ? oauthFlowSetting ?? defaultFlow : undefined
+    const sharedClientId = defaults.clientId?.trim() ?? ''
+    const effectiveClient = typeof account.clientId === 'string' ? clientId : sharedClientId
+    const secret = typeof account.clientSecret === 'string' ? account.clientSecret :
+      (effectiveClient === sharedClientId ? defaults.clientSecret : undefined)
+    const oauthDefaultClientId = outlook && !effectiveClient && oauthFlow === 'device' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
     // The display name and the login user are not secrets, so — like clientId —
     // the card hands them back for the editor to prefill. A separate login
     // password is a secret and only ever reported as a boolean.
@@ -371,9 +373,9 @@ function buildAccountCards(
     const authUser = typeof account.authUser === 'string' ? account.authUser.trim() : ''
     // These options can be shared above an accountsYaml document. Reflect the
     // effective value without rewriting that document merely to display cards.
-    const saveSent = account.saveSent ?? sentDefaults.saveSent
-    const sentFolder = account.sentFolder ?? sentDefaults.sentFolder
-    const oauth = authKind === 'oauth2' ? tokens(name, user,clientId,oauthProvider,typeof account.clientSecret==='string'?account.clientSecret:undefined,oauthFlow) : { state: 'none' as OAuth2State }
+    const saveSent = account.saveSent ?? defaults.saveSent
+    const sentFolder = account.sentFolder ?? defaults.sentFolder
+    const oauth = authKind === 'oauth2' ? tokens(name, user,effectiveClient,oauthProvider,secret,oauthFlow) : { state: 'none' as OAuth2State }
     list.push({
       proxyMode: account.proxy === 'direct' ? 'direct' : typeof account.proxy === 'string' && account.proxy.trim() !== '' ? 'custom' : 'inherit',
       hasProxy: typeof account.proxy === 'string' && account.proxy.trim() !== '' && account.proxy !== 'direct',
@@ -386,7 +388,8 @@ function buildAccountCards(
       hasPassword: typeof account.password === 'string' && account.password !== '' || typeof account.apiKey === 'string' && account.apiKey !== '',
       authKind,
       oauthProvider,
-      ...(oauthFlow !== undefined ? { oauthFlow } : {}),
+      ...(oauthFlow ? { oauthFlow, oauthDefaultFlow: defaultFlow, ...(oauthFlowSetting ? { oauthFlowSetting } : {}) } : {}),
+      ...(authKind === 'oauth2' && sharedClientId && typeof account.clientId !== 'string' ? { oauthSharedClientId: sharedClientId } : {}),
       hasClientSecret: typeof account.clientSecret === 'string' && account.clientSecret !== '',
       ...(pinned === 'oauth2' || pinned === 'password' ? { authKindDeclared: pinned } : {}),
       ...(clientId !== '' ? { clientId } : {}),
@@ -503,7 +506,7 @@ function readAccountsDraft(
   presets: Record<string, ServerPreset>,
   rowDefault?: string,
   tokens: (name: string, user: string,clientId?:string,provider?:'google'|'microsoft',secret?:string,flow?:string) => { state: OAuth2State; user?: string } = () => ({ state: 'none' }),
-  sentDefaults: Pick<EmailConfig, 'saveSent' | 'sentFolder'> = {},
+  defaults: Pick<EmailConfig, 'saveSent' | 'sentFolder' | 'oauthFlow' | 'oauthProvider' | 'clientId' | 'clientSecret' | 'authKind'> = {},
 ): AccountsDraft {
   if (isBlankAccountsText(text)) {
     const { defaultAccount, error } = adjudicateAccounts({}, undefined, rowDefault)
@@ -523,7 +526,7 @@ function readAccountsDraft(
   const verdict = adjudicateAccounts(raw, yamlDefault, rowDefault)
   return {
     ...(verdict.defaultAccount !== undefined ? { defaultAccount: verdict.defaultAccount } : {}),
-    list: buildAccountCards(raw, verdict.defaultAccount, presets, tokens, sentDefaults),
+    list: buildAccountCards(raw, verdict.defaultAccount, presets, tokens, defaults),
     ...(verdict.error !== undefined ? { error: verdict.error } : {}),
   }
 }
@@ -732,11 +735,11 @@ function normalizeCardForYaml(
     const authKind = String(card.authKind).trim().toLowerCase()
     if (authKind !== '') out.authKind = authKind
   }
-  // `device` is the default and is never written; only `thunderbird` is kept.
+  // An explicit device choice can override a global browser default.
   if (card.oauthFlow !== undefined) {
     const flow = String(card.oauthFlow).trim().toLowerCase()
-    if (flow !== '' && flow !== 'device' && flow !== 'thunderbird') throw new Error('登录方式只能是 device 或 thunderbird')
-    if (flow === 'thunderbird') out.oauthFlow = flow
+    if (flow !== '' && flow !== 'device' && flow !== 'browser') throw new Error('登录方式只能是 device 或 browser')
+    if (flow === 'device' || flow === 'browser') out.oauthFlow = flow
   }
   if (card.inboxFolder !== undefined) out.inboxFolder = card.inboxFolder
   if (card.saveSent !== undefined) {
@@ -981,8 +984,8 @@ function serializeAccountsDraft(
     // Three states again: '' and `device` both take the key off (the default).
     if (card.oauthFlow !== undefined) {
       const flow = String(card.oauthFlow).trim().toLowerCase()
-      if (flow !== '' && flow !== 'device' && flow !== 'thunderbird') throw new Error('登录方式只能是 device 或 thunderbird')
-      writeField(account, 'oauthFlow', flow === 'thunderbird' ? 'thunderbird' : '')
+      if (flow !== '' && flow !== 'device' && flow !== 'browser') throw new Error('登录方式只能是 device 或 browser')
+      writeField(account, 'oauthFlow', flow)
     }
     writeField(account, 'inboxFolder', card.inboxFolder)
     if (card.saveSent !== undefined) {
@@ -1433,7 +1436,7 @@ export class EmailSettingsBackend {
       const lower = raw.toLowerCase()
       if (lower.includes('command failed') || lower.includes('authentication') || lower.includes('login')) {
         throw new Error(cfg.authKind === 'oauth2'
-          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成' + (cfg.oauthFlow === 'thunderbird' ? 'Thunderbird 兼容模式登录' : cfg.oauthProvider === 'google' ? 'Google 登录' : '设备码登录') + '（' + raw + '）'
+          ? targetDescription + '（OAuth2）：邮箱登录失败：请在设置页重新完成' + (cfg.oauthFlow === 'browser' ? 'Outlook 浏览器登录' : cfg.oauthProvider === 'google' ? 'Google 登录' : '设备码登录') + '（' + raw + '）'
           : targetDescription + '：邮箱登录失败：请检查邮箱地址与授权码（' + raw + '）')
       }
       throw new Error(targetDescription + '：' + raw)
@@ -1482,7 +1485,7 @@ export class EmailSettingsBackend {
 
   /**
    * Start (or report) the login of one OAuth2 account: the Microsoft device
-   * code, the Thunderbird-compatible Microsoft browser login or the Google
+   * code, the registered Microsoft browser login or the Google
    * browser login, whichever the account is configured for (`flow`).
    *
    * An account that already holds a token answers `already` — the card shows
@@ -1537,10 +1540,10 @@ export class EmailSettingsBackend {
   }
 
   /**
-   * Finish a browser login (Thunderbird-compatible or Google) from a callback
+   * Finish a browser login (Microsoft or Google) from a callback
    * address the user pasted back. The settings page offers this when the
    * browser runs on another machine, where the loopback redirect (`localhost`
-   * for Thunderbird, `127.0.0.1` for Google) cannot reach this process.
+   * for Microsoft, `127.0.0.1` for Google) cannot reach this process.
    * `retryable` marks an input problem (wrong address, wrong state, no code):
    * the login is still waiting and the page keeps it.
    */
@@ -1686,6 +1689,7 @@ export class EmailSettingsBackend {
           : customPresetsOf((this.scope.get() as EmailSettingsValue).serverPresets).custom
         const stored = this.effectiveStored()
         const draft = readAccountsDraft(text, presets, this.currentConfig.defaultAccount, tokenLookup(), {
+          ...stored,
           saveSent: body.value?.saveSent ?? stored.saveSent,
           sentFolder: body.value?.sentFolder ?? stored.sentFolder,
         })

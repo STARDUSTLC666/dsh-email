@@ -1,16 +1,9 @@
 import { type OAuthFlow, type ResolvedEmailConfig } from './config.js';
-import { THUNDERBIRD_OAUTH2_CLIENT_ID } from './thunderbird-oauth.js';
+export { OAUTH2_SCOPES, OAUTH2_SCOPE_TEXT } from './microsoft-mailbox.js';
 /** The authority that serves both endpoints. `common` accepts any work/school/personal tenant. */
 export declare const OAUTH2_TENANT = "common";
 export declare const DEVICE_CODE_URL: string;
 export declare const TOKEN_URL: string;
-/**
- * The delegated permissions the plugin needs: offline_access (a refresh token),
- * IMAP.AccessAsUser.All and SMTP.Send. All three must be granted on the app
- * registration, otherwise the token request answers AADSTS65001.
- */
-export declare const OAUTH2_SCOPES: string[];
-export declare const OAUTH2_SCOPE_TEXT: string;
 /** Reuse an access token only while this much of its life is left. */
 export declare const ACCESS_TOKEN_MARGIN_MS: number;
 /** Every request to the authority is bounded: a hung login must not hang a mail tool. */
@@ -29,6 +22,7 @@ export declare function oauth2TokenFile(): string;
 export interface OAuth2TokenEntry {
     /** Absent on legacy Microsoft records. Never mix issuers. */
     provider?: 'google' | 'microsoft';
+    mailboxVerified?: true;
     /** The mailbox address the token was issued for. */
     user: string;
     clientId: string;
@@ -43,8 +37,7 @@ export interface OAuth2TokenStore {
 }
 /** The part of a resolved account this module needs. */
 export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>;
-export { THUNDERBIRD_OAUTH2_CLIENT_ID };
-export declare const disposeOAuthFlows: () => void;
+export declare function disposeOAuthFlows(): void;
 export declare function cancelOAuthFlow(name: string): void;
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */
 export declare class OAuth2Error extends Error {
@@ -116,13 +109,8 @@ export type OAuth2PollResult = {
  * the browser; on success the token is persisted before this returns.
  */
 export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy'>): Promise<OAuth2PollResult>;
-/**
- * How one account signs in: which of the three logins the settings page drives.
- * A Google account in Thunderbird mode is still the `google` login: it only
- * swaps the application (see `googleOAuthClientOf`), and the loopback flow is
- * bound to that application, so toggling the mode mid-login voids it.
- */
-export type OAuthLoginFlow = 'device' | 'thunderbird' | 'google';
+/** Choose the provider and authorization method from the effective account settings. */
+export type OAuthLoginFlow = 'device' | 'browser' | 'google';
 export declare function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow;
 export interface OAuthLoginStart {
     flow: OAuthLoginFlow;

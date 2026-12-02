@@ -1,3 +1,4 @@
+import { mockOutlookMailbox } from './outlook-mailbox-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
@@ -1725,6 +1726,7 @@ test('oauthLogin/oauthPoll: an unknown, missing or non-OAuth account is refused 
 })
 
 test('oauthPoll: pending / ok / failure follow the frozen contract', async t => {
+  mockOutlookMailbox(t)
   clearTokens()
   // The two endpoints answer differently: the device-code call must keep
   // succeeding while the token call reports the poll's own state.
@@ -2080,8 +2082,8 @@ test('the settings editor names the application an empty clientId falls back to'
   assert.match(source, /card\.oauthDefaultClientId/, 'the built-in id comes from the card')
   // One entry per supported UI locale: zh, en, es, fr, de, ja, pt, ru.
   assert.equal((source.match(/"oauth\.clientIdBuiltIn":/g) ?? []).length, 8, 'every supported locale states which app is used')
-  assert.match(source, /builtInClientId !== "" \? builtInClientId/, 'the field previews the app in effect')
-  assert.match(source, /builtInClientId === ""(?: && !googleThunderbirdApp)?\s*\n\s*\? h\("div", \{ className: "dshe-alert warn" \}/,
+  assert.match(source, /builtInClientId \|\| t\("oauth.clientIdPlaceholder"\)/, 'the field previews the app in effect')
+  assert.match(source, /needsClient\s*\n\s*\? h\("div", \{ className: "dshe-alert warn" \}/,
     'the「no application」warning is only for builds without a built-in app')
 })
 

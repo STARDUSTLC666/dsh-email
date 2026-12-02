@@ -1,5 +1,5 @@
 import { type EmailSettingsValue } from './settings.js';
-import { type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
+import { type OAuthFlow, type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
 import { type OAuth2State } from './oauth2.js';
 import { type AutodiscoverDependencies, type AutodiscoverResult } from './autodiscover.js';
 import type { EmailWatchResult } from './types.js';
@@ -51,10 +51,12 @@ export interface AccountCardData {
     clientId?: string;
     oauthProvider?: 'google' | 'microsoft';
     /**
-     * Present only when the account signs in through the Thunderbird browser
-     * login; an absent value is the default device-code flow.
+     * Effective Outlook method, its account-level choice, and the inherited default shown in the editor.
      */
-    oauthFlow?: 'thunderbird';
+    oauthFlow?: OAuthFlow;
+    oauthFlowSetting?: OAuthFlow;
+    oauthDefaultFlow?: OAuthFlow;
+    oauthSharedClientId?: string;
     hasClientSecret?: boolean;
     /**
      * The application the login falls back to when the account names none: the
@@ -128,8 +130,7 @@ export interface AccountCardInput {
     oauthProvider?: 'google' | 'microsoft';
     /**
      * Sign-in method, three states: undefined = this card says nothing (the
-     * stored oauthFlow key is kept), '' or 'device' = back to the default
-     * device-code login (the key is removed), 'thunderbird' = written.
+     * stored key is kept), an empty string inherits, and an explicit method overrides the global choice.
      */
     oauthFlow?: string;
     /**
@@ -347,7 +348,7 @@ export declare class EmailSettingsBackend {
     private oauthCurrent;
     /**
      * Start (or report) the login of one OAuth2 account: the Microsoft device
-     * code, the Thunderbird-compatible Microsoft browser login or the Google
+     * code, the registered Microsoft browser login or the Google
      * browser login, whichever the account is configured for (`flow`).
      *
      * An account that already holds a token answers `already` — the card shows
@@ -367,10 +368,10 @@ export declare class EmailSettingsBackend {
      */
     oauthPoll(name: unknown): Promise<Record<string, unknown>>;
     /**
-     * Finish a browser login (Thunderbird-compatible or Google) from a callback
+     * Finish a browser login (Microsoft or Google) from a callback
      * address the user pasted back. The settings page offers this when the
      * browser runs on another machine, where the loopback redirect (`localhost`
-     * for Thunderbird, `127.0.0.1` for Google) cannot reach this process.
+     * for Microsoft, `127.0.0.1` for Google) cannot reach this process.
      * `retryable` marks an input problem (wrong address, wrong state, no code):
      * the login is still waiting and the page keeps it.
      */

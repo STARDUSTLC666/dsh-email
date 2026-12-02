@@ -85,7 +85,6 @@ export {
   ACCESS_TOKEN_MARGIN_MS, classifyOAuthFailure, clearTokenFor, clientIdOf, DEVICE_CODE_URL, getFreshAccessToken,
   mapAadstsMessage, NO_CLIENT_ID_MESSAGE, NOT_LOGGED_IN_MESSAGE, oauth2StateOf, oauth2TokenFile, OAUTH2_SCOPES,
   OAuth2Error, pollDeviceFlow, readTokenStore, startDeviceFlow,
-  THUNDERBIRD_OAUTH2_CLIENT_ID,
   TOKEN_URL, writeTokenStore,
 } from './oauth2.js'
 export type { DeviceFlowStart, OAuth2PollResult, OAuth2State, OAuth2TokenEntry, OAuth2TokenStore } from './oauth2.js'

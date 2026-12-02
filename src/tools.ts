@@ -323,18 +323,16 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
               // The address is passed along so a token belonging to a different
               // mailbox is not reported as a working login. `clientId` stays
               // undefined when unset so an account that names no application is
-              // not pinned to one; `oauthFlow` is what keeps the Thunderbird
-              // login from accepting a device-code token and vice versa (for a
-              // Google account it selects Thunderbird's Google application).
-              const state = oauth2StateOf(accountName, account.user, account.clientId, account.oauthProvider, account.clientSecret, account.oauthFlow)
+              // use the effective application and sign-in method from the account.
+              const state = oauth2StateOf(accountName, account.user, account.clientId ?? '', account.oauthProvider, account.clientSecret, account.oauthFlow)
               const loggedIn = state.state === 'logged-in'
               checks.push({
                 name: '账号 ' + accountName,
                 ok: true,
                 detail: loggedIn
                   ? base + ' / OAuth2 已登录' + (state.user !== undefined ? '（' + state.user + '）' : '')
-                  : base + ' / OAuth2 ' + (account.oauthFlow === 'thunderbird'
-                    ? '尚未登录：请先在设置页用浏览器完成 Thunderbird 兼容模式登录'
+                  : base + ' / OAuth2 ' + (account.oauthFlow === 'browser'
+                    ? '尚未登录：请先在设置页用浏览器完成 Outlook 登录'
                     : account.oauthProvider === 'google' ? '尚未登录：请先在设置页完成 Google 登录' : NOT_LOGGED_IN_MESSAGE),
               })
               continue
