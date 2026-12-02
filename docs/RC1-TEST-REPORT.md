@@ -85,13 +85,14 @@ expected: { ok: true, status: 'ok', flow: 'browser', user: 'w@outlook.com' }
 
 `test/loopback-oauth.test.mjs:455` 与 `:509` 在**未改动的 upstream/main 基线**上以同样方式失败（`授权码已过期或已被使用，请重新登录`）。属上游 OAuth 回环时序问题，与 DSH 版本无关；本分支未擅自改动上游业务代码与用例。
 
-## 10. 最终复验轮次（1.1.0 兼容构建，127.0.0.1:58402）
+## 10. 最终复验轮次（交付 tarball，127.0.0.1:58420）
 
-评审修复提交（`778c388`）落地后重新打包、重装、重启，并再做一轮完整实机复验：
+评审修复提交（`778c388`、验收记录提交 `cca6471`）落地后重新打包、重装、重启，并再做一轮完整实机复验；本节记录的是**交付给用户的那个 tarball**（`_work/delivery/dsh-email-1.1.0.tgz`）的实测结果：
 
 | 检查 | 结果 |
 | --- | --- |
-| 安装 | `dsh plugin --profile rc1mail remove dsh-email` → `add file:…/dsh-email-1.1.0.tgz` → **安装成功，闸门无告警**；`compatibility.json` = `{}`（无任何版本豁免） |
+| 安装 | `dsh plugin --profile rc1mail remove dsh-email` → `add file:…/dsh-email-1.1.0.tgz` → **安装成功，闸门无告警**；`compatibility.json` = `{}`（无任何版本豁免）；`dsh plugin list` 显示 `dsh-email@1.1.0` |
+| 离线测试 | `node --test --test-concurrency=2 --test-reporter=tap "test/*.test.mjs"` → **tests 839 / pass 837 / fail 2**（失败仍是第 9 节那两条上游 OAuth 用例） |
 | 应用页 | 带认证 cookie `GET /` → `200`，页面长度 40307，模块清单含 `dsh-email/client` |
 | `GET /api/dsh-email/whale` | `200 image/png` |
 | `GET /api/dsh-email/settings`（头 `x-dsh-email-settings: 1`） | `200`，`uiLocale = 'zh'`（此前的持久化值仍在） |
