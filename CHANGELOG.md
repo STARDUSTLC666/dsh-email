@@ -1,5 +1,10 @@
 # 更新记录
 
+## 未发布 Unreleased
+
+- 最低 Harness 版本声明放宽到 `>=0.2.2-rc.1`：rc.1 与 rc.3 之间本插件用到的宿主 API 没有破坏性变化，rc.3 新增的 UI 原语本就是可选加载并自带兜底。运行时代码、业务逻辑、配置结构与交互均未改动。
+- Relax the minimum Harness declaration to `>=0.2.2-rc.1`: no host API used by this plugin changed in a breaking way between rc.1 and rc.3, and the rc.3 UI primitives were already optional with bundled fallbacks. Runtime code, business logic, configuration structure and interactions are unchanged.
+
 ## 1.1.0 (2026-12-02)
 
 - Outlook 新增使用自有桌面应用的浏览器登录。每个账号可继承全局登录方式，或明确选用设备码或浏览器。

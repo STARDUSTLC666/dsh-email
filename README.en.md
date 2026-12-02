@@ -88,7 +88,7 @@ Open **Plugins** in the DSH desktop app and install `dsh-email`, or use the CLI:
 dsh plugin --profile desktop add dsh-email
 ```
 
-For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH `>=0.2.2-rc.3`.
+For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH `>=0.2.2-rc.1`.
 
 ## Start using it
 

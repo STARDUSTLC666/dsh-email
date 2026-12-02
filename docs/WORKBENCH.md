@@ -34,9 +34,9 @@ Choose one archiving method. Message-ID checks skip existing copies, but delayed
 
 ## 源码 / Source
 
-编辑 templates 下的工作台源码与 CSS Modules，运行 pnpm run build，并随源码提交生成的 lib/client.js。按钮、菜单与弹窗来自 DSH 0.2.2-rc.3 起提供的 ui-primitives。
+编辑 templates 下的工作台源码与 CSS Modules，运行 pnpm run build，并随源码提交生成的 lib/client.js。按钮、菜单与弹窗优先使用 DSH 0.2.2-rc.3 起提供的 ui-primitives；宿主未提供时插件自动回落到自带实现，因此 rc.1 也能完整使用。
 
-Edit the workbench sources and CSS Modules in templates, run pnpm run build, and commit the generated lib/client.js with the sources. Buttons, menus and dialogs use the ui-primitives provided by DSH 0.2.2-rc.3 and later.
+Edit the workbench sources and CSS Modules in templates, run pnpm run build, and commit the generated lib/client.js with the sources. Buttons, menus and dialogs prefer the ui-primitives provided by DSH 0.2.2-rc.3 and later, and fall back to the bundled implementation when the host does not provide them, so rc.1 works as well.
 
 ## 验收范围 / Validation boundary
 
