@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.1.2 (2026-12-04)
+
+- Outlook 登录方式移到账户登录区，无需展开高级设置即可选择继承全局、设备码或浏览器登录。新增选择提示及 Exchange 邮箱连接帮助。不改认证流程。
+- Move the Outlook sign-in method next to the sign-in button. Choose the global setting, device code, or browser sign-in without opening Advanced settings. Add guidance for choosing a method and connecting Exchange mailboxes. Authentication behavior is unchanged.
+
 ## 1.1.1 (2026-12-02)
 
 - 最低 Harness 版本声明放宽到 `>=0.2.2-rc.1`：`0.2.2-rc.1` 与 `0.2.2-rc.3` 之间本插件用到的宿主 API 没有破坏性变化，`0.2.2-rc.3` 新增的 UI 原语本就是可选加载并自带兜底。运行时代码、业务逻辑、配置结构与交互均未改动。

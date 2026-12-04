@@ -5377,6 +5377,31 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         fieldInput("text", draft.senderName, (v) => patchDraft(name, { senderName: v }), t("card.senderNamePlaceholder")),
                                         h("div", { className: "dshe-hint" }, t("card.senderNameHint")),
                                     ]),
+                                    oauthCard && draft.provider !== "gmail" && draft.oauthProvider !== "google" && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
+                                        h("label", null, dt("Outlook 登录方式", "Outlook sign-in method")),
+                                        h(W.SettingsChoice, null, h("select", {
+                                            "aria-label": dt("Outlook 登录方式", "Outlook sign-in method"),
+                                            value: draft.oauthFlow || "", disabled: busy !== "" || oauthBusy,
+                                            onChange: e => patchDraft(name, { oauthFlow: e.target.value, oauthFlowDirty: true }),
+                                        }, [
+                                            h("option", { value: "" }, draft.oauthDefaultFlow === "browser"
+                                                ? dt("继承全局（浏览器登录）", "Use global setting (browser)")
+                                                : dt("继承全局（设备码登录）", "Use global setting (device code)")),
+                                            h("option", { value: "device" }, dt("设备码登录", "Device code")),
+                                            h("option", { value: "browser" }, dt("浏览器登录", "Browser sign-in")),
+                                        ])),
+                                        h("p", { className: "dshe-hint" }, dt(
+                                            "不确定就保留全局设置。没有可用的应用 ID，可试设备码；如果你或管理员已配置应用 ID，可选浏览器登录。",
+                                            "Not sure? Keep the global setting. If you don’t have an app ID, try device code. If you or your administrator set up an app ID, you can use browser sign-in."
+                                        )),
+                                        draft.provider === "outlook" && h("details", { className: "dshe-details" }, [
+                                            h("summary", null, dt("公司 Exchange 邮箱怎么连？", "How do I connect a work Exchange mailbox?")),
+                                            h("p", { className: "dshe-hint" }, dt(
+                                                "Microsoft 365（Exchange Online）选 Outlook；如果组织限制收发邮件，请让管理员确认 IMAP 和 SMTP AUTH 权限。公司自己部署的 Exchange，先请管理员确认能用 IMAP/SMTP 及其服务器信息，再选「自定义服务器」。仅提供 EWS 或 MAPI 的服务器暂不支持。",
+                                                "Choose Outlook for Microsoft 365 (Exchange Online). If your organization restricts mail access, ask your administrator to check IMAP and SMTP AUTH permissions. For on-premises Exchange, ask your administrator for working IMAP/SMTP settings, then choose Custom server. EWS-only and MAPI-only servers are not supported."
+                                            )),
+                                        ]),
+                                    ]),
                                     // OAuth2 的服务商没有密码可填：登录面板占满整行。
                                     oauthCard && h(OauthLoginPanel, {
                                         draft: draft,
@@ -5392,19 +5417,14 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onSubmitCallback: (text) => submitOauthCallback(name, text),
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),
-                                    // Row 4 (折叠高级区)：收信协议、代理、发信别名、收件文件夹，以及 OAuth 卡片的
-                                    // Expand for an explicit account login method.
+                                    // Row 4 (折叠高级区)：收信协议、代理、发信别名与收件文件夹。
                                     !draft.provider?.startsWith("agentmail") && (() => {
-                                        const googleCard = draft.provider === 'gmail' || draft.oauthProvider === 'google';
-                                        // 值取 view.oauthFlow：未保存时草稿优先（oauthFlowDirty），否则快照为准。
-                                        const outlookCard = oauthCard && !googleCard;
                                         const hasAdv = draft.receiveProtocol === "pop3"
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
                                             || Boolean(draft.authUser)
                                             || view.hasAuthPassword
                                             || draft.saveSent
-                                            || (draft.inboxFolder && draft.inboxFolder !== "INBOX")
-                                            || (outlookCard && draft.oauthFlow);
+                                            || Boolean(draft.inboxFolder && draft.inboxFolder !== "INBOX");
                                         const isAdvOpen = Object.prototype.hasOwnProperty.call(advOpen, id) ? advOpen[id] : hasAdv;
                                         return h("details", {
                                             className: "dshe-details dshe-advanced-box",
@@ -5416,20 +5436,6 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         }, [
                                             h("summary", null, dt("高级设置（收信协议、代理、发信别名与收件文件夹）", "Advanced settings (protocol, proxy, login alias & folder)")),
                                             h("div", { className: "dshe-grid" }, [
-                                                outlookCard && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
-                                                    h("label", null, dt("Outlook 登录方式", "Outlook sign-in method")),
-                                                    h(W.SettingsChoice, null, h("select", {
-                                                        "aria-label": dt("Outlook 登录方式", "Outlook sign-in method"),
-                                                        value: draft.oauthFlow || "", disabled: busy !== "" || oauthBusy,
-                                                        onChange: e => patchDraft(name, { oauthFlow: e.target.value, oauthFlowDirty: true }),
-                                                    }, [
-                                                        h("option", { value: "" }, draft.oauthDefaultFlow === "browser"
-                                                            ? dt("继承全局（浏览器登录）", "Use global setting (browser)")
-                                                            : dt("继承全局（设备码登录）", "Use global setting (device code)")),
-                                                        h("option", { value: "device" }, dt("设备码登录", "Device code")),
-                                                        h("option", { value: "browser" }, dt("浏览器登录", "Browser sign-in")),
-                                                    ])),
-                                                ]),
                                                 h('div', {className:'dshe-field'}, [
                                                     h('label', null, dt('收信协议','Incoming protocol')),
                                                     h(W.SettingsChoice, null, h('select', {'aria-label':dt('收信协议','Incoming protocol'),value:draft.receiveProtocol || 'imap',disabled:busy !== '',onChange:e=>patchDraft(name,{receiveProtocol:e.target.value,inboxFolder:'INBOX',pop3:draft.pop3 || {host:'',port:995,secure:true}})},[
