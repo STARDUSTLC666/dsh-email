@@ -22,6 +22,9 @@ export declare class MicrosoftBrowserOAuthError extends Error {
     constructor(message: string);
 }
 interface Dependencies {
+    authorizeEndpoint?: string;
+    tokenEndpoint?: string;
+    scopeText?: string;
     verifyMailbox?: typeof verifyMicrosoftMailbox;
     /** Persist the token response; throws a user-facing message on failure. */
     persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string;
