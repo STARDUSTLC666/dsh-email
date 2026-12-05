@@ -89,3 +89,18 @@ test('synthetic PKCE login verifies the mailbox and never shares tokens between 
     await rm(folder, { force: true, recursive: true })
   }
 })
+
+test('Graph is routed separately from Outlook and defaults to read-only', async () => {
+  const { resolveEmailSettings } = await import('../lib/config.js')
+  const { EmailService } = await import('../lib/mail-service.js')
+  const demo = { provider: 'exchange-graph', user: 'preview@example.invalid', clientId: '00000000-0000-0000-0000-000000000001', password: 'discard-me' }
+  const settings = resolveEmailSettings({ defaultAccount: 'demo', accounts: { demo, legacy: { provider: 'outlook', user: 'old@example.invalid' } } })
+  assert.equal(settings.accounts.get('demo').password, '')
+  assert.equal(settings.accounts.get('demo').graphWrite, false)
+  assert.equal(settings.accounts.get('legacy').imap.host, 'outlook.office365.com')
+  const service = new EmailService(settings)
+  try {
+    await assert.rejects(() => service.send('demo', 'test@example.invalid', 'test', 'body', '', []), /read-only/)
+    await assert.rejects(() => service.watchApi('demo', 'INBOX', 5, 'test'), /not available/)
+  } finally { service.dispose() }
+})

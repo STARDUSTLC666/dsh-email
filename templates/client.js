@@ -205,7 +205,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          * reload 才会说它是不是 oauth2，本地按名字先切成登录区，免得先让用户看到一个
          * 密码框、存完再变成登录按钮。
          */
-        const OAUTH2_PROVIDERS = ["outlook"];
+        const OAUTH2_PROVIDERS = ["outlook", "exchange-graph"];
         /** 兜底轮询间隔：后端没给 interval 时按 5 秒问一次。 */
         const OAUTH_POLL_FALLBACK_MS = 5000;
         /** 后端返回的 expires_in 缺省是秒；缺省值取 15 分钟（和设备的码同寿）。 */
@@ -3826,6 +3826,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 hasAuthPassword: card.hasAuthPassword === true,
                 senderName: card.senderName === undefined || card.senderName === null ? "" : String(card.senderName),
                 authUser: card.authUser === undefined || card.authUser === null ? "" : String(card.authUser),
+                graphWrite: card.graphWrite === true,
                 clientId: card.clientId === undefined || card.clientId === null ? "" : String(card.clientId),
                 clientSecret: "", hasClientSecret: card.hasClientSecret === true,
                 oauthProvider: card.oauthProvider || (card.provider === 'gmail' ? 'google' : 'microsoft'),
@@ -3867,6 +3868,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          */
         function providerOptions(presets) {
             const out = PROVIDERS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
+            out.push({ value: "exchange-graph", label: dt("Microsoft 365 (Graph preview)", "Microsoft 365 (Graph preview)") });
             out.push({ value: "agentmail", label: "AgentMail (US API)" }, { value: "agentmail-eu", label: "AgentMail (EU API)" });
             // 内网/自建服务器没有预设名可用：选中它以后端点在卡片里直接填，
             // 账号的 imap/smtp 段就是端点的存放处。
@@ -3928,6 +3930,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 authKind: undefined,
                 authKindSetting: '',
                 oauthProvider: next === 'gmail' ? 'google' : 'microsoft',
+                graphWrite: false,
                 clientId: '', clientSecret: '', hasClientSecret: false,
                 oauthState: "none",
                 oauthUser: "",
@@ -3955,6 +3958,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 sentFolder: draft.sentFolder || '',
             };
             const endpoint = value => ({host:String(value?.host || '').trim(),...(String(value?.port ?? '') !== '' ? {port:Number(value.port)} : {}),secure:value?.secure !== false});
+            if (draft.provider === 'exchange-graph') input.graphWrite = draft.graphWrite === true;
             if (draft.receiveProtocol !== undefined) input.receiveProtocol = draft.receiveProtocol;
             if (draft.receiveProtocol === 'pop3') {
                 input.pop3 = endpoint(draft.pop3);
@@ -4328,7 +4332,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 defaultClientId: sameProvider && typeof live.oauthDefaultClientId === "string"
                     ? live.oauthDefaultClientId : String(draft.defaultClientId || ""),
                 sharedClientId: sameProvider ? live.oauthSharedClientId || "" : draft.sharedClientId || "",
-                oauthFlow: draft.oauthFlowDirty || !sameProvider
+                oauthFlow: draft.provider === "exchange-graph" ? "browser" : draft.oauthFlowDirty || !sameProvider
                     ? draft.oauthFlow || (sameProvider && live.oauthDefaultFlow) || draft.oauthDefaultFlow || "device"
                     : live.oauthFlow || "device",
             };
@@ -5403,6 +5407,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         ]),
                                     ]),
                                     // OAuth2 的服务商没有密码可填：登录面板占满整行。
+                                    draft.provider === "exchange-graph" && h("label", { className: "dshe-hint" }, [
+                                        h("input", { type: "checkbox", checked: draft.graphWrite === true, disabled: busy !== "" || oauthBusy,
+                                            onChange: (e) => patchDraft(name, { graphWrite: e.target.checked }) }),
+                                        dt("\u5141\u8bb8 Graph \u53d1\u90ae\u4ef6\u548c\u4fee\u6539\u90ae\u7bb1\uff08\u9700\u91cd\u65b0\u6388\u6743\uff09", "Allow Graph to send and modify mail (requires a new sign-in)"),
+                                    ]),
                                     oauthCard && h(OauthLoginPanel, {
                                         draft: draft,
                                         view: view,
@@ -5418,7 +5427,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),
                                     // Row 4 (折叠高级区)：收信协议、代理、发信别名与收件文件夹。
-                                    !draft.provider?.startsWith("agentmail") && (() => {
+                                    draft.provider !== "exchange-graph" && !draft.provider?.startsWith("agentmail") && (() => {
                                         const hasAdv = draft.receiveProtocol === "pop3"
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
                                             || Boolean(draft.authUser)
