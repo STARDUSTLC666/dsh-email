@@ -109,6 +109,10 @@ export declare class EmailPool {
     private readonly queues;
     private idleTimer;
     private disposed;
+    /** Exchange (EWS) accounts submit the composed MIME through this hook instead of SMTP. */
+    ewsSender?: (name: string, raw: Buffer, signal?: AbortSignal) => Promise<{
+        response: string;
+    }>;
     constructor(settings: ResolvedEmailSettings);
     account(name: string): ResolvedEmailConfig;
     resolveName(name?: string): string;
@@ -161,6 +165,11 @@ export declare class EmailPool {
      * single attempt they always had.
      */
     private sendMail;
+    /**
+     * Exchange accounts send the same MIME the SMTP path would, submitted
+     * through EWS with SendAndSaveCopy, so the server files the Sent copy.
+     */
+    private sendThroughEws;
     private saveSentCopy;
     /**
      * Download one MIME part through imapflow's decode pipeline: transfer

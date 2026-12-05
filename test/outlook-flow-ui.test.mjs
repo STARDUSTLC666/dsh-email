@@ -59,6 +59,8 @@ test('Outlook shows the three account choices, including its inherited method', 
   assert.ok(!help.props.open)
   assert.ok(view.text(help, /Exchange Online/))
   assert.ok(view.text(help, /自定义服务器/))
+  assert.ok(view.text(help, /Exchange（公司自建，EWS）/))
+  assert.equal(view.text(help, /暂不支持/), undefined)
   view.toggle().props.onChange({target:{value:'device'}})
   assert.equal(view.toggle().props.value,'device')
   assert.ok(view.text(view.panel(), /登录 Microsoft 账号/))

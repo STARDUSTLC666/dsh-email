@@ -117,7 +117,7 @@ function MailFolderRail({ accounts, account, folder, folders, busy, loading, onA
   const current = accounts.find(row => row.name === account);
   const [collapsed, setCollapsed] = useState(() => new Set());
   const forest = buildFolderTree(folders);
-  const protocol = row => row.incoming === 'agentmail' ? 'AgentMail' : row.incoming === 'pop3' ? 'POP3' : 'IMAP';
+  const protocol = row => row.incoming === 'agentmail' ? 'AgentMail' : row.incoming === 'pop3' ? 'POP3' : row.incoming === 'ews' ? 'Exchange' : 'IMAP';
   const unseenOf = row => Number.isSafeInteger(row.unseen) && row.unseen > 0 ? row.unseen : 0;
   const toggle = path => setCollapsed(previous => {
     const next = new Set(previous);
@@ -615,7 +615,7 @@ function scheduleFocus(fn) {
 }
 
 function protocolLabel(accountRow) {
-  return accountRow?.incoming === 'agentmail' ? 'AgentMail' : accountRow?.incoming === 'pop3' ? 'POP3' : 'IMAP';
+  return accountRow?.incoming === 'agentmail' ? 'AgentMail' : accountRow?.incoming === 'pop3' ? 'POP3' : accountRow?.incoming === 'ews' ? 'Exchange' : 'IMAP';
 }
 
 function senderInitials(from) {
