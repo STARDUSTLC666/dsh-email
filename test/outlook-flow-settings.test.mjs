@@ -168,3 +168,30 @@ test('card and runtime normalize the same hand-written Outlook method', async t 
   const account = resolveEmailSettings({oauthFlow:'browser', accountsYaml}).accounts.get('work')
   assert.equal(account.oauthFlow ?? 'device', 'device')
 })
+
+test('Graph settings save and start browser login with the chosen permission level', async t => {
+  isolateHome(t)
+  const clientId = '00000000-0000-0000-0000-000000000001'
+  const user = 'preview@example.invalid'
+  const { get, post, stored } = mount(t, { config: {}, value: { accountsYaml: 'preview: { provider: exchange-graph, user: ' + user + ', clientId: ' + clientId + ' }' } })
+  const before = (await get()).body.value.accountsDetail.list[0]
+  assert.equal(before.provider, 'exchange-graph')
+  assert.equal(before.graphWrite, false)
+  assert.equal(before.oauthFlow, 'browser')
+  const login = async () => {
+    const answer = (await post({ action: 'oauthLogin', account: 'preview' })).body
+    assert.equal(answer.ok, true, answer.message)
+    const url = new URL(answer.url)
+    assert.equal(url.pathname, '/organizations/oauth2/v2.0/authorize')
+    return url.searchParams.get('scope')
+  }
+  assert.doesNotMatch(await login(), /Mail.Send/)
+  const serialized = (await post({ action: 'serializeAccounts', accountsYaml: stored.accountsYaml,
+    accounts: [{ name: 'preview', provider: 'exchange-graph', user, clientId, graphWrite: true }], defaultAccount: 'preview' })).body
+  assert.equal(serialized.ok, true)
+  const saved = (await post({ action: 'save', expectedRevision: 3, value: { ...stored, accountsYaml: serialized.value.accountsYaml } })).body
+  assert.equal(saved.ok, true, saved.message)
+  assert.equal((await get()).body.value.accountsDetail.list[0].graphWrite, true)
+  assert.match(await login(), /Mail.Send/)
+  assert.equal((await post({ action: 'oauthCancel', account: 'preview' })).body.ok, true)
+})
