@@ -37,7 +37,7 @@ Opens in the tactile **Letter Desk (`Desk`)** airmail stack with 1-click switch 
 
 | Pillar | Capabilities |
 | :--- | :--- |
-| **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
+| **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, **on-premises Exchange (EWS)**, Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
 | **Letter Desk (`Desk`) Triage** | Stacked airmail cards (drag left to skip, right to unfold, `Space`/`F` 3D-flip to raw headers) with 1-click switch to classic **3-Pane** folder trees & unread badges, plus a Gmail-style one-line **List** view that reads in place without a third pane |
 | **Safe Reading & Delivery** | Blocks external tracking images by default; preview HTML/plain drafts, recipients & attachments before immediate or scheduled send, with undoable IMAP Trash |
 | **Local Contacts Autocomplete** | Learns correspondents locally in SQLite and autocompletes To/Cc by name, email, full pinyin, pinyin initials, or employee ID |
@@ -92,7 +92,7 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 
 ## Start using it
 
-1. **Connect mailbox**: Open **Email → Accounts**, pick a provider, OAuth, AgentMail, or custom server, run **Test connection**, and save. In the Outlook sign-in panel, keep the global setting or choose device code or browser sign-in. Browser sign-in uses a registered app. For on-premises Exchange with IMAP/SMTP enabled, use Custom server.
+1. **Connect mailbox**: Open **Email → Accounts**, pick a provider, OAuth, AgentMail, or custom server, run **Test connection**, and save. In the Outlook sign-in panel, keep the global setting or choose device code or browser sign-in. Browser sign-in uses a registered app. For on-premises Exchange, choose **Exchange (on-premises, EWS)** and enter the server address and your domain password ([Exchange](docs/EXCHANGE.en.md)); Microsoft 365 mailboxes use Outlook.
 2. **Triage on Letter Desk**: Filter by account, folder, unread, or attachments; drag left to skip, right to unfold, or press `Space`/`F` to inspect raw headers (toggle to **3-Pane** anytime).
 3. **Draft with Courier & Chat**: Summon **Courier** to check mail or ask Chat to summarize unread tasks and save reply drafts without sending prematurely.
 4. **Review & deliver**: Compose with local Contacts autocomplete, verify HTML/plain preview, recipients, and attachments, then confirm **immediate** or **scheduled** send.

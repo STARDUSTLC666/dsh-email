@@ -159,6 +159,10 @@ work:
 
 The existing **Server presets (custom providers, advanced)** feature is unchanged: keep using a preset when several accounts share one set of servers, and use **Custom server (enter details)** when a single account needs its own endpoints. The two do not conflict, and an account's own `imap`/`smtp` still takes precedence over its selected preset.
 
+### On-premises Exchange (EWS)
+
+When a self-hosted Exchange Server has IMAP/SMTP turned off, choose **Exchange (on-premises, EWS)** as the provider. Enter the Exchange server address (the Outlook on the web address or the server name) and your domain password, plus a Windows sign-in name such as `DOMAIN\user` if needed. Mail is received and sent through EWS, and Exchange saves sent mail in Sent Items. See [Exchange](EXCHANGE.en.md) for the account fields, scope and troubleshooting. For Microsoft 365 mailboxes choose Outlook.
+
 ### Automatic server detection
 
 After entering an email address in **Settings → Email → Email accounts**, click **Auto-detect** next to the address field to discover server settings in order:
@@ -199,6 +203,8 @@ Security & privacy guarantees:
 | `senderName` | — | Display name for the From header; the address itself stays `user` |
 | `authUser` | = `user` | Login account. Alias / SMTP-relay setups: `user` is the address mail is sent from, this is the account IMAP/SMTP authenticates with |
 | `authPassword` | = `password` | Password for `authUser`; only needed when the login account differs from `user` and has its own password |
+| `ewsUrl` | — | `provider: exchange` only: Exchange server name, OWA address or EWS URL, completed to `https://…/EWS/Exchange.asmx`; see [Exchange](EXCHANGE.en.md) |
+| `ewsAuth` | `auto` | `provider: exchange` only: `auto` (NTLM when offered, otherwise Basic over https), `ntlm` or `basic` |
 | `imap.host/port/secure` | per preset | Incoming server; with no preset (custom server) enter it directly (also `connectionTimeoutMs` / `socketTimeoutMs` for timeouts) |
 | `smtp.host/port/secure` | per preset | Outgoing server; with no preset enter it directly; in the settings page a blank host reuses the incoming host |
 | `inboxFolder` | `INBOX` | Default folder for read/send tools |
@@ -236,7 +242,7 @@ When the network only reaches a mail server through a proxy (Gmail's SMTP/IMAP d
 
 - Supported schemes: `http` (CONNECT), `https`, `socks4`, `socks4a`, `socks5`, `socks5h`. An account-level `proxy` overrides the top-level shorthand, so named accounts may differ.
 - Without `proxy`, the conventional `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` variables are read in that order (either case), and `NO_PROXY` is honoured. Neither set means a direct connection.
-- IMAP uses imapflow's own proxy implementation; SMTP opens the CONNECT/SOCKS tunnel first and lets nodemailer start TLS on it. Certificate validation always checks the real mail host, not the proxy.
+- IMAP uses imapflow's own proxy implementation; SMTP opens the CONNECT/SOCKS tunnel first and lets nodemailer start TLS on it, and Exchange (EWS) does the same. Certificate validation always checks the real mail host, not the proxy.
 - It affects this plugin only — the system proxy is untouched — and POP3 receiving does not take a proxy yet.
 
 ## Getting an authorization code

@@ -6,6 +6,8 @@ import {
 } from './mail-client.js'
 import { AgentMailClient, type MessageRef } from './agentmail.js'
 import { Pop3Client } from './pop3.js'
+import { EwsClient } from './ews.js'
+import type { EwsHttpOptions } from './ews-http.js'
 import type { Pop3WireOptions } from './pop3-wire.js'
 import type { ResolvedEmailSettings } from './config.js'
 import type {
@@ -32,6 +34,8 @@ export interface MailDependencies {
   pop3?: Pop3WireOptions
   fetch?: typeof fetch
   download?: typeof downloadPublicBytes
+  /** Exchange (EWS) connection options; protocol fixtures supply trust anchors here. */
+  ews?: EwsHttpOptions
 }
 /** Route accounts independently. IMAP's numeric UIDs retain their original meaning. */
 export class EmailService {
@@ -39,6 +43,7 @@ export class EmailService {
   private imap: EmailPool
   private api: AgentMailClient
   private pop3: Pop3Client
+  private ews: EwsClient
   constructor(
     private settings: ResolvedEmailSettings,
     dependencies: MailDependencies = {},
@@ -46,6 +51,8 @@ export class EmailService {
     this.locale = dependencies.replyLocale ?? (() => undefined)
     this.imap = new EmailPool(settings)
     this.pop3 = new Pop3Client(settings, dependencies.pop3)
+    this.ews = new EwsClient(settings, dependencies.ews)
+    this.imap.ewsSender = (name, raw, signal) => this.ews.sendMime(name, raw, signal)
     this.api = new AgentMailClient(
       settings,
       dependencies.fetch,
@@ -55,13 +62,17 @@ export class EmailService {
   get withImap(): EmailPool['withImap'] {
     return this.imap.withImap.bind(this.imap)
   }
-  previewTrash(account: string, folder: string, uids: number[], target?: string, signal?: AbortSignal) {
-    if (this.settings.accounts.get(account)?.transport) throw new Error('移入废纸篓仅支持 IMAP 账号 / Trash is available for IMAP accounts')
-    return this.imap.previewTrash(account, folder, uids, target, signal)
+  previewTrash(account: string, folder: string, uids: Array<number | string>, target?: string, signal?: AbortSignal) {
+    const transport = this.settings.accounts.get(account)?.transport
+    if (transport === 'ews') return this.ews.previewTrash(account, folder, uids.map(String), target, signal)
+    if (transport) throw new Error('移入废纸篓仅支持 IMAP 与 Exchange 账号 / Trash is available for IMAP and Exchange accounts')
+    return this.imap.previewTrash(account, folder, uids as number[], target, signal)
   }
-  moveMessages(account: string, folder: string, uids: number[], target: string, uidValidity: number, signal?: AbortSignal) {
-    if (this.settings.accounts.get(account)?.transport) throw new Error('移入废纸篓仅支持 IMAP 账号 / Trash is available for IMAP accounts')
-    return this.imap.moveMessages(account, folder, uids, target, uidValidity, signal)
+  moveMessages(account: string, folder: string, uids: Array<number | string>, target: string, uidValidity: number, signal?: AbortSignal) {
+    const transport = this.settings.accounts.get(account)?.transport
+    if (transport === 'ews') return this.ews.moveMessages(account, folder, uids.map(String), target, signal)
+    if (transport) throw new Error('移入废纸篓仅支持 IMAP 与 Exchange 账号 / Trash is available for IMAP and Exchange accounts')
+    return this.imap.moveMessages(account, folder, uids as number[], target, uidValidity, signal)
   }
   createFolder(account: string, path: string, signal?: AbortSignal) {
     account = this.name(account)
@@ -102,6 +113,7 @@ export class EmailService {
     )
   }
   private usesPop3(account?: string) { return this.settings.accounts.get(this.name(account))?.transport === 'pop3' }
+  private usesEws(account?: string) { return this.settings.accounts.get(this.name(account))?.transport === 'ews' }
   private number(uid: MessageRef) {
     // Tool/JSON callers can preserve an IMAP UID as a decimal string. Normalize
     // only after selecting IMAP, so AgentMail IDs remain opaque (including 001).
@@ -137,6 +149,7 @@ export class EmailService {
     signal?: AbortSignal,
   ) {
     if (this.usesPop3(account)) return this.pop3.list(this.name(account), this.folder(account, folder), limit, offset, unread, since, until, signal)
+    if (this.usesEws(account)) return this.ews.list(this.name(account), this.folder(account, folder), limit, offset, unread, since, until, signal)
     return this.usesApi(account)
       ? this.api.list(
           this.name(account),
@@ -172,6 +185,7 @@ export class EmailService {
     // 不能替用户把未读清掉。
     const markRead = options.markRead ?? this.settings.markReadOnOpen !== false
     if (this.usesPop3(account)) return this.pop3.read(this.name(account), uid, this.folder(account, folder), signal)
+    if (this.usesEws(account)) return this.ews.read(this.name(account), uid, this.folder(account, folder), signal, { markRead })
     return this.usesApi(account)
       ? this.api.read(
           this.name(account),
@@ -194,6 +208,10 @@ export class EmailService {
     options: EmailSearchOptions = {},
   ) {
     if (this.usesPop3(account)) return this.pop3.search(this.name(account), query, this.folder(account, folder), limit, offset, since, until, signal, options)
+    if (this.usesEws(account)) {
+      if (options.headerScanOffset) throw new Error('Exchange 搜索由服务器完成，使用 offset 分页，不使用 headerScanOffset / Exchange searches on the server; page with offset')
+      return this.ews.search(this.name(account), query, this.folder(account, folder), limit, offset, since, until, signal)
+    }
     if (this.usesApi(account) && options.headerScanOffset)
       throw new Error(
         'AgentMail 搜索使用 offset 分页，不使用 IMAP headerScanOffset',
@@ -230,6 +248,7 @@ export class EmailService {
     signal?: AbortSignal,
   ) {
     if (this.usesPop3(account)) throw new Error('POP3 不提供服务器已读、星标或移动状态；请使用 IMAP 进行这些操作')
+    if (this.usesEws(account)) return this.ews.mark(this.name(account), this.folder(account, folder), uid, action, target, signal)
     return this.usesApi(account)
       ? this.api.mark(
           this.name(account),
@@ -255,6 +274,7 @@ export class EmailService {
     options: { refresh?: boolean } = {},
   ): Promise<EmailFoldersResult> {
     if (this.usesPop3(account)) { signal?.throwIfAborted(); return { account: this.name(account), folders: [{ name: 'INBOX', path: 'INBOX', specialUse: '\\Inbox', subscribed: true, delimiter: '/', parentPath: '' }] } }
+    if (this.usesEws(account)) return this.ews.folders(this.name(account), signal, options)
     if (!this.usesApi(account))
       return this.imap.folders(account, subscribed, signal, options)
     signal?.throwIfAborted()
@@ -279,6 +299,7 @@ export class EmailService {
   readInlineAttachment(ref: InlineAttachmentRef, byteLimit: number, signal?: AbortSignal): Promise<Buffer> {
     const { account, folder, uid, uidValidity, index, attachment } = ref
     if (this.usesPop3(account)) return this.pop3.readInlineAttachment(account, folder, uid, index, attachment.contentId, byteLimit, signal)
+    if (this.usesEws(account)) return this.ews.readInlineAttachment(account, folder, uid, index, attachment.contentId, byteLimit, signal)
     if (this.usesApi(account)) throw new Error('此邮箱服务未提供内嵌附件的 Content-ID')
     return this.imap.readInlineAttachment(account, folder, this.number(uid), attachment, uidValidity, byteLimit, signal)
   }
@@ -293,6 +314,7 @@ export class EmailService {
     expectedValidity?: number,
   ) {
     if (this.usesPop3(account)) return this.pop3.downloadAttachment(this.name(account), this.folder(account, folder), uid, index, workspace, signal, byteLimit)
+    if (this.usesEws(account)) return this.ews.downloadAttachment(this.name(account), this.folder(account, folder), uid, index, workspace, signal, byteLimit)
     return this.usesApi(account)
       ? this.api.downloadAttachment(
           this.name(account),
@@ -355,8 +377,10 @@ export class EmailService {
     html?: string,
   ) {
     const body = prepareMailBody(text, html)
-    if (this.usesPop3(account) && reply) {
-      const original = await this.pop3.original(this.name(account), reply.uid, this.folder(account, reply.folder), signal)
+    if ((this.usesPop3(account) || this.usesEws(account)) && reply) {
+      const original = this.usesEws(account)
+        ? await this.ews.original(this.name(account), reply.uid, this.folder(account, reply.folder), signal)
+        : await this.pop3.original(this.name(account), reply.uid, this.folder(account, reply.folder), signal)
       if (!original.messageId) throw new Error('原邮件缺少 Message-ID，无法关联回复草稿；请新建草稿发送')
       return this.imap.sendPrepared(account, to, subject, text, cc, attachments, signal, undefined, {
         ...(reply.mode === 'forward' ? {} : { inReplyTo: original.messageId }), references: [original.references, original.messageId].filter(Boolean).join(' '),
@@ -398,9 +422,11 @@ export class EmailService {
     signal?: AbortSignal,
     options: ReplyOptions = {},
   ): Promise<EmailReplyResult> {
-    if (this.usesPop3(account)) {
+    if (this.usesPop3(account) || this.usesEws(account)) {
       const name = this.name(account), cfg = this.settings.accounts.get(name)!
-      const original = await this.pop3.original(name, uid, this.folder(account, folder), signal)
+      const original = this.usesEws(account)
+        ? await this.ews.original(name, uid, this.folder(account, folder), signal)
+        : await this.pop3.original(name, uid, this.folder(account, folder), signal)
       const built = buildReplyMessage(original, mode, [cfg.user, cfg.authUser], text, to, this.replyOptions(account, options))
       const copy = replyCc(built, cc)
       const sent = await this.imap.sendPrepared(name, built.to, built.subject, built.text, copy, [], signal, undefined, built, built.html)
@@ -458,10 +484,12 @@ export class EmailService {
   unseenUids(...args: Parameters<EmailPool['unseenUids']>) {
     if (this.usesPop3(args[0])) throw new Error('POP3 使用独立 UIDL 新邮件游标，不提供服务器未读状态')
     if (this.usesApi(args[0])) throw new Error('AgentMail 使用独立的新邮件游标')
+    if (this.usesEws(args[0])) throw new Error('Exchange 使用独立的新邮件游标 / Exchange uses its own new-mail cursor')
     return this.imap.unseenUids(...args)
   }
   fetchByUids(...args: Parameters<EmailPool['fetchByUids']>) {
     if (this.usesPop3(args[0])) throw new Error('POP3 请使用列表中的完整 uid，不使用 IMAP 数字 UID')
+    if (this.usesEws(args[0])) throw new Error('Exchange 请使用列表中的 uid，不使用 IMAP 数字 UID / Use the uid from the Exchange list')
     if (this.usesApi(args[0]))
       throw new Error(
         'AgentMail 不支持 IMAP 数字 UID 批量读取，请使用列表中的 message_id',
@@ -476,6 +504,7 @@ export class EmailService {
     signal?: AbortSignal,
   ) {
     if (this.usesPop3(account)) return this.pop3.watch(this.name(account), this.folder(account, folder), limit, scope, signal)
+    if (this.usesEws(account)) return this.ews.watch(this.name(account), this.folder(account, folder), limit, scope, signal)
     return this.usesApi(account)
       ? this.api.watch(
           this.name(account),
@@ -493,5 +522,6 @@ export class EmailService {
     this.imap.dispose()
     this.api.clear()
     this.pop3.clear()
+    this.ews.clear()
   }
 }
