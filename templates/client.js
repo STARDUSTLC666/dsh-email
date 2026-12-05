@@ -5381,7 +5381,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         fieldInput("text", draft.senderName, (v) => patchDraft(name, { senderName: v }), t("card.senderNamePlaceholder")),
                                         h("div", { className: "dshe-hint" }, t("card.senderNameHint")),
                                     ]),
-                                    oauthCard && draft.provider !== "gmail" && draft.oauthProvider !== "google" && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
+                                    oauthCard && draft.provider !== "exchange-graph" && draft.provider !== "gmail" && draft.oauthProvider !== "google" && h("div", { className: "dshe-field", style: { gridColumn: "1 / -1" } }, [
                                         h("label", null, dt("Outlook 登录方式", "Outlook sign-in method")),
                                         h(W.SettingsChoice, null, h("select", {
                                             "aria-label": dt("Outlook 登录方式", "Outlook sign-in method"),
