@@ -21,7 +21,7 @@ See the [draft workbench](DRAFTS.en.md) for editable drafts and per-account trus
 | Tool | Purpose |
 |---|---|
 | `email_list` | List the newest mail in a folder (unread filter, pagination, summaries only, no body) |
-| `email_read` | Read one message's full text by uid (HTML auto-converted to plain text, oversized bodies truncated); the open marks it read per `markReadOnOpen` |
+| `email_read` | Read one message's full text by uid (HTML auto-converted to plain text, oversized bodies truncated); the open marks it read per `markReadOnOpen`, unless `markRead: false` is passed, which leaves the unread state as it was |
 | `email_search` | Search subject/sender/recipient/CC by keyword, verify server candidates and fall back to a batched header scan (default 5000 messages). Returns coverage and an older-window cursor; optional body search remains limited to recent messages. |
 | `email_send` | Send mail on your behalf (attachments supported). **Prompts for confirmation before sending by default**, showing recipients, subject and attachment count; only sends after you approve |
 | `email_draft` | Prepare a local draft without sending; edit, save, inspect the preview and manually confirm in Settings → Email → Drafts |

@@ -191,6 +191,8 @@ export interface EmailListArgs extends AccountArg {
 export interface EmailReadArgs extends AccountArg {
   uid: number | string
   folder?: string
+  /** false: read without marking the message read; omitted: the markReadOnOpen setting decides. */
+  markRead?: boolean
 }
 
 export interface EmailSearchArgs extends AccountArg {
