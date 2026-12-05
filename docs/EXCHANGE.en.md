@@ -7,7 +7,7 @@ Self-hosted Exchange Server often has IMAP and POP3 turned off while Outlook on 
 ## Scope
 
 - Exchange Server 2013 SP1 or later, including 2016, 2019 and Subscription Edition.
-- For Microsoft 365 (Exchange Online) mailboxes choose **Outlook**. Microsoft is turning off EWS in Exchange Online for third-party apps; Outlook accounts use IMAP/SMTP with OAuth. Addresses such as `office365.com` and `outlook.com` are refused.
+- Do not use this EWS account type for Microsoft 365 (Exchange Online). On this test branch, choose [Microsoft 365 (Graph preview)](EXCHANGE-ONLINE-GRAPH.md) to test Graph, or use the unchanged **Outlook** option. Microsoft is turning off EWS in Exchange Online for third-party apps; Outlook accounts use IMAP/SMTP with OAuth. Addresses such as `office365.com` and `outlook.com` are refused.
 - The server must accept NTLM (Windows Integrated Authentication) or Basic authentication enabled by the administrator. Servers that accept only Kerberos, smart cards or ADFS forms sign-in cannot be used.
 
 ## Add the account

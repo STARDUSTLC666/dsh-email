@@ -1,3 +1,4 @@
+import { GraphMailService, graphLogin, graphAuth } from './graph-mail-service.js'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -150,6 +151,7 @@ export interface AccountCardData {
    * it. Omitted when the account names none, which means the built-in
    * registration below is the application that will be used.
    */
+  graphWrite?: boolean
   clientId?: string
   oauthProvider?: 'google' | 'microsoft'
   /**
@@ -237,6 +239,7 @@ export interface AccountCardInput {
    * （保留 YAML 里已存的 clientId 键），'' = 明确清除（回到内置的社区应用），非空 =
    * 写入。留空不等于不能用：内置注册就是默认值，这一栏是把默认值换成自己的应用。
    */
+  graphWrite?: boolean
   clientId?: string
   clientSecret?: string
   oauthProvider?: 'google' | 'microsoft'
@@ -363,18 +366,19 @@ function buildAccountCards(
     // A public-client id is not a secret, so unlike the password it is handed
     // back for the editor to prefill: an account that names no application logs
     // in with the built-in one, and the card has to say which that is.
+    const graph = providerName === 'exchange-graph'
     const clientId = typeof account.clientId === 'string' ? account.clientId.trim() : ''
     const oauthProvider = account.oauthProvider === 'google' || account.oauthProvider === 'microsoft' ? account.oauthProvider
       : defaults.oauthProvider ?? (providerName === 'gmail' || imap.host.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
     const outlook = authKind === 'oauth2' && oauthProvider === 'microsoft'
     const oauthFlowSetting = accountOAuthFlow(account.oauthFlow)
     const defaultFlow = accountOAuthFlow(defaults.oauthFlow) ?? 'device'
-    const oauthFlow = outlook ? oauthFlowSetting ?? defaultFlow : undefined
+    const oauthFlow = graph ? 'browser' : outlook ? oauthFlowSetting ?? defaultFlow : undefined
     const sharedClientId = defaults.clientId?.trim() ?? ''
     const effectiveClient = typeof account.clientId === 'string' ? clientId : sharedClientId
     const secret = typeof account.clientSecret === 'string' ? account.clientSecret :
       (effectiveClient === sharedClientId ? defaults.clientSecret : undefined)
-    const oauthDefaultClientId = outlook && !effectiveClient && oauthFlow === 'device' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
+    const oauthDefaultClientId = !graph && outlook && !effectiveClient && oauthFlow === 'device' ? OUTLOOK_OAUTH2_CLIENT_ID : ''
     // The display name and the login user are not secrets, so — like clientId —
     // the card hands them back for the editor to prefill. A separate login
     // password is a secret and only ever reported as a boolean.
@@ -384,7 +388,7 @@ function buildAccountCards(
     // effective value without rewriting that document merely to display cards.
     const saveSent = account.saveSent ?? defaults.saveSent
     const sentFolder = account.sentFolder ?? defaults.sentFolder
-    const oauth = authKind === 'oauth2' ? tokens(name, user,effectiveClient,oauthProvider,secret,oauthFlow) : { state: 'none' as OAuth2State }
+    const oauth = graph ? { state: graphLogin.state(name, { user, clientId, write: account.graphWrite === true }), user } : authKind === 'oauth2' ? tokens(name, user,effectiveClient,oauthProvider,secret,oauthFlow) : { state: 'none' as OAuth2State }
     list.push({
       proxyMode: account.proxy === 'direct' ? 'direct' : typeof account.proxy === 'string' && account.proxy.trim() !== '' ? 'custom' : 'inherit',
       hasProxy: typeof account.proxy === 'string' && account.proxy.trim() !== '' && account.proxy !== 'direct',
@@ -392,6 +396,7 @@ function buildAccountCards(
       pop3,
       name,
       provider: providerName,
+      ...(graph ? { graphWrite: account.graphWrite === true } : {}),
       ...(preset?.label !== undefined && preset.label !== '' ? { providerLabel: preset.label } : {}),
       user,
       hasPassword: typeof account.password === 'string' && account.password !== '' || typeof account.apiKey === 'string' && account.apiKey !== '',
@@ -665,7 +670,7 @@ function writeEndpoint(doc: Document, account: YAMLMap, key: 'imap' | 'smtp' | '
  */
 function persistedProvider(provider: unknown, customNames: ReadonlySet<string>): string | undefined {
   if (typeof provider !== 'string' || provider === '') return undefined
-  if (provider === 'agentmail' || provider === 'agentmail-eu' || provider === EXCHANGE_PROVIDER) return provider
+  if (provider === 'agentmail' || provider === 'agentmail-eu' || provider === EXCHANGE_PROVIDER || provider === 'exchange-graph') return provider
   if (Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, provider)) return provider
   return customNames.has(provider) ? provider : undefined
 }
@@ -958,6 +963,9 @@ function serializeAccountsDraft(
     }
     if (switchingToManual) account.delete('clientId')
     if (card.password !== undefined && apiProvider(nextProvider)) account.delete('apiKey')
+    if (nextProvider === 'exchange-graph') {
+      if (card.graphWrite !== undefined) writeField(account, 'graphWrite', card.graphWrite === true)
+    } else account.delete('graphWrite')
     writeField(account, 'provider', nextProvider)
     writeField(account, 'user', card.user)
     // senderName / authUser are plain three-state fields (undefined = 保持原样,
@@ -1322,6 +1330,13 @@ export class EmailSettingsBackend {
     validateSettingsValue(value, presetNamesIn(value?.serverPresets ?? this.scope.get()?.serverPresets))
     const before = accountNamesOf(this.scope.get() as EmailSettingsValue)
     const signInBefore = this.signInIdentities()
+    const graphBefore = new Map<string, ResolvedEmailConfig>()
+    for (const name of signInBefore.keys()) {
+      try {
+        const cfg = resolveEmailSettings(this.effectiveStored(), name).accounts.get(name)
+        if (cfg?.transport === 'graph') graphBefore.set(name, cfg)
+      } catch { /* Never erase credentials when the stored config is unreadable. */ }
+    }
     if (this.scope.config) {
       // The card editor takes ownership of legacy shorthand/maps. Clear only
       // the superseded account storage, so removing the last card cannot
@@ -1368,7 +1383,12 @@ export class EmailSettingsBackend {
     // credential of the method the account now uses.
     const signInAfter = this.signInIdentities()
     for (const [name, identity] of signInBefore) {
-      if (signInAfter.get(name) !== identity) cancelOAuthFlow(name)
+      if (signInAfter.get(name) !== identity) {
+        cancelOAuthFlow(name)
+        graphLogin.cancel(name)
+        const oldGraph = graphBefore.get(name)
+        if (oldGraph) graphLogin.logout(name, graphAuth(oldGraph))
+      }
     }
     return this.snapshot()
   }
@@ -1392,7 +1412,7 @@ export class EmailSettingsBackend {
         const cfg = resolveEmailSettings(config, name).accounts.get(name)
         identities.set(name, cfg === undefined
           ? 'missing'
-          : JSON.stringify([cfg.authKind, cfg.oauthProvider ?? '', cfg.oauthFlow ?? 'device', cfg.clientId ?? '', cfg.user.trim().toLowerCase()]))
+          : JSON.stringify([cfg.authKind, cfg.oauthProvider ?? '', cfg.oauthFlow ?? 'device', cfg.clientId ?? '', cfg.user.trim().toLowerCase(), cfg.transport ?? '', cfg.graphWrite === true]))
       } catch {
         identities.set(name, 'unresolved')
       }
@@ -1433,6 +1453,10 @@ export class EmailSettingsBackend {
     const cfg = settings.accounts.get(name)
     if (cfg === undefined) {
       throw new Error(`未知账号 "${name}"，可用：${available.join('、')}`)
+    }
+    if (cfg.transport === 'graph') {
+      await new GraphMailService(settings).client(name).verify(cfg.user)
+      return { ok: true, account: name, apiHost: 'https://graph.microsoft.com', message: 'Microsoft Graph mailbox verified' }
     }
     if (cfg.transport === 'agentmail') {
       await new AgentMailClient(settings,this.apiFetch).test(name)
@@ -1545,6 +1569,16 @@ export class EmailSettingsBackend {
   async oauthLogin(name: unknown, force = false): Promise<Record<string, unknown>> {
     try {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthLogin')
+      if (cfg.transport === 'graph') {
+        const graph = graphAuth(cfg)
+        if (!force && graphLogin.state(account, graph) === 'logged-in') return { ok: true, status: 'already', flow: 'browser' }
+        const current = this.oauthCurrent(account)
+        const start = await graphLogin.start(account, graph, () => {
+          const fresh = current()
+          return fresh?.transport === 'graph' ? graphAuth(fresh) : undefined
+        })
+        return { ok: true, status: 'pending', flow: 'browser', provider: 'microsoft', url: start.url, interval: 2, expires_in: start.expiresIn }
+      }
       // Same verdict the card renders: a token belonging to a different
       // address is not a login for this account, so it starts a fresh flow.
       const state = oauth2StateOf(account, cfg.user, cfg.clientId ?? '', cfg.oauthProvider, cfg.clientSecret, cfg.oauthFlow)
@@ -1576,7 +1610,7 @@ export class EmailSettingsBackend {
   async oauthPoll(name: unknown): Promise<Record<string, unknown>> {
     try {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthPoll')
-      const result = await pollOAuthLogin(account, cfg)
+      const result = cfg.transport === 'graph' ? graphLogin.poll(account, graphAuth(cfg)) : await pollOAuthLogin(account, cfg)
       if (result.status === 'pending') return { ok: true, status: 'pending' }
       return { ok: true, status: 'ok', user: result.user }
     } catch (error) {
@@ -1597,6 +1631,10 @@ export class EmailSettingsBackend {
   async oauthSubmit(name: unknown, callback: unknown): Promise<Record<string, unknown>> {
     try {
       const { name: account, cfg } = this.oauthAccount(name, 'oauthSubmit')
+      if (cfg.transport === 'graph') {
+        const result = await graphLogin.submit(account, graphAuth(cfg), callback)
+        return result.ok ? { ok: true, status: 'ok', flow: 'browser', user: cfg.user } : { ok: false, message: result.message, retryable: result.retryable }
+      }
       const result = await submitOAuthCallback(account, cfg, callback)
       if (result.ok) return { ok: true, status: 'ok', flow: result.flow, user: result.user }
       return { ok: false, message: safeSettingsMessage(new Error(result.message), '登录失败：请稍后重试'), retryable: result.retryable }
@@ -1698,7 +1736,7 @@ export class EmailSettingsBackend {
       if (Buffer.byteLength(JSON.stringify(decoded), 'utf8') > 256 * 1024) throw new RangeError('request body too large')
       if (body?.action === 'oauthCancel') {
         if(typeof body.account!=='string'||!body.account.trim())throw new Error('Account required')
-        cancelOAuthFlow(body.account);this.responseJson(res,200,{ok:true})
+        cancelOAuthFlow(body.account);graphLogin.cancel(body.account);this.responseJson(res,200,{ok:true})
       } else if (body?.action === 'oauthLogin' || body?.action === 'oauthPoll' || body?.action === 'oauthSubmit') {
         // The three login actions answer with the flat object itself, not the
         // { ok, value } envelope the other actions use: their whole meaning is
