@@ -426,6 +426,8 @@ export class EmailPool {
   private readonly queues = new Map<string, Promise<unknown>>()
   private idleTimer: NodeJS.Timeout | undefined
   private disposed = false
+  /** Exchange (EWS) accounts submit the composed MIME through this hook instead of SMTP. */
+  ewsSender?: (name: string, raw: Buffer, signal?: AbortSignal) => Promise<{ response: string }>
 
   constructor(private readonly settings: ResolvedEmailSettings) {}
 
@@ -801,6 +803,7 @@ export class EmailPool {
     // before token refresh or opening any SMTP connection, even with approval off.
     await assertRecipientsAllowed(message.to ?? '', message.cc ?? '', this.settings.recipientPolicies?.get(name))
     signal?.throwIfAborted()
+    if (cfg.transport === 'ews') return this.sendThroughEws(name, cfg, message, signal)
     // Compose once before delivery. SMTP and IMAP receive the same immutable
     // MIME (including Message-ID, thread headers, CID images and attachments).
     let sentSource: { raw: Buffer; messageId: string } | undefined
@@ -886,6 +889,32 @@ export class EmailPool {
       info.sentCopy = await this.saveSentCopy(name, cfg, sentSource.raw, sentSource.messageId, signal)
     }
     return info
+  }
+
+  /**
+   * Exchange accounts send the same MIME the SMTP path would, submitted
+   * through EWS with SendAndSaveCopy, so the server files the Sent copy.
+   */
+  private async sendThroughEws(name: string, cfg: ResolvedEmailConfig, message: any, signal?: AbortSignal): Promise<any> {
+    if (this.ewsSender === undefined) throw new MailError('Exchange 发信通道未就绪，请重试 / Exchange sending is not ready; retry')
+    const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' })
+    let compiled: any
+    try {
+      compiled = await composer.sendMail({ ...message, messageId: '<' + randomUUID() + '@' + (cfg.user.split('@').at(-1) || 'localhost') + '>' })
+    } finally { composer.close() }
+    signal?.throwIfAborted()
+    if (!Buffer.isBuffer(compiled.message)) throw new MailError('无法生成邮件内容，邮件尚未提交 / Could not compose the message; nothing was sent')
+    let sent: { response: string }
+    try {
+      sent = await this.ewsSender(name, compiled.message, signal)
+    } catch (error) {
+      const kind = (error as Error | undefined)?.name
+      if (signal?.aborted || kind === 'AbortError' || kind === 'TimeoutError') {
+        throw new MailError('Exchange 发送已中断；服务器是否已接收无法确认，请先查看「已发送邮件」再决定是否重发 / Exchange sending was interrupted; check Sent Items before resending')
+      }
+      throw error
+    }
+    return { messageId: compiled.messageId, accepted: [...(compiled.envelope?.to ?? [])].map(String), rejected: [], response: sent.response }
   }
 
   private async saveSentCopy(name: string, cfg: ResolvedEmailConfig, raw: Buffer, messageId: string, signal?: AbortSignal): Promise<NonNullable<EmailSendResult['sentCopy']>> {
@@ -1619,7 +1648,7 @@ export class EmailPool {
     const name = this.resolveName(accountName), cfg = this.account(name)
     if (attachments.length > 10 || attachments.reduce((sum, file) => sum + file.content.length, 0) > draftAttachmentLimit(this.settings.maxAttachmentBytes, cfg.transport)) throw new MailError('草稿附件超过大小或数量上限')
     const thread: Record<string, unknown> = {}
-    if (cfg.transport === 'pop3' && pop3Thread) {
+    if ((cfg.transport === 'pop3' || cfg.transport === 'ews') && pop3Thread) {
       if (pop3Thread.inReplyTo) thread.inReplyTo = '<' + pop3Thread.inReplyTo + '>'
       if (pop3Thread.references) thread.references = pop3Thread.references.split(' ').filter(Boolean).map(id => '<' + id + '>')
     }
