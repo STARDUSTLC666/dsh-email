@@ -445,7 +445,7 @@ export const parameters = {
     uid: { type: ['integer', 'string'], required: true, description: 'IMAP positive integer uid or unchanged AgentMail string message_id from email_list or email_search' },
     folder: { type: 'string', description: 'IMAP folder the uid belongs to; defaults to the account inboxFolder' },
     account: { type: 'string', description: ACCOUNT_HINT },
-    markRead: { type: 'boolean', description: 'false reads the message without marking it read, so the unread state stays as it was (for callers that must not change it, such as background or unattended agents); omit to follow the markReadOnOpen setting' },
+    markRead: { type: 'boolean', description: 'false reads the message without marking it read, so the unread state stays as it was (for callers that must not change it, such as background or unattended agents); true or omitted follows the markReadOnOpen setting' },
   }),
   "email_mark": compileParameters({
     uid: { type: ['integer', 'string'], required: true, description: 'IMAP positive integer uid or unchanged AgentMail string message_id from email_list or email_search' },

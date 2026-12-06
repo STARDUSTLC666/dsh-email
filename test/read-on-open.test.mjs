@@ -281,3 +281,19 @@ test('email_read with markRead false keeps the AgentMail unread label; without i
   assert.equal(b.markedRead, true, 'default unchanged: markReadOnOpen (on) decides')
   assert.ok(!opened.labels.includes('unread'))
 })
+
+test('email_read markRead true does not override an AgentMail markReadOnOpen that is off', async (t) => {
+  const { buildEmailTools } = await import('../lib/tools.js')
+  const peer = await createAgentMailPeer()
+  t.after(() => peer.close())
+  const settings = resolveEmailSettings({ provider: 'agentmail', user: peer.inbox, apiKey: 'synthetic-agentmail-key', markReadOnOpen: false })
+  const svc = new EmailService(settings, { fetch: peer.fetcher })
+  t.after(() => svc.dispose())
+  const read = buildEmailTools({ getPool: () => svc, getEffectiveSettings: () => settings }).find((tool) => tool.name === 'email_read')
+  const target = peer.messages[1]
+  const result = await read.execute({ uid: target.message_id, markRead: true })
+  assert.equal(result.markedRead, undefined)
+  assert.equal(result.seen, false)
+  assert.ok(target.labels.includes('unread'), 'label kept')
+  assert.ok(!peer.requests.some((request) => request.method === 'PATCH'), 'no label update')
+})
