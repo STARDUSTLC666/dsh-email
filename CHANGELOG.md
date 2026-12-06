@@ -1,5 +1,10 @@
 # 更新记录
 
+## Unreleased
+
+- `email_read` 新增可选参数 `markRead`：传 `false` 时只读取、不标记已读，邮件的未读状态保持原样（适合后台或无人值守的 agent）；传 `true` 或不传时仍按 `markReadOnOpen` 设置，默认行为不变。IMAP、AgentMail 一致；POP3 本来就没有已读状态。
+- `email_read` gains an optional `markRead` parameter: `false` reads the message without marking it read, leaving its unread state as it was (for background or unattended agents); `true` or omitted, `markReadOnOpen` decides as before, so the default is unchanged. IMAP and AgentMail behave alike; POP3 has no read state.
+
 ## 1.1.2 (2026-12-04)
 
 - Outlook 登录方式移到账户登录区，无需展开高级设置即可选择继承全局、设备码或浏览器登录。新增选择提示及 Exchange 邮箱连接帮助。不改认证流程。
