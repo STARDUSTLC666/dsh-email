@@ -5,7 +5,9 @@ import assert from 'node:assert/strict'
 export async function waitForPublishedMetadata(readMetadata, expectedIntegrity, options = {}) {
   const now = options.now ?? Date.now
   const pause = options.pause ?? (ms => new Promise(resolve => setTimeout(resolve, ms)))
-  const deadline = now() + (options.timeoutMs ?? 5 * 60 * 1000)
+  // Public metadata and tarballs can lag a successful upload by over five minutes.
+  // Keep this read-only budget below the release job timeout, leaving time for setup and upload.
+  const deadline = now() + (options.timeoutMs ?? 8 * 60 * 1000)
   const interval = options.intervalMs ?? 10000
   for (;;) {
     const published = await readMetadata()
