@@ -6,7 +6,7 @@
 
 ![dsh-email whale girl plugin cover](https://raw.githubusercontent.com/STARDUSTLC666/dsh-email/main/assets/cover-whale-girl.png)
 
-Manage IMAP/POP3/SMTP and AgentMail accounts in the DSH email workbench. Browse inbox and sent mail, search messages, download attachments and review local drafts before explicitly confirming delivery.
+Manage IMAP/POP3/SMTP, AgentMail and on-premises Exchange (EWS) accounts in the DSH email workbench. Browse inbox and sent mail, search messages, download attachments and review local drafts before explicitly confirming delivery.
 
 [![npm](https://img.shields.io/npm/v/dsh-email)](https://www.npmjs.com/package/dsh-email) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-downloads.svg)](https://www.npmjs.com/package/dsh-email) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-total-downloads.svg)](https://www.npmjs.com/package/dsh-email)
 
@@ -21,6 +21,7 @@ Open the workbench from the native DSH sidebar. See the [workbench guide](WORKBE
 - Read, send, reply and forward using IMAP and SMTP.
 - Built-in providers, `serverPresets` custom provider presets, and **Custom server (enter details)**: enter IMAP incoming and SMTP outgoing endpoints directly on an account card for intranet or self-hosted mail servers.
 - Add AgentMail US/EU inboxes with an email address and API key, without IMAP/SMTP setup.
+- Connect an on-premises Exchange Server (2013 SP1 or later) through EWS with the Windows domain password, without IMAP/SMTP; see [Exchange](EXCHANGE.en.md).
 - Browse Inbox/Sent, page/search messages, read plain text, download attachments and set read/star flags in Mailbox.
 - Manage attachments, search results and mailbox organization.
 - Scan headers in batches when server search is unreliable, report coverage and continue into older mail.
@@ -51,7 +52,7 @@ For a POP3 account, choose the incoming protocol in Account settings and test th
 
 ## Requirements and configuration
 
-IMAP accounts require mail credentials, an app password or provider OAuth authorization. AgentMail requires its regional inbox address and API key; see [AgentMail setup](AGENTMAIL.en.md). Mail authentication is separate from the DSH model API key.
+IMAP accounts require mail credentials, an app password or provider OAuth authorization. AgentMail requires its regional inbox address and API key; see [AgentMail setup](AGENTMAIL.en.md). On-premises Exchange requires the server address and the domain password; see [Exchange](EXCHANGE.en.md). Mail authentication is separate from the DSH model API key.
 
 Connection endpoints have three sources: a built-in provider, a custom preset in `serverPresets`, or **Custom server (enter details)** on the account card. With the last option, enter the IMAP incoming server and SMTP outgoing server directly; a blank outgoing host reuses the incoming host, and blank ports default to 993 (IMAP) / 465 (SMTP). Such accounts omit `provider` in `accountsYaml` and carry the endpoints in the account's `imap` / `smtp` sections (POP3 accounts use `pop3` / `smtp`). **Server presets (custom providers, advanced)** remain available for several accounts that share one set of servers.
 

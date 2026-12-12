@@ -65,12 +65,14 @@ export interface EmailMovePreview {
   account: string
   folder: string
   target: string
+  /** 0 for Exchange, whose item ids do not depend on a folder version. */
   uidValidity: number
-  messages: { uid: number; subject: string }[]
+  messages: { uid: number | string; subject: string }[]
 }
 export interface EmailMoveResult {
   count: number
-  destinationUids?: number[]
+  /** Present when every moved message's new id is known, which is what an undo needs. */
+  destinationUids?: Array<number | string>
   destinationValidity?: number
 }
 
@@ -274,8 +276,8 @@ export interface EmailMarkResult {
   flagged: boolean
   /** Set after a successful move: the destination folder path. */
   movedTo?: string
-  /** Set after a successful move: uid in the destination when the server reports it. */
-  movedUid?: number
+  /** Set after a successful move: uid in the destination when the server reports it (a string for Exchange). */
+  movedUid?: number | string
 }
 
 export type EmailReplyMode = 'reply' | 'reply-all' | 'forward'

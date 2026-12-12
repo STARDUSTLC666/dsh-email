@@ -1,5 +1,19 @@
 # 更新记录
 
+## Unreleased
+
+- 新增「Exchange（公司自建，EWS）」账号（#73）。公司自建的 Exchange Server 2013 SP1 及以上版本无需开启 IMAP/SMTP，填服务器地址和域账号密码即可收发。支持列表、搜索、读信、附件、已读与星标、移动、工作台删除（可撤销）、发信、回复、草稿和新邮件提醒，发出的邮件由 Exchange 存入「已发送邮件」。登录使用 NTLMv2（含 MIC 与 TLS 通道绑定，兼容扩展保护）或 https 下的 Basic；密码被拒后 5 分钟内不再自动登录，以免锁定域账号。Microsoft 365 邮箱仍使用 Outlook。说明见 [Exchange](docs/EXCHANGE.md)。
+- 登录被拒时，提示里给出服务器报告的域和其他常见原因；经代理连不上内网时，提示改为直接连接。发信前检查公司的邮件大小上限，超过时不上传。
+- 本版的 Exchange 支持只在模拟 EWS 服务器上验证过，尚未连接真实 Exchange，见[验证记录](docs/validation/1.2.0-exchange-ews.md)。
+- 已有名为 `exchange` 的服务器预设时，没有 `ewsUrl` 的账号继续按该预设走 IMAP/SMTP。
+- Exchange 邮件移动后，`email_mark` 返回新的 uid（字符串）。
+
+- Add "Exchange (on-premises, EWS)" accounts (#73). Exchange Server 2013 SP1 or later works without IMAP/SMTP, using the server address and the domain password. Lists, search, reading, attachments, read and star flags, moves, workbench delete with undo, sending, replies, drafts and new-mail alerts are supported, and Exchange saves sent mail in Sent Items. Sign-in uses NTLMv2 (with MIC and TLS channel binding, compatible with Extended Protection) or Basic over https; after a refused password, sign-in pauses for 5 minutes so the domain account is not locked. Microsoft 365 mailboxes still use Outlook. See [Exchange](docs/EXCHANGE.en.md).
+- A refused sign-in names the domain the server reported and the other common causes; a proxy that cannot reach an intranet server points to the direct connection. Messages over the company size limit are refused before upload.
+- Exchange support in this release is validated against a mock EWS server only, not a real Exchange server; see the [validation notes](docs/validation/1.2.0-exchange-ews.md).
+- A server preset already named `exchange` keeps serving accounts without `ewsUrl` over IMAP/SMTP.
+- After an Exchange message is moved, `email_mark` returns its new uid (a string).
+
 ## 1.1.4 (2026-12-12)
 
 - Linux、macOS 和容器可通过单独挂载的密钥文件启用 AES-256-GCM 保护 OAuth2 登录数据。提供显式迁移、轮换和存储模式提示，Windows 保持 DPAPI 并修复重复写盘。包含上版的只读不标记选项。详见 [使用说明](docs/USAGE.md)。

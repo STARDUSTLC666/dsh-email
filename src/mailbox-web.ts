@@ -3,6 +3,7 @@ import { randomUUID, createHash } from 'node:crypto'
 import { downloadPublicBytes, PublicDownloadError } from './public-download.js'
 import { rasterMime } from './rich-body.js'
 import { moveUids } from './imap-trash.js'
+import { ewsMessageIds } from './ews.js'
 import type { EmailRuntime } from './runtime.js'
 import type { EmailDraftBackend } from './draft-web.js'
 import { parseEmailDay } from './tool-contract.js'
@@ -11,7 +12,7 @@ import { folderPath, type FolderMutationSnapshot } from './imap-folders.js'
 import type { ContactsStore } from './contacts.js'
 import type { AddressEntry, EmailAttachmentMeta, EmailMarkAction, EmailMovePreview, EmailRichBody, EmailReadResult } from './types.js'
 
-interface MoveTicket { kind: 'trash' | 'undo'; account: string; folder: string; target: string; uids: number[]; uidValidity: number; fingerprint: string; expires: number }
+interface MoveTicket { kind: 'trash' | 'undo'; account: string; folder: string; target: string; uids: Array<number | string>; uidValidity: number; fingerprint: string; expires: number }
 interface ImageTicket { account: string; folder: string; uid: string | number; uidValidity?: number; image: EmailRichBody['images'][number]; attachment?: EmailAttachmentMeta; fingerprint: string; expires: number }
 interface FolderTicket { snapshot: FolderMutationSnapshot; fingerprint: string; expires: number }
 function boundedSet<T extends { expires: number }>(map: Map<string, T>, id: string, value: T, max: number) {
@@ -136,7 +137,7 @@ export class EmailMailboxBackend {
           user: c.user,
           api: c.transport === 'agentmail',
           incoming: c.transport ?? 'imap',
-          trashSupported: !c.transport,
+          trashSupported: !c.transport || c.transport === 'ews',
         })),
         defaultAccount: settings.defaultAccount,
       }
@@ -180,7 +181,9 @@ export class EmailMailboxBackend {
       return { ok: true, action: 'purge', path, count: result.count }
     }
     if (body.action === 'trashPreview') {
-      const preview: EmailMovePreview = await pool.previewTrash(account, folder, moveUids(body.uids), typeof body.target === 'string' ? body.target : undefined, signal)
+      // Exchange item ids are opaque strings; IMAP UIDs are numbers.
+      const uids = cfg.transport === 'ews' ? ewsMessageIds(body.uids) : moveUids(body.uids)
+      const preview: EmailMovePreview = await pool.previewTrash(account, folder, uids, typeof body.target === 'string' ? body.target : undefined, signal)
       this.unchanged(account, accountFingerprint)
       if (body.uidValidity && body.uidValidity !== preview.uidValidity) throw new Error('UIDVALIDITY 已改变，请刷新列表 / Mailbox changed; refresh the list')
       const id = randomUUID(), expires = Date.now() + 90_000
@@ -192,7 +195,8 @@ export class EmailMailboxBackend {
       if (!ticket || ticket.kind !== kind || ticket.account !== account || ticket.folder !== folder || ticket.expires < Date.now() || body.confirmed !== true || ticket.fingerprint !== this.fingerprint(account)) throw new Error('确认已过期或账号已改变，请刷新后重新确认 / Confirmation expired or account changed; refresh')
       this.moves.delete(id)
       const moved = await pool.moveMessages(account, folder, ticket.uids, ticket.target, ticket.uidValidity, signal)
-      if (kind === 'trash' && moved.destinationUids && moved.destinationValidity) {
+      // IMAP reports a positive UIDVALIDITY with the new UIDs; Exchange reports 0 because its ids need none.
+      if (kind === 'trash' && moved.destinationUids && moved.destinationValidity !== undefined) {
         const undo = randomUUID(), undoExpires = Date.now() + 5 * 60_000
         boundedSet(this.moves, undo, { kind: 'undo', account, folder: ticket.target, target: folder, uids: moved.destinationUids, uidValidity: moved.destinationValidity, fingerprint: ticket.fingerprint, expires: undoExpires }, 64)
         return { count: moved.count, target: ticket.target, undo, undoExpires }

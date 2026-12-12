@@ -1,5 +1,7 @@
 # dsh-email 验证记录
 
+[1.2.0 / 公司自建 Exchange（EWS）](validation/1.2.0-exchange-ews.md)：NTLMv2 规范向量、模拟 EWS 服务器上的收发与失败路径；尚未连接真实 Exchange。
+
 [1.1.1 / DSH 0.2.2-rc.1 兼容验收](validation/1.1.1-rc1-compat.md)：安装要求、宿主界面降级、测试与验收边界。
 
 [未发布 / 通讯录 SQLite 存储与拼音检索](validation/unreleased-contacts-sqlite.md)：主机型、旧通讯录迁移与损坏文件行为，620 项离线测试。

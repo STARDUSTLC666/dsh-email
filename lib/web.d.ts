@@ -91,6 +91,9 @@ export interface AccountCardData {
     inboxFolder: string;
     saveSent?: boolean;
     sentFolder?: string;
+    /** Exchange (EWS) accounts: the server address as stored and the pinned sign-in scheme. */
+    ewsUrl?: string;
+    ewsAuth?: 'ntlm' | 'basic';
     isDefault: boolean;
 }
 interface Endpoint {
@@ -164,6 +167,10 @@ export interface AccountCardInput {
     sentFolder?: string;
     imap?: CardEndpointInput;
     smtp?: CardEndpointInput;
+    /** Exchange (EWS) server address; three states like senderName. */
+    ewsUrl?: string;
+    /** Exchange sign-in scheme: '' or auto = automatic, ntlm, basic. */
+    ewsAuth?: string;
 }
 /**
  * Verdict on the `Host` header: `undefined` to proceed, otherwise the reason to
@@ -314,10 +321,24 @@ export declare class EmailSettingsBackend {
         apiHost: "https://api.agentmail.to" | "https://api.agentmail.eu" | undefined;
         message: string;
         protocol?: undefined;
-        imapHost?: undefined;
-        imapPort?: undefined;
+        ewsUrl?: undefined;
         ms?: undefined;
         messages?: undefined;
+        unread?: undefined;
+        imapHost?: undefined;
+        imapPort?: undefined;
+    } | {
+        ok: boolean;
+        account: string;
+        protocol: string;
+        ewsUrl: string;
+        ms: number;
+        messages: number;
+        unread: number;
+        message: string;
+        apiHost?: undefined;
+        imapHost?: undefined;
+        imapPort?: undefined;
     } | {
         ok: boolean;
         account: string;
@@ -328,6 +349,8 @@ export declare class EmailSettingsBackend {
         messages: number;
         message: string;
         apiHost?: undefined;
+        ewsUrl?: undefined;
+        unread?: undefined;
     } | {
         account: string;
         imapHost: string;
@@ -337,7 +360,9 @@ export declare class EmailSettingsBackend {
         apiHost?: undefined;
         message?: undefined;
         protocol?: undefined;
+        ewsUrl?: undefined;
         messages?: undefined;
+        unread?: undefined;
     }>;
     /**
      * Resolve one named account of the *stored* settings — the same accounts the

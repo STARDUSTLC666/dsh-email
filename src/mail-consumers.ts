@@ -115,8 +115,10 @@ function addressOf(value: AddressEntry): string {
 /** Only fields that identify the receiving mailbox participate, never credentials. */
 function bindingFor(account: ResolvedEmailConfig, accountName: string, folder: string, consumers: MailConsumerConfig[]): string {
   const endpoint = account.transport === 'pop3' ? account.pop3 : account.imap
+  // Exchange keeps its server in the EWS URL; the slot stays the IMAP host for every other account, so their hashes do not change.
+  const host = account.transport === 'ews' ? account.ews?.url : endpoint?.host
   return hash([accountName, folder, account.user, account.authUser, account.transport, account.apiBase,
-    account.inboxFolder, endpoint?.host, endpoint?.port, endpoint?.secure, consumers])
+    account.inboxFolder, host, endpoint?.port, endpoint?.secure, consumers])
 }
 
 /** One mailbox's scan position as written to disk: hashes, UIDs and watermarks only. */

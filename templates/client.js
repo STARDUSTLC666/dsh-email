@@ -187,6 +187,14 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          * 双下划线包起来，避免和 serverPresets 里的预设名撞车（预设编辑器会拒绝同名）。
          */
         const CUSTOM_SERVER_PROVIDER = "__custom__";
+        /** 公司自建 Exchange：通过 EWS 收发，账号存 ewsUrl / ewsAuth，不存 IMAP/SMTP 端点。 */
+        const EXCHANGE_PROVIDER = "exchange";
+        /** 卡片与测试结果只显示 EWS 地址的主机部分。 */
+        function exchangeHost(url) {
+            const text = String(url || "").trim();
+            const match = /^[a-z]+:\/\/([^/?#]+)/i.exec(text);
+            return match ? match[1] : text.split(/[/?#]/)[0];
+        }
         const EMPTY = {
             provider: "",
             user: "",
@@ -376,7 +384,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.plain": " · 明文",
                 "preset.confirmDelete": "删除预设「{name}」后，指向它的账号卡片会失去端点（服务商下拉里也不再列出它）。",
                 "preset.nameLabel": "预设名（serverPresets 的键，也是账号 provider 的值）",
-                "preset.nameHint": "不能和内置服务商同名（qq/163/126/sina/aliyun/gmail/outlook/icloud）—— 那会被内置预设挡住。改名会删旧键、建新键。",
+                "preset.nameHint": "不能和内置服务商同名（qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange）—— 那会被内置预设挡住。改名会删旧键、建新键。",
                 "preset.duplicateWarn": "已经有同名预设了：预设名是 YAML 的键，必须唯一。",
                 "preset.labelLabel": "显示名 label（可选）",
                 "preset.labelPlaceholder": "公司邮箱",
@@ -582,7 +590,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.plain": " · plain",
                 "preset.confirmDelete": "Deleting preset “{name}” leaves the account cards pointing at it without endpoints (and it is no longer listed in the provider dropdown).",
                 "preset.nameLabel": "Preset name (the serverPresets key, also the account's provider value)",
-                "preset.nameHint": "Cannot collide with a built-in provider (qq/163/126/sina/aliyun/gmail/outlook/icloud) — the built-in preset would shadow it. Renaming deletes the old key and creates a new one.",
+                "preset.nameHint": "Cannot collide with a built-in provider (qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange) — the built-in preset would shadow it. Renaming deletes the old key and creates a new one.",
                 "preset.duplicateWarn": "A preset with this name already exists: preset names are YAML keys and must be unique.",
                 "preset.labelLabel": "Display label (label key, optional)",
                 "preset.labelPlaceholder": "Work email",
@@ -854,7 +862,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.ssl": " · SSL",
                 "preset.plain": " · sin cifrar",
                 "preset.confirmDelete": "Al eliminar el preajuste «{name}», las cuentas que lo usan se quedarán sin endpoints (y dejará de aparecer en el selector de proveedores).",
-                "preset.nameHint": "No puede coincidir con un proveedor integrado (qq/163/126/sina/aliyun/gmail/outlook/icloud), ya que el preajuste integrado lo ocultaría. Al cambiar el nombre se elimina la clave antigua y se crea una nueva.",
+                "preset.nameHint": "No puede coincidir con un proveedor integrado (qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange), ya que el preajuste integrado lo ocultaría. Al cambiar el nombre se elimina la clave antigua y se crea una nueva.",
                 "preset.duplicateWarn": "Ya existe un preajuste con este nombre: los nombres son claves YAML y deben ser únicos.",
                 "preset.labelLabel": "Etiqueta visible (clave label, opcional)",
                 "preset.labelPlaceholder": "Correo de trabajo",
@@ -983,7 +991,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.ssl": " · SSL",
                 "preset.plain": " · non chiffré",
                 "preset.confirmDelete": "La suppression du préréglage « {name} » laissera les comptes qui l’utilisent sans points de terminaison (et il ne sera plus proposé dans la liste des fournisseurs).",
-                "preset.nameHint": "Ne peut pas être identique à un fournisseur intégré (qq/163/126/sina/aliyun/gmail/outlook/icloud) : le préréglage intégré le masquerait. Le renommage supprime l’ancienne clé et en crée une nouvelle.",
+                "preset.nameHint": "Ne peut pas être identique à un fournisseur intégré (qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange) : le préréglage intégré le masquerait. Le renommage supprime l’ancienne clé et en crée une nouvelle.",
                 "preset.duplicateWarn": "Un préréglage portant ce nom existe déjà : les noms sont des clés YAML et doivent être uniques.",
                 "preset.labelLabel": "Libellé affiché (clé label, facultatif)",
                 "preset.labelPlaceholder": "E-mail professionnel",
@@ -1112,7 +1120,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.ssl": " · SSL",
                 "preset.plain": " · unverschlüsselt",
                 "preset.confirmDelete": "Beim Löschen der Voreinstellung „{name}“ fehlen den darauf verweisenden Konten die Endpunkte (und sie wird nicht mehr im Anbietermenü angezeigt).",
-                "preset.nameHint": "Darf nicht mit einem integrierten Anbieter (qq/163/126/sina/aliyun/gmail/outlook/icloud) kollidieren, da die integrierte Voreinstellung ihn überdecken würde. Beim Umbenennen wird der alte Schlüssel gelöscht und ein neuer erstellt.",
+                "preset.nameHint": "Darf nicht mit einem integrierten Anbieter (qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange) kollidieren, da die integrierte Voreinstellung ihn überdecken würde. Beim Umbenennen wird der alte Schlüssel gelöscht und ein neuer erstellt.",
                 "preset.duplicateWarn": "Eine Voreinstellung mit diesem Namen existiert bereits: Voreinstellungsnamen sind YAML-Schlüssel und müssen eindeutig sein.",
                 "preset.labelLabel": "Anzeigename (Schlüssel label, optional)",
                 "preset.labelPlaceholder": "Arbeits-E-Mail",
@@ -1241,7 +1249,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.ssl": " · SSL",
                 "preset.plain": " · 平文",
                 "preset.confirmDelete": "プリセット「{name}」を削除すると、それを指すアカウントカードからエンドポイントが失われ、プロバイダー選択にも表示されなくなります。",
-                "preset.nameHint": "組み込みプロバイダー（qq/163/126/sina/aliyun/gmail/outlook/icloud）とは同名にできません。組み込みプリセットに隠されます。名前変更では古いキーを削除し、新しいキーを作成します。",
+                "preset.nameHint": "組み込みプロバイダー（qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange）とは同名にできません。組み込みプリセットに隠されます。名前変更では古いキーを削除し、新しいキーを作成します。",
                 "preset.duplicateWarn": "この名前のプリセットはすでに存在します。プリセット名は YAML キーのため、一意である必要があります。",
                 "preset.labelLabel": "表示ラベル（label キー、任意）",
                 "preset.labelPlaceholder": "仕事用メール",
@@ -1370,7 +1378,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.ssl": " · SSL",
                 "preset.plain": " · sem criptografia",
                 "preset.confirmDelete": "Excluir a predefinição “{name}” deixará sem endpoints os cartões de conta que apontam para ela (e ela não será mais listada no seletor de provedores).",
-                "preset.nameHint": "Não pode coincidir com um provedor integrado (qq/163/126/sina/aliyun/gmail/outlook/icloud), pois a predefinição integrada o ocultaria. Renomear exclui a chave antiga e cria uma nova.",
+                "preset.nameHint": "Não pode coincidir com um provedor integrado (qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange), pois a predefinição integrada o ocultaria. Renomear exclui a chave antiga e cria uma nova.",
                 "preset.duplicateWarn": "Já existe uma predefinição com esse nome: nomes de predefinições são chaves YAML e devem ser exclusivos.",
                 "preset.labelLabel": "Rótulo exibido (chave label, opcional)",
                 "preset.labelPlaceholder": "E-mail de trabalho",
@@ -1499,7 +1507,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "preset.ssl": " · SSL",
                 "preset.plain": " · без шифрования",
                 "preset.confirmDelete": "После удаления настройки «{name}» у связанных аккаунтов не будет конечных точек (и она исчезнет из списка провайдеров).",
-                "preset.nameHint": "Имя не может совпадать со встроенным провайдером (qq/163/126/sina/aliyun/gmail/outlook/icloud), иначе встроенная настройка скроет его. При переименовании старый ключ удаляется и создаётся новый.",
+                "preset.nameHint": "Имя не может совпадать со встроенным провайдером (qq/163/126/sina/aliyun/gmail/outlook/icloud/exchange), иначе встроенная настройка скроет его. При переименовании старый ключ удаляется и создаётся новый.",
                 "preset.duplicateWarn": "Настройка с таким именем уже существует: имена настроек являются ключами YAML и должны быть уникальными.",
                 "preset.labelLabel": "Отображаемая метка (ключ label, необязательно)",
                 "preset.labelPlaceholder": "Рабочая почта",
@@ -3847,6 +3855,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 inboxFolder: card.inboxFolder === undefined || card.inboxFolder === null ? "INBOX" : String(card.inboxFolder),
                 saveSent: card.saveSent === true,
                 sentFolder: typeof card.sentFolder === 'string' ? card.sentFolder : '',
+                ewsUrl: typeof card.ewsUrl === 'string' ? card.ewsUrl : '',
+                ewsAuth: card.ewsAuth === 'ntlm' || card.ewsAuth === 'basic' ? card.ewsAuth : '',
                 authKind: card.authKind === "oauth2" || card.authKind === "password" ? card.authKind : undefined,
                 oauthStorage: card.oauthStorage,
                 oauthState: card.oauthState === "pending" || card.oauthState === "logged-in" ? card.oauthState : "none",
@@ -3874,6 +3884,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
          */
         function providerOptions(presets) {
             const out = PROVIDERS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
+            out.push({ value: EXCHANGE_PROVIDER, label: dt("Exchange（公司自建，EWS）", "Exchange (on-premises, EWS)") });
             out.push({ value: "agentmail", label: "AgentMail (US API)" }, { value: "agentmail-eu", label: "AgentMail (EU API)" });
             // 内网/自建服务器没有预设名可用：选中它以后端点在卡片里直接填，
             // 账号的 imap/smtp 段就是端点的存放处。
@@ -3923,11 +3934,19 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function applyPreset(draft, provider) {
             const next = provider === undefined || provider === null ? "" : String(provider);
             const custom = next === CUSTOM_SERVER_PROVIDER;
+            const exchange = next === EXCHANGE_PROVIDER;
+            // Exchange 的登录名是 Windows 账号（CORP\zhang），邮件服务器不认；反过来邮件的登录名 Exchange 也不认。
+            const crossesExchange = (draft.provider === EXCHANGE_PROVIDER) !== exchange;
             return Object.assign({}, draft, {
                 provider: next,
-                receiveProtocol: custom || next.startsWith('agentmail')
+                authUser: crossesExchange ? "" : draft.authUser,
+                authPassword: crossesExchange ? "" : draft.authPassword,
+                receiveProtocol: custom || exchange || next.startsWith('agentmail')
                     ? (custom && draft.receiveProtocol === 'pop3' ? 'pop3' : 'imap')
                     : draft.receiveProtocol,
+                saveSent: exchange ? false : draft.saveSent,
+                ewsUrl: exchange ? String(draft.ewsUrl || '') : '',
+                ewsAuth: exchange ? String(draft.ewsAuth || '') : '',
                 imap: custom ? { host: "", port: 993, secure: true } : undefined,
                 pop3: custom ? { host: "", port: 995, secure: true } : undefined,
                 smtp: custom ? { host: "", port: 465, secure: true } : undefined,
@@ -3958,9 +3977,14 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 originalName: draft.originalName,
                 user: draft.user,
                 inboxFolder: draft.inboxFolder,
-                saveSent: draft.receiveProtocol !== 'pop3' && !String(draft.provider || '').startsWith('agentmail') && draft.saveSent === true,
+                saveSent: draft.receiveProtocol !== 'pop3' && !String(draft.provider || '').startsWith('agentmail') && draft.provider !== EXCHANGE_PROVIDER && draft.saveSent === true,
                 sentFolder: draft.sentFolder || '',
             };
+            // Exchange 账号的连接身份就是 EWS 地址与登录方式；两者都按「空 = 清除」写入。
+            if (draft.provider === EXCHANGE_PROVIDER) {
+                input.ewsUrl = String(draft.ewsUrl || '').trim();
+                input.ewsAuth = String(draft.ewsAuth || '');
+            }
             const endpoint = value => ({host:String(value?.host || '').trim(),...(String(value?.port ?? '') !== '' ? {port:Number(value.port)} : {}),secure:value?.secure !== false});
             if (draft.receiveProtocol !== undefined) input.receiveProtocol = draft.receiveProtocol;
             if (draft.receiveProtocol === 'pop3') {
@@ -4039,6 +4063,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const provider = String(draft.provider || "").trim();
             if (provider === CUSTOM_SERVER_PROVIDER)
                 return !customEndpointsPresent(draft);
+            if (provider === EXCHANGE_PROVIDER)
+                return String(draft.ewsUrl || "").trim() === "";
             return provider === "" && !customEndpointsPresent(draft);
         }
         /** 改过名字后草稿要跟着键走：旧键删掉，整份草稿（含 imap/smtp）搬到新键下。 */
@@ -4066,6 +4092,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function accountSummary(draft, presets) {
             if (draft.provider === "agentmail" || draft.provider === "agentmail-eu")
                 return { label: draft.provider === "agentmail-eu" ? "AgentMail EU" : "AgentMail US", isCustom: false };
+            if (draft.provider === EXCHANGE_PROVIDER)
+                return { label: "Exchange", isCustom: false };
             const provider = draft.provider || "";
             const entry = PROVIDERS.filter(([value]) => value === provider)[0];
             if (entry)
@@ -4090,6 +4118,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function providerMetaText(draft, presets, cards) {
             if (draft.provider === "agentmail" || draft.provider === "agentmail-eu")
                 return draft.provider === "agentmail-eu" ? "AgentMail · api.agentmail.eu" : "AgentMail · api.agentmail.to";
+            if (draft.provider === EXCHANGE_PROVIDER)
+                return "Exchange · " + (String(draft.ewsUrl || "").trim() ? "EWS " + exchangeHost(draft.ewsUrl) : dt("尚未填写服务器地址", "server address not set"));
             const provider = String(draft.provider || "").trim();
             const saved = (cards || []).find(card => card.name === draft.name)
                 || (cards || []).find(card => card.name === draft.originalName);
@@ -4611,6 +4641,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     incomplete(t("card.errNoCustomHost"));
                     return null;
                 }
+                if (names.some((name) => draftsNow[name].provider === EXCHANGE_PROVIDER && String(draftsNow[name].ewsUrl || "").trim() === "")) {
+                    // EWS 地址是 Exchange 账号唯一的连接信息，没填之前写进 YAML 也连不上。
+                    incomplete(dt("Exchange 账号还没有服务器地址，本次修改暂未保存。", "The Exchange account has no server address yet, so this change is not saved."));
+                    return null;
+                }
                 if (built.some((card) => card.name === "defaultAccount")) {
                     incomplete(t("card.errReservedName"));
                     return null;
@@ -5043,7 +5078,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     setRowStatus((cur) => Object.assign({}, cur, {
                         [draftName]: {
                             kind: "success",
-                            text: result.apiHost ? dt("API 连接成功 · ", "API connected · ") + result.apiHost : result.protocol === 'POP3' ? dt('POP3 收信连接成功 · ', 'POP3 connected · ') + result.imapHost + ':' + result.imapPort + dt('；本次未测试 SMTP 发信', '; SMTP sending was not tested') : t("card.testOk", { ms: result.ms, host: result.imapHost, port: result.imapPort }),
+                            text: result.apiHost ? dt("API 连接成功 · ", "API connected · ") + result.apiHost : result.protocol === 'EWS' ? dt('Exchange 连接成功 · ', 'Exchange connected · ') + exchangeHost(result.ewsUrl) + dt('；收件箱 ' + result.messages + ' 封，未读 ' + result.unread + ' 封', '; inbox ' + result.messages + ' messages, ' + result.unread + ' unread') : result.protocol === 'POP3' ? dt('POP3 收信连接成功 · ', 'POP3 connected · ') + result.imapHost + ':' + result.imapPort + dt('；本次未测试 SMTP 发信', '; SMTP sending was not tested') : t("card.testOk", { ms: result.ms, host: result.imapHost, port: result.imapPort }),
                         },
                     }));
                 }
@@ -5326,6 +5361,25 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                             onChange: (e) => changeProvider(name, e.target.value),
                                         }, providerOptionsFor(presets, draft.provider).map((option) => h("option", { key: option.value, value: option.value }, option.label)))),
                                     ]),
+                                    // Exchange：服务器地址与 Windows 登录名。EWS 地址由后端规范化成 /EWS/Exchange.asmx。
+                                    draft.provider === EXCHANGE_PROVIDER && h(React.Fragment, null, [
+                                        h("div", { key: "ews-url", className: "dshe-field" }, [
+                                            h("label", null, dt("Exchange 服务器地址", "Exchange server address")),
+                                            fieldInput("text", draft.ewsUrl, (v) => patchDraft(name, { ewsUrl: v }), "mail.corp.example"),
+                                            h("div", { className: "dshe-hint" }, dt(
+                                                "填网页版 Outlook（OWA）的网址或服务器名，例如 mail.corp.example；会自动改成 https://…/EWS/Exchange.asmx。Microsoft 365 邮箱请选 Outlook。",
+                                                "Enter the Outlook on the web (OWA) address or the server name, e.g. mail.corp.example; it becomes https://…/EWS/Exchange.asmx. For Microsoft 365 mailboxes choose Outlook."
+                                            )),
+                                        ]),
+                                        h("div", { key: "ews-login", className: "dshe-field" }, [
+                                            h("label", null, dt("Windows 登录名（可选）", "Windows sign-in name (optional)")),
+                                            fieldInput("text", draft.authUser, (v) => patchDraft(name, { authUser: v }), "CORP\\zhang"),
+                                            h("div", { className: "dshe-hint" }, dt(
+                                                "留空用邮箱地址登录。登录不了时改填「域\\用户名」或 UPN（与登录公司电脑的账号相同）。",
+                                                "Leave blank to sign in with the email address. If that fails, use DOMAIN\\user or your UPN (the account you sign in to your work computer with)."
+                                            )),
+                                        ]),
+                                    ]),
                                     // 自定义服务器账号的端点：没有预设可展开，直接写在卡片里。
                                     draft.provider === CUSTOM_SERVER_PROVIDER && draft.receiveProtocol !== 'pop3' && h(React.Fragment, null, [
                                         endpointRow(name, draft, "imap", "card.imapServerLabel", "imap.corp.example"),
@@ -5368,7 +5422,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         className: "dshe-field",
                                         style: draft.provider?.startsWith("agentmail") ? { gridColumn: "1 / -1" } : undefined,
                                     }, [
-                                        h("label", null, draft.provider?.startsWith("agentmail") ? "AgentMail API Key" : t("card.passwordLabel")),
+                                        h("label", null, draft.provider?.startsWith("agentmail") ? "AgentMail API Key" : draft.provider === EXCHANGE_PROVIDER ? dt("域账号密码", "Domain password") : t("card.passwordLabel")),
                                         h("input", {
                                             type: "password",
                                             value: draft.password,
@@ -5378,7 +5432,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         }),
                                         h("div", { className: "dshe-hint" }, view.hasPassword
                                             ? t("card.passwordSaved")
-                                            : draft.provider?.startsWith("agentmail") ? dt("从 AgentMail 控制台取得 API Key。API Key 保存在本机账号配置中，由 DSH 后端调用所选区域的 API。", "Use an API key from the AgentMail console. The key is stored in the local account configuration; the DSH backend calls the selected region.") : t("card.passwordHint")),
+                                            : draft.provider?.startsWith("agentmail") ? dt("从 AgentMail 控制台取得 API Key。API Key 保存在本机账号配置中，由 DSH 后端调用所选区域的 API。", "Use an API key from the AgentMail console. The key is stored in the local account configuration; the DSH backend calls the selected region.")
+                                            : draft.provider === EXCHANGE_PROVIDER ? dt("与网页版 Outlook 相同的公司账号密码，不是授权码。密码只保存在本机；NTLM 登录不发送密码本身，Basic 登录只在 HTTPS 上使用。", "The same work password as Outlook on the web, not an app password. It stays on this computer; NTLM sign-in does not send the password itself, and Basic is used only over HTTPS.")
+                                            : t("card.passwordHint")),
                                     ]),
                                     !draft.provider?.startsWith("agentmail") && h("div", {
                                         className: "dshe-field",
@@ -5408,8 +5464,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         draft.provider === "outlook" && h("details", { className: "dshe-details" }, [
                                             h("summary", null, dt("公司 Exchange 邮箱怎么连？", "How do I connect a work Exchange mailbox?")),
                                             h("p", { className: "dshe-hint" }, dt(
-                                                "Microsoft 365（Exchange Online）选 Outlook；如果组织限制收发邮件，请让管理员确认 IMAP 和 SMTP AUTH 权限。公司自己部署的 Exchange，先请管理员确认能用 IMAP/SMTP 及其服务器信息，再选「自定义服务器」。仅提供 EWS 或 MAPI 的服务器暂不支持。",
-                                                "Choose Outlook for Microsoft 365 (Exchange Online). If your organization restricts mail access, ask your administrator to check IMAP and SMTP AUTH permissions. For on-premises Exchange, ask your administrator for working IMAP/SMTP settings, then choose Custom server. EWS-only and MAPI-only servers are not supported."
+                                                "Microsoft 365（Exchange Online）选 Outlook；如果组织限制收发邮件，请让管理员确认 IMAP 和 SMTP AUTH 权限。公司自己部署的 Exchange 选「Exchange（公司自建，EWS）」，填网页版 Outlook 的地址和公司账号密码即可；管理员开放了 IMAP/SMTP 的，也可以选「自定义服务器」。",
+                                                "Choose Outlook for Microsoft 365 (Exchange Online). If your organization restricts mail access, ask your administrator to check IMAP and SMTP AUTH permissions. For an on-premises Exchange server choose “Exchange (on-premises, EWS)” and enter the Outlook on the web address with your work password; if your administrator enabled IMAP/SMTP, Custom server works too."
                                             )),
                                         ]),
                                     ]),
@@ -5430,11 +5486,13 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                     }),
                                     // Row 4 (折叠高级区)：收信协议、代理、发信别名与收件文件夹。
                                     !draft.provider?.startsWith("agentmail") && (() => {
+                                        const exchangeCard = draft.provider === EXCHANGE_PROVIDER;
                                         const hasAdv = draft.receiveProtocol === "pop3"
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
-                                            || Boolean(draft.authUser)
+                                            || (!exchangeCard && Boolean(draft.authUser))
                                             || view.hasAuthPassword
                                             || draft.saveSent
+                                            || Boolean(exchangeCard && draft.ewsAuth)
                                             || Boolean(draft.inboxFolder && draft.inboxFolder !== "INBOX");
                                         const isAdvOpen = Object.prototype.hasOwnProperty.call(advOpen, id) ? advOpen[id] : hasAdv;
                                         return h("details", {
@@ -5445,9 +5503,20 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                 setAdvOpen((cur) => cur[id] === nextOpen ? cur : Object.assign({}, cur, { [id]: nextOpen }));
                                             },
                                         }, [
-                                            h("summary", null, dt("高级设置（收信协议、代理、发信别名与收件文件夹）", "Advanced settings (protocol, proxy, login alias & folder)")),
+                                            h("summary", null, exchangeCard
+                                                ? dt("高级设置（登录方式、代理与收件文件夹）", "Advanced settings (sign-in method, proxy & folder)")
+                                                : dt("高级设置（收信协议、代理、发信别名与收件文件夹）", "Advanced settings (protocol, proxy, login alias & folder)")),
                                             h("div", { className: "dshe-grid" }, [
-                                                h('div', {className:'dshe-field'}, [
+                                                exchangeCard && h('div', { className: 'dshe-field' }, [
+                                                    h('label', null, dt('Exchange 登录方式', 'Exchange sign-in method')),
+                                                    h(W.SettingsChoice, null, h('select', { 'aria-label': dt('Exchange 登录方式', 'Exchange sign-in method'), value: draft.ewsAuth || '', disabled: busy !== '', onChange: e => patchDraft(name, { ewsAuth: e.target.value }) }, [
+                                                        h('option', { value: '' }, dt('自动（推荐）', 'Automatic (recommended)')),
+                                                        h('option', { value: 'ntlm' }, 'NTLM'),
+                                                        h('option', { value: 'basic' }, dt('Basic（仅 HTTPS）', 'Basic (HTTPS only)')),
+                                                    ])),
+                                                    h('div', { className: 'dshe-hint' }, dt('自动：服务器提供 NTLM 就用 NTLM，否则在 HTTPS 上用 Basic。NTLM 登录不上、且管理员开启了 Basic 时再选 Basic。', 'Automatic uses NTLM when the server offers it, otherwise Basic over HTTPS. Choose Basic only if NTLM fails and your administrator enabled Basic.')),
+                                                ]),
+                                                !exchangeCard && h('div', {className:'dshe-field'}, [
                                                     h('label', null, dt('收信协议','Incoming protocol')),
                                                     h(W.SettingsChoice, null, h('select', {'aria-label':dt('收信协议','Incoming protocol'),value:draft.receiveProtocol || 'imap',disabled:busy !== '',onChange:e=>patchDraft(name,{receiveProtocol:e.target.value,inboxFolder:'INBOX',pop3:draft.pop3 || {host:'',port:995,secure:true}})},[
                                                         h('option',{value:'imap'},'IMAP'),h('option',{value:'pop3',disabled:oauthCard},'POP3')])),
@@ -5462,12 +5531,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                     draft.proxyMode === 'custom' && h('input', { type: 'password', autoComplete: 'new-password', value: draft.proxy || '', 'aria-label': dt('自定义代理地址', 'Custom proxy URL'), placeholder: draft.hasProxy ? dt('已保存，留空保持不变', 'Saved; leave blank to retain') : 'http://127.0.0.1:7897', disabled: busy !== '', onChange: e => patchDraft(name, { proxy: e.target.value, proxyDirty: true }) }),
                                                     h('div', { className: 'dshe-hint' }, dt('用于 IMAP、SMTP 与 OAuth 登录，支持 HTTP CONNECT / HTTPS / SOCKS。代理地址可能含密码，保存后不会回显。POP3 收信仍直接连接。', 'Applies to IMAP, SMTP and OAuth sign-in. Supports HTTP CONNECT, HTTPS and SOCKS. Saved URLs may contain passwords and are not displayed. POP3 receiving still connects directly.')),
                                                 ]),
-                                                !oauthCard && h("div", { className: "dshe-field" }, [
+                                                !oauthCard && !exchangeCard && h("div", { className: "dshe-field" }, [
                                                     h("label", null, t("card.authUserLabel")),
                                                     fieldInput("text", draft.authUser, (v) => patchDraft(name, { authUser: v }), t("card.authUserPlaceholder")),
                                                     h("div", { className: "dshe-hint" }, t("card.authUserHint")),
                                                 ]),
-                                                !oauthCard && h("div", { className: "dshe-field" }, [
+                                                !oauthCard && !exchangeCard && h("div", { className: "dshe-field" }, [
                                                     h("label", null, t("card.authPasswordLabel")),
                                                     h("input", {
                                                         type: "password",
@@ -5484,7 +5553,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                     h("label", null, t("card.inboxLabel")),
                                                     fieldInput("text", draft.inboxFolder, (v) => patchDraft(name, { inboxFolder: v }), "INBOX"),
                                                 ]),
-                                                draft.receiveProtocol !== 'pop3' && h('div', { className: 'dshe-field' }, [
+                                                draft.receiveProtocol !== 'pop3' && !exchangeCard && h('div', { className: 'dshe-field' }, [
                                                     h('label', null, h('input', { type: 'checkbox', checked: draft.saveSent === true, disabled: busy !== '', onChange: e => patchDraft(name, { saveSent: e.target.checked }) }), ' ', dt('通过 IMAP 保存已发送副本', 'Save a Sent copy through IMAP')),
                                                     h('div', { className: 'dshe-hint' }, dt('仅在服务器未自动保存 SMTP 发信时开启。QQ 邮箱也可在网页版开启“SMTP 发信后保存到服务器”；请选择一种方式，避免重复副本。', 'Enable only if your server does not save SMTP submissions. QQ Mail also offers “Save SMTP messages to server” in web settings. Choose one method to avoid duplicate copies.')),
                                                     draft.saveSent && h('label', null, dt('已发送文件夹（可选）', 'Sent folder (optional)'), fieldInput('text', draft.sentFolder, v => patchDraft(name, { sentFolder: v }), dt('留空自动识别已发送文件夹', 'Leave blank to detect the Sent folder'))),

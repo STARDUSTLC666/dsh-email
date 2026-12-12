@@ -7,6 +7,7 @@ import { isMap, parseDocument, type Document, type YAMLMap } from 'yaml'
 import { SETTINGS_NAMESPACE, toEmailConfig, validateSettingsValue, type EmailSettingsValue } from './settings.js'
 import { openSettingsText, openSettingsValue, publicSettingsValue, sealSettingsText } from './settings-secrets.js'
 import {
+  EXCHANGE_PROVIDER,
   isOAuth2Account,
   mailHostProblem,
   OUTLOOK_OAUTH2_CLIENT_ID,
@@ -39,6 +40,7 @@ import {
 import { EmailPool, messageOf, redactCredentials } from './mail-client.js'
 import { AgentMailClient } from './agentmail.js'
 import { Pop3Client } from './pop3.js'
+import { EwsClient } from './ews.js'
 import {
   autodiscoverEmailServer,
   extractDiscoveryDomain,
@@ -183,6 +185,9 @@ export interface AccountCardData {
   inboxFolder: string
   saveSent?: boolean
   sentFolder?: string
+  /** Exchange (EWS) accounts: the server address as stored and the pinned sign-in scheme. */
+  ewsUrl?: string
+  ewsAuth?: 'ntlm' | 'basic'
   isDefault: boolean
 }
 
@@ -271,6 +276,10 @@ export interface AccountCardInput {
   sentFolder?: string
   imap?: CardEndpointInput
   smtp?: CardEndpointInput
+  /** Exchange (EWS) server address; three states like senderName. */
+  ewsUrl?: string
+  /** Exchange sign-in scheme: '' or auto = automatic, ntlm, basic. */
+  ewsAuth?: string
 }
 
 /**
@@ -349,7 +358,7 @@ function buildAccountCards(
     // OAuth2 login for a mailbox that authenticates with a password.
     const pinned = typeof account.authKind === 'string' ? account.authKind.trim().toLowerCase() : ''
     const method = pinned || defaults.authKind
-    const authKind: 'oauth2' | 'password' = method === 'oauth2' || method === 'password'
+    const authKind: 'oauth2' | 'password' = providerName === EXCHANGE_PROVIDER ? 'password' : method === 'oauth2' || method === 'password'
       ? method
       : isOAuth2Account(providerName, imap.host) ? 'oauth2' : 'password'
     const user = typeof account.user === 'string' ? account.user : ''
@@ -407,6 +416,8 @@ function buildAccountCards(
       inboxFolder: typeof account.inboxFolder === 'string' && account.inboxFolder !== '' ? account.inboxFolder : 'INBOX',
       ...(typeof saveSent === 'boolean' ? { saveSent } : {}),
       ...(typeof sentFolder === 'string' ? { sentFolder } : {}),
+      ...(providerName === EXCHANGE_PROVIDER && typeof account.ewsUrl === 'string' ? { ewsUrl: account.ewsUrl.trim() } : {}),
+      ...(providerName === EXCHANGE_PROVIDER && (account.ewsAuth === 'ntlm' || account.ewsAuth === 'basic') ? { ewsAuth: account.ewsAuth } : {}),
       isDefault: name === defaultAccount,
     })
   }
@@ -657,7 +668,7 @@ function writeEndpoint(doc: Document, account: YAMLMap, key: 'imap' | 'smtp' | '
  */
 function persistedProvider(provider: unknown, customNames: ReadonlySet<string>): string | undefined {
   if (typeof provider !== 'string' || provider === '') return undefined
-  if (provider === 'agentmail' || provider === 'agentmail-eu') return provider
+  if (provider === 'agentmail' || provider === 'agentmail-eu' || provider === EXCHANGE_PROVIDER) return provider
   if (Object.prototype.hasOwnProperty.call(PROVIDER_PRESETS, provider)) return provider
   return customNames.has(provider) ? provider : undefined
 }
@@ -745,6 +756,11 @@ function normalizeCardForYaml(
     if (flow === 'device' || flow === 'browser') out.oauthFlow = flow
   }
   if (card.inboxFolder !== undefined) out.inboxFolder = card.inboxFolder
+  if (provider === EXCHANGE_PROVIDER) {
+    if (card.ewsUrl !== undefined && String(card.ewsUrl).trim() !== '') out.ewsUrl = String(card.ewsUrl).trim()
+    const auth = cardEwsAuth(card.ewsAuth)
+    if (auth) out.ewsAuth = auth
+  }
   if (card.saveSent !== undefined) {
     if (typeof card.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
     out.saveSent = card.saveSent
@@ -769,6 +785,14 @@ function normalizeCardForYaml(
     out.authPassword = String(card.authPassword)
   }
   return out
+}
+
+/** The pinned Exchange sign-in scheme of a card; '' means automatic. */
+function cardEwsAuth(value: unknown): '' | 'ntlm' | 'basic' {
+  if (value === undefined) return ''
+  const auth = String(value).trim().toLowerCase()
+  if (auth !== '' && auth !== 'auto' && auth !== 'ntlm' && auth !== 'basic') throw new Error('Exchange 登录方式只能是自动、NTLM 或 Basic / The Exchange sign-in method must be automatic, NTLM or Basic')
+  return auth === 'ntlm' || auth === 'basic' ? auth : ''
 }
 
 /** One secret key stored in the source YAML for one account, if it is there. */
@@ -926,10 +950,14 @@ function serializeAccountsDraft(
       writeField(account,'oauthProvider',card.oauthProvider)
     }
     const apiProvider = (value: unknown) => value === 'agentmail' || value === 'agentmail-eu'
+    // An Exchange password is the Windows sign-in, not a mail app password: never carry one across.
+    const credentialKind = (value: unknown) => apiProvider(value) ? 'api' : value === EXCHANGE_PROVIDER ? 'exchange' : 'mail'
     const switchingToManual = typeof previousProvider === 'string' && nextProvider === undefined
       && !card.provider && (card.imap !== undefined || card.pop3 !== undefined)
-    if (switchingToManual || apiProvider(previousProvider) !== apiProvider(nextProvider)) {
+    if (switchingToManual || credentialKind(previousProvider) !== credentialKind(nextProvider)) {
       account.delete('password'); account.delete('apiKey'); account.delete('authPassword'); account.delete('authKind')
+      // An Exchange sign-in name is a Windows login; a card that sends one writes it back below.
+      if (credentialKind(previousProvider) === 'exchange' || credentialKind(nextProvider) === 'exchange') account.delete('authUser')
     }
     if (switchingToManual) account.delete('clientId')
     if (card.password !== undefined && apiProvider(nextProvider)) account.delete('apiKey')
@@ -991,6 +1019,13 @@ function serializeAccountsDraft(
       writeField(account, 'oauthFlow', flow)
     }
     writeField(account, 'inboxFolder', card.inboxFolder)
+    if (nextProvider === EXCHANGE_PROVIDER) {
+      if (card.ewsUrl !== undefined) writeField(account, 'ewsUrl', String(card.ewsUrl).trim())
+      if (card.ewsAuth !== undefined) writeField(account, 'ewsAuth', cardEwsAuth(card.ewsAuth))
+    } else if (previousProvider === EXCHANGE_PROVIDER) {
+      account.delete('ewsUrl')
+      account.delete('ewsAuth')
+    }
     if (card.saveSent !== undefined) {
       if (typeof card.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
       account.set('saveSent', card.saveSent)
@@ -1405,6 +1440,18 @@ export class EmailSettingsBackend {
     if (cfg.transport === 'agentmail') {
       await new AgentMailClient(settings,this.apiFetch).test(name)
       return { ok: true, account: name, apiHost: cfg.apiBase, message: 'AgentMail API 连接成功 / AgentMail API connection successful' }
+    }
+    if (cfg.transport === 'ews') {
+      const client = new EwsClient(settings), started = Date.now()
+      try {
+        const result = await client.test(name)
+        return { ok: true, account: name, protocol: 'EWS', ewsUrl: cfg.ews!.url, ms: Date.now() - started, messages: result.total, unread: result.unread,
+          message: 'Exchange 连接成功：收件箱共 ' + result.total + ' 封，未读 ' + result.unread + ' 封；收发都通过 EWS / Exchange connected: ' + result.total + ' messages, ' + result.unread + ' unread; mail is received and sent through EWS' }
+      } catch (error) {
+        let raw = messageOf(error, 'unknown error')
+        for (const secret of [cfg.password, cfg.authPassword]) if (secret && secret.length >= 4) raw = raw.split(secret).join('[redacted]')
+        throw new Error('账号 "' + name + '" · Exchange ' + new URL(cfg.ews!.url).host + '：' + raw)
+      } finally { client.clear() }
     }
     if (cfg.transport === 'pop3') {
       const client = new Pop3Client(settings), started = Date.now()
