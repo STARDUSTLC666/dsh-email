@@ -1,5 +1,5 @@
 import { OAUTH2_SCOPE_TEXT, verifyMicrosoftMailbox } from './microsoft-mailbox.js'
-import { fetchWithProxy } from './proxy.js'
+import { createOAuthFetcher, oauthNetworkContext, type NetworkInput } from './network.js'
 import { redactCredentials } from './credential-redaction.js'
 import { BoundedReadError, LOOPBACK_FLOW_TIMEOUT_MS, LoopbackOAuth, readBoundedText, type LoopbackRedirectHost, type PastedCallbackResult } from './loopback-oauth.js'
 
@@ -18,6 +18,7 @@ export interface MicrosoftBrowserAccount {
   user: string
   clientId?: string
   proxy?: string
+  network?: NetworkInput
   /** Carried by resolved configurations; this module never sets it. */
   oauthFlow?: string
   oauthProvider?: string
@@ -42,6 +43,7 @@ interface Dependencies {
   persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string
   /** Base user-facing text for a failed token response (AADSTS mapping). */
   mapTokenFailure?: (payload: unknown, status: number) => string
+  fetch?: typeof fetch
   proxyFetch?: (input: string | URL, init: RequestInit | undefined, proxy?: string) => Promise<Response>
   now?: () => number
   /** Override of MS_REDIRECT_HOST (tests, or a code-level fallback). */
@@ -72,10 +74,10 @@ function exchangeFailure(payload: unknown, status: number, base: string | undefi
 
 export class MicrosoftBrowserOAuth {
   private readonly loop: LoopbackOAuth<MicrosoftBrowserAccount>
-  private readonly fetcher: (input: string | URL, init: RequestInit | undefined, proxy?: string) => Promise<Response>
+  private readonly fetcher: ReturnType<typeof createOAuthFetcher>
 
   constructor(private readonly deps: Dependencies) {
-    this.fetcher = deps.proxyFetch ?? ((input, init, proxy) => fetchWithProxy(input, init, proxy))
+    this.fetcher = createOAuthFetcher(deps)
     this.loop = new LoopbackOAuth<MicrosoftBrowserAccount>({
       callbackPath: '',
       redirectHost: deps.redirectHost ?? MS_REDIRECT_HOST,
@@ -124,7 +126,7 @@ export class MicrosoftBrowserOAuth {
   start(name: string, cfg: MicrosoftBrowserAccount, current?: () => MicrosoftBrowserAccount | undefined): Promise<{ url: string; expiresIn: number }> {
     if (!browserClientId(cfg)) return Promise.reject(new MicrosoftBrowserOAuthError(
       '请先填写自己的 Microsoft Entra 桌面应用客户端 ID / Enter the client ID of your registered Microsoft desktop app'))
-    return this.loop.start(name, cfg, current)
+    return this.loop.start(name, { ...cfg, network: oauthNetworkContext(name, cfg).input }, current)
   }
 
   poll(name: string, cfg: MicrosoftBrowserAccount): { status: 'pending' | 'ok'; user?: string } {
@@ -152,7 +154,7 @@ export class MicrosoftBrowserOAuth {
     }
     if (typeof doc.refresh_token !== 'string' || !doc.refresh_token) throw new MicrosoftBrowserOAuthError('未获得离线访问授权，请重新登录 / Offline access was not granted')
     try {
-      await (this.deps.verifyMailbox ?? verifyMicrosoftMailbox)(input.cfg.user, doc.access_token, input.proxy, doc.scope)
+      await (this.deps.verifyMailbox ?? verifyMicrosoftMailbox)(input.cfg.user, doc.access_token, input.proxy, doc.scope, oauthNetworkContext(input.name, input.cfg))
     } catch (error) {
       throw new MicrosoftBrowserOAuthError(error instanceof Error ? error.message : '无法验证 Outlook 邮箱访问权限 / Could not verify mailbox access')
     }
@@ -167,10 +169,10 @@ export class MicrosoftBrowserOAuth {
   }
 
   /** The body is streamed, size-capped and must be a JSON object. */
-  private async exchange(input: { code: string; redirect: string; verifier: string; proxy?: string }, clientId: string): Promise<{ status: number; doc: Record<string, unknown> }> {
+  private async exchange(input: { name: string; cfg: MicrosoftBrowserAccount; code: string; redirect: string; verifier: string; proxy?: string }, clientId: string): Promise<{ status: number; doc: Record<string, unknown> }> {
     let response: Response
     try {
-      response = await this.fetcher(MS_TOKEN_URL, {
+      response = await this.fetcher(oauthNetworkContext(input.name, input.cfg), MS_TOKEN_URL, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },

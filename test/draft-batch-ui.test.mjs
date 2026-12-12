@@ -559,3 +559,55 @@ test('DraftWorkbench restores indeterminate after tab switch, clears stale shift
   assert.equal(ui.findAll(n => n.type === 'div' && n.props['data-dsh-row'] !== undefined).length, 4, 'optimistic filter removed deleted draft #3 despite reload failure')
   assert.match(ui.textOf(ui.getView()), /transient list refresh error/)
 })
+
+test('Graph receipts use neutral submission status with collapsed trace details for old and new receipts', async () => {
+ for(const accepted of [[],['u83@example.test']]) {
+  const draft=makeDraft(83,{state:'sent',requestId:'10000000-0000-4000-8000-000000000073',receipt:{account:'default',messageId:'',accepted,rejected:[],response:'Microsoft Graph: 202 Accepted (submission only)',submission:{transport:'graph',status:202,recipients:['u83@example.test'],requestId:'20000000-0000-4000-8000-000000000074',date:'2026-12-11T13:30:58.000Z'}}})
+  const ui=mountDraftWorkbench({initialDrafts:[draft]});await openDraft(ui,draft)
+  const status=ui.findAll(n=>n.type==='Status' && ui.textOf(n).includes('Graph'))[0]
+  assert.ok(status);assert.equal(status.props.tone,'info')
+  assert.match(ui.textOf(status),/Submitted to Microsoft Graph/)
+  assert.doesNotMatch(ui.textOf(status),/delivery.*unconfirmed|Server accepted:|Server rejected:/i)
+  const details=ui.findAll(n=>n.type==='details' && ui.textOf(n).includes('Submission details'))[0]
+  assert.ok(details,'diagnostics remain available on demand');assert.ok(!details.props.open)
+  assert.match(ui.textOf(details),/20000000-0000-4000-8000-000000000074/)
+  assert.match(ui.textOf(details),/10000000-0000-4000-8000-000000000073/)
+  assert.match(ui.textOf(details),/202.*accepted|accepted.*202/i)
+  assert.match(ui.textOf(details),/does not confirm delivery/i)
+  assert.equal(ui.findAll(n=>n.type==='Status' && ['warn','error'].includes(n.props.tone) && ui.textOf(n)).length,0)
+  assert.equal(ui.findAll(n=>n.type==='p' && /Request ID:/.test(ui.textOf(n))).length,0)
+  assert.equal(ui.findAll(n=>n.type==='Button' && /Confirm send|Review before sending/.test(ui.textOf(n))).length,0)
+  assert.equal(ui.calls.filter(c=>c.action==='send').length,0)
+ }
+})
+test('DraftWorkbench edits Bcc and saves it before the reviewed submission', async () => {
+  const draft = makeDraft(81, { bcc: '' })
+  const ui = mountDraftWorkbench({ initialDrafts: [draft] })
+  await openDraft(ui, draft)
+  const bcc = ui.findAll(n => n.type === 'RecipientField' && n.props.label === 'Blind copy Bcc')[0]
+  assert.ok(bcc, 'Bcc uses the existing recipient editor')
+  bcc.props.onChange('hidden@example.test')
+  await ui.flush()
+  await reviewButton(ui).props.onClick()
+  await ui.flush()
+  assert.equal(ui.calls.find(c => c.action === 'update').payload.bcc, 'hidden@example.test')
+  const review = ui.findAll(n => typeof n.type === 'function' && n.type.name === 'DraftSendReview')[0]
+  assert.equal(review.props.preview.draft.bcc, 'hidden@example.test')
+})
+
+test('DraftWorkbench forwards the exact reviewed nonce on explicit send confirmation', async () => {
+  const draft = makeDraft(82)
+  const ui = mountDraftWorkbench({ initialDrafts: [draft], onAction(action, payload) {
+    if (action === 'preview') return { id: 'review-proof', nonce: 'one-use-fixture-nonce', draft, from: { address: 'sender@example.test' }, matching: { blocked: false, rows: [] }, attachments: [] }
+    if (action === 'send') return { draft: { ...draft, state: 'sent' } }
+  } })
+  await openDraft(ui, draft)
+  await reviewButton(ui).props.onClick()
+  await ui.flush()
+  const review = ui.findAll(n => typeof n.type === 'function' && n.type.name === 'DraftSendReview')[0]
+  review.props.onAcknowledge(true)
+  await ui.flush()
+  await ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Confirm send')[0].props.onClick()
+  await ui.flush()
+  assert.equal(ui.calls.find(c => c.action === 'send').payload.nonce, 'one-use-fixture-nonce')
+})

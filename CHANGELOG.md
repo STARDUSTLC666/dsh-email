@@ -1,5 +1,68 @@
 # 更新记录
 
+## 1.3.5 (2026-12-12)
+
+- Graph 正常提交改为中性提示「已提交至 Microsoft Graph」，移除正常流程的黄色排障告警和重复请求编号；历史回执采用相同呈现。
+- 微软请求编号、客户端请求编号、UTC 时间和提交语义保留在默认折叠的「提交详情」，诊断数据与去重账本保持不变。
+- 发送、回复工具及邮件任务统一简洁的正常提交文案；真实失败、未确定结果和副本保存失败仍显示对应状态。
+- 已完成一次 Outlook Graph 到 QQ、Gmail 的双收件人实测，两端均确认收件；该次结果不追溯认定历史未收件请求已送达。
+- 最低 DSH 版本仍为 `>=0.2.2-rc.1`；`0.2.2-rc.3` 及之后兼容版本保持支持。
+- Use a neutral Graph submission status and keep trace details collapsed without changing delivery semantics or retry behavior.
+
+## 1.3.4 (2026-12-11)
+
+- 修复 Graph 202 回执将本地收件人列表误当作服务器逐地址接受结果；新回执的 accepted / rejected 留空，提交目标单独记录。
+- 草稿、历史 Graph 回执和工具结果明确显示「Graph 已提交，投递待核实」；不再以绿色提示暗示投递成功，原请求继续保持去重终态。
+- 保存有界的微软 request-id、client-request-id 和响应 UTC 日期，跨重启保留并在草稿显示；异常头值被丢弃，令牌与完整响应不写入回执。
+- Graph 邮件任务按提交回执收口并标明投递未核实，不因空 accepted 数组误判提交结果，不自动重发。
+- 最低 DSH 版本仍为 ">=0.2.2-rc.1"；0.2.2-rc.3 及之后兼容版本保持支持。
+- 本版修复提交结果的准确性与可追踪性；个人 Outlook Graph 的实际投递仍需服务端证据核实。
+
+## 1.3.3 (2026-12-11)
+
+- 新增可选「微软登录邮箱」graphLoginUser，支持使用 QQ、Gmail 等外部地址注册微软账号；Outlook 收发地址和 IMAP / SMTP 登录保持独立。
+- Graph 依据明确填写的登录地址核对身份，发件地址仍为账号邮箱并由微软校验发件权限。登录地址、邮箱或应用 ID 改变后须重新授权。
+- 令牌刷新、账号卡片、共享配置和普通及降级保存路径保留身份绑定；身份变更使原发送审批失效，未填写新字段的账号保留历史请求去重身份。
+- 最低 DSH 版本仍为 `>=0.2.2-rc.1`；`0.2.2-rc.3` 及之后兼容版本保持支持。
+- Support a separate Microsoft sign-in email for Graph without replacing the Outlook sender or IMAP mailbox.
+
+## 1.3.2 (2026-12-11)
+
+- Graph 身份校验失败时显示卡片预期邮箱及微软返回的 mail、userPrincipalName，区分字段缺失与地址未匹配，不再直接归因于登录了其他账号。
+- 诊断仅包含有界、脱敏的身份字段，不输出令牌或完整响应；未确认的身份仍不保存授权，不扩大匹配规则。
+- Graph 身份响应格式异常时提供独立错误，避免字段读取异常掩盖原因。
+- 最低 DSH 版本仍为 `>=0.2.2-rc.1`；`0.2.2-rc.3` 及之后兼容版本保持支持。
+- Add bounded Graph identity diagnostics without changing mailbox matching or persisting failed consent.
+
+## 1.3.1 (2026-12-11)
+
+- 修复微软设备码接口实际返回 `https://login.microsoft.com/device` 时误报「Graph 登录网址无效」。保持 HTTPS、精确域名及默认端口校验。
+- Graph 授权与 IMAP / SMTP 登录使用独立面板和操作；Graph 失败、待授权或重试不替换 SMTP 登录入口，发信通道可明确切换。
+- 切换为密码 / 应用密码认证时同时切回 SMTP，避免遗留 Graph 选择阻断配置。
+- 实测认证失败只保留诊断，不再永久拦截下一次经确认的发送；显式只收信配置、收件人规则、审批与 requestId 去重继续生效，不自动重发 uncertain。
+- 最低 DSH 版本仍为 `>=0.2.2-rc.1`；`0.2.2-rc.3` 及之后兼容版本保持支持。
+- Fix Microsoft production device URLs and preserve independent IMAP/SMTP sign-in. Observed authentication failures no longer lock future explicitly approved sends.
+
+## 1.3.0 (2026-12-11)
+
+- 最低 DSH 版本继续为 `>=0.2.2-rc.1`，`0.2.2-rc.3` 及之后兼容版本仍可使用。
+- Outlook 新增可选 Microsoft Graph 发信，默认账号仍使用 SMTP；收信沿用现有 IMAP 授权。
+- Graph 使用独立设备码授权与加密令牌存储，校验邮箱和应用绑定；支持轮换刷新、取消与并发轮询合并。
+- To/Cc/Bcc、HTML、附件快照及内嵌图片沿用审批链；线程邮件使用 MIME，带 Bcc 的线程发送明确阻断。附件单个小于 3 MiB，编码请求上限为 4 MiB 减 64 KiB。
+- Graph 返回 202 时保存受理回执，不生成 Message-ID 或送达结论；超时、网络失败和 5xx 保持 uncertain，POST 不重试且不回退 SMTP。
+- 令牌刷新之后再检查账号、策略和当前许可。保留六标签工作台、主题、字体及随包邮件技能。
+- Add opt-in Microsoft Graph sending, separate mailbox-bound authorization, scoped encrypted tokens, and submission-only 202 receipts. Keep IMAP receiving and existing approval/deduplication behavior.
+
+## 1.2.0 (2026-12-10)
+
+- 所有发信入口接入同一认证许可链、不可变文件快照与持久请求账本；保留 requestId，重复请求和不确定结果不会自动重复投递。
+- 支持 To/Cc/Bcc 统一收件人检查；SMTP 密送只进入信封，主回执和已发送副本结果分别呈现。默认发信确认、账号只收信模式和精确地址策略保持独立。
+- 提供随包注册的 `/send-email`、`/check-email` 技能参考；宿主没有可选技能服务时保留邮件工具并输出脱敏诊断。
+- 设置页支持账号网络策略继承、代理密文往返、允许文件根目录、实际能力状态及显式重置。保留 Outlook 登录方式选择、Exchange 帮助和六标签工作台。
+- 草稿预览、发送和定时使用认证会话与一次性确认；邮件任务默认先生成可审阅草稿。修复预览附件句柄覆盖、完整审批摘要与主题规范化。
+- All outgoing entrypoints share authenticated permits, immutable file snapshots and durable request deduplication. Include packaged send/check skills, Bcc envelope handling, account capabilities and scoped network/file controls.
+- 声明 Node `^22.19.0 || >=24.0.0`、DSH `>=0.2.2-rc.1`：`0.2.2-rc.1` 与 `0.2.2-rc.3` 都可继续使用，rc.3 引入的 UI 原语仍是可选加载并自带兜底。本轮为 Node 本地协议与包验证；真实宿主安装、GUI 和 slash 发现结果另行标注。
+
 ## 1.1.4 (2026-12-12)
 
 - Linux、macOS 和容器可通过单独挂载的密钥文件启用 AES-256-GCM 保护 OAuth2 登录数据。提供显式迁移、轮换和存储模式提示，Windows 保持 DPAPI 并修复重复写盘。包含上版的只读不标记选项。详见 [使用说明](docs/USAGE.md)。

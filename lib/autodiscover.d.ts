@@ -20,7 +20,7 @@
  *   loopback, or private/internal names).
  */
 import type { MxRecord, SrvRecord } from 'node:dns';
-import { type ProviderName } from './config.js';
+import { type ProviderName, type ProviderTemplate } from './providers.js';
 export type AutodiscoverSource = 'builtin-domain' | 'offline-db' | 'mx' | 'srv' | 'domain-autoconfig' | 'ispdb';
 export type DiscoveredProvider = ProviderName | 'agentmail' | 'agentmail-eu';
 export interface DiscoveredEndpoint {
@@ -59,18 +59,6 @@ export interface AutodiscoverOptions {
     stepTimeoutMs?: number;
     dependencies?: AutodiscoverDependencies;
 }
-interface ProviderTemplate {
-    provider?: DiscoveredProvider;
-    labelZh: string;
-    labelEn: string;
-    authKind?: 'oauth2' | 'password';
-    oauthProvider?: 'google' | 'microsoft';
-    imap?: DiscoveredEndpoint;
-    smtp?: DiscoveredEndpoint;
-    pop3?: DiscoveredEndpoint;
-    hintZh?: string;
-    hintEn?: string;
-}
 /**
  * Extract and validate only the domain part from an email address or bare domain.
  * Everything before `@` is discarded immediately and never leaves this function.
@@ -99,4 +87,3 @@ export declare function parsePublicDnsSrvAnswer(value: unknown, name: string): S
  * Returns `null` when no layer produces a verified, TLS-encrypted endpoint.
  */
 export declare function autodiscoverEmailServer(input: string, options?: AutodiscoverOptions): Promise<AutodiscoverResult | null>;
-export {};

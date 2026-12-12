@@ -1,9 +1,10 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EmailPool, resolveEmailSettings } from '../lib/index.js'
 
 function withClient(client) {
-  const pool = new EmailPool(resolveEmailSettings({ provider: 'qq', user: 'fixture@example.invalid', password: 'fixture' }))
+  const pool = authenticatedClient(new EmailPool(resolveEmailSettings({ provider: 'qq', user: 'fixture@example.invalid', password: 'fixture' })))
   pool.withImap = async (_name, _folder, operation) => operation(client)
   return pool
 }

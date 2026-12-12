@@ -10,14 +10,17 @@ import { moveImapMessages, previewImapTrash } from '../lib/imap-trash.js'
 import { downloadPublicBytes } from '../lib/public-download.js'
 import { createMailboxPeer, messageSource, imageBytes, originalText } from './helpers/mailbox-peer.mjs'
 import { createPop3Peer } from './helpers/pop3-peer.mjs'
+import { attachDraftOutgoing, authenticatedDraftClient } from './draft-auth-fixture.mjs'
 
 async function fixture(t, options={}) {
   const peer=await createMailboxPeer(options),root=await mkdtemp(join(import.meta.dirname,'.mailbox-experience-'))
   const settings=resolveEmailSettings({user:'local@example.invalid',password:'synthetic',downloadDir:root,maxBodyChars:20000,imap:{host:'127.0.0.1',port:peer.port,secure:false},smtp:{host:'127.0.0.1',port:peer.smtpPort,secure:false,requireTLS:false}}),pool=new EmailService(settings),value={sendApproval:true,trustedRecipientsYaml:''},store=new DraftStore(root),runtime={getPool:()=>pool,getEffectiveSettings:()=>settings,getSettingsValue:()=>value},drafts=new EmailDraftBackend(runtime,{snapshot:async()=>({accounts:['default'],settings:{value,revision:1},writable:true})},{store}), downloads=[];
-  const backend=new EmailMailboxBackend(runtime,drafts,async(url,cap)=>{downloads.push(url);return imageBytes});
+  attachDraftOutgoing(runtime,store);
+  const draftsClient=authenticatedDraftClient(drafts).client;
+  const backend=new EmailMailboxBackend(runtime,draftsClient,async(url,cap)=>{downloads.push(url);return imageBytes});
   t.after(async()=>{pool.dispose();await peer.close();await rm(root,{recursive:true,force:true})});
   const request=body=>backend.fetch(new Request('http://127.0.0.1/api/dsh-email/mailbox',{method:'POST',headers:{'content-type':'application/json','x-dsh-email-mailbox':'1'},body:JSON.stringify({account:'default',folder:'INBOX',...body})}));
-  return{peer,pool,settings,backend,drafts,store,request,downloads}
+  return{peer,pool,settings,backend,drafts:draftsClient,store,request,downloads}
 }
 test('rich content is inert: active tags, CSS, event attributes and unsafe links are removed',()=>{
   const rich=richEmailBody('<p onclick="evil()">A &amp; B<script>secret()</script><style>body{background:url(https://track.invalid)}</style><svg><image href="x"/></svg><form><input value="x"></form><a href="javascript:evil()">bad</a><a href="https://example.com/a">good</a><img src="http://127.0.0.1/x" alt="blocked"></p>');

@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EmailPool, buildReplyMessage, imapAuthOf, resolveEmailSettings, serializeAccountsYaml, smtpAuthOf, parseAccountsYaml } from '../lib/index.js'
@@ -30,7 +31,7 @@ test('别名账号漏填 authPassword 时报的是 authPassword', () => {
 
 test('发送时 From 用 user，senderName 只做显示名', async () => {
   const settings = resolveEmailSettings({ accountsYaml: ALIAS_YAML })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let mail = null
   pool.transporter = () => ({
     async sendMail(options) {
@@ -45,7 +46,7 @@ test('发送时 From 用 user，senderName 只做显示名', async () => {
 
 test('没有 senderName 时 From 就是裸地址', async () => {
   const settings = resolveEmailSettings({ provider: 'qq', user: 'me@qq.com', password: 'pw' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let mail = null
   pool.transporter = () => ({
     async sendMail(options) { mail = options; return { messageId: '<y@qq.com>', accepted: [], rejected: [], response: '250 OK' } },

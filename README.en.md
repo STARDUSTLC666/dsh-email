@@ -2,6 +2,8 @@
 
 # Email
 
+1.3.5 simplifies normal Graph submission status and moves Microsoft trace IDs into collapsed submission details, removing the normal-flow warning banner. A 202 response and Sent Items copy still indicate submission rather than confirmed delivery. Supports Microsoft accounts registered with QQ or another external address through an optional Microsoft sign-in email, keeping the Outlook sender and IMAP mailbox independent. Authorize Graph `User.Read` and `Mail.Send` separately in settings; see [setup and limits](docs/GRAPH-1.3.0.md).
+
 > **Manage multi-account mail in DeepSeek Harness and review every draft before immediate or scheduled delivery.**
 
 Opens in the tactile **Letter Desk (`Desk`)** airmail stack with 1-click switch to classic **3-Pane**, featuring full-protocol accounts, local SQLite pinyin Contacts autocomplete, interactive Whale-Girl **Courier**, and 13 bright styles × 8 fonts.

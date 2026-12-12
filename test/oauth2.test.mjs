@@ -12,6 +12,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { startHttpProxy, startSocks5Proxy } from './helpers/proxy-peer.mjs'
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 
 // DSH_HOME decides where the token store lives, so it is pinned before the
 // plugin is imported: oauth2TokenFile() reads it on every call, but pinning it
@@ -42,6 +43,13 @@ function writeTokens(accounts) {
   writeTokenStore({ version: 1, accounts })
 }
 
+const { oauth2Http } = await import('../lib/oauth2.js')
+test.beforeEach(t => {
+  delete oauth2Http.fetch
+  // Pool tests below replace createImap/transporter; their selected route is an explicit seam.
+  t.mock.method(EmailPool.prototype, 'selectImapRoute', async () => ({ route: 'direct' }))
+})
+test.afterEach(() => { delete oauth2Http.fetch })
 const OAUTH_ACCOUNT = { user: 'me@outlook.com', clientId: 'client-1' }
 
 const PROXY_ENV_KEYS = ['HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'ALL_PROXY', 'all_proxy', 'NO_PROXY', 'no_proxy']
@@ -64,18 +72,33 @@ function clearProxyEnv(t) {
 function mockFetch(t, handler) {
   clearProxyEnv(t)
   const calls = []
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  oauth2Http.fetch = async (url, init) => {
     const body = new URLSearchParams(String(init?.body ?? ''))
     const call = { url: String(url), method: init?.method, params: Object.fromEntries(body), init }
     calls.push(call)
     return await handler(call, calls.length)
-  })
+  }
   return calls
 }
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), { status, headers: { 'Content-Type': 'application/json' } })
 }
+
+test('device flow uses its account network snapshot without consulting proxy environment', async t => {
+  clearProxyEnv(t)
+  process.env.HTTPS_PROXY = 'http://127.0.0.1:1'
+  const proxy = await startHttpProxy({ rewriteTarget: () => null }); t.after(() => proxy.close())
+  const failure = await startDeviceFlow('oauth-route-fixture', {
+    user: 'fixture@example.invalid', clientId: 'synthetic-client-id',
+    network: { account: { mode: 'proxy', proxyUrl: proxy.url } },
+  }).then(() => undefined, error => error)
+  assert.ok(failure instanceof Error)
+  assert.deepEqual(proxy.seen.map(row => [row.method, row.target]), [['CONNECT', 'login.microsoftonline.com:443']])
+  const record = (await import('../lib/network.js')).recentNetworkRecords('oauth-route-fixture')[0]
+  assert.equal(record?.attempts.at(-1)?.route, 'proxy')
+  assert.equal(record?.committed, false)
+})
 
 const DEVICE_OK = {
   device_code: 'device-code-1',
@@ -300,7 +323,7 @@ test('device flow: AADSTS 65001 reports the missing permission grant', async t =
 test('device flow: a network failure is reported as one, not as a login rejection', async t => {
   clearProxyEnv(t)
   writeTokens({})
-  t.mock.method(globalThis, 'fetch', async () => { throw new TypeError('fetch failed') })
+  mockFetch(t, async () => { throw new TypeError('fetch failed') })
   await assert.rejects(startDeviceFlow('work', OAUTH_ACCOUNT), /无法连接微软登录服务/)
 })
 
@@ -566,10 +589,12 @@ test('an OAuth2 connection hands imapflow the token, and retries once after an a
     },
   })
   const settings = resolveEmailSettings({ accountsYaml: 'work: { provider: outlook, user: me@outlook.com, clientId: client-1 }\n' })
+  settings.accounts.get('work').network = { account: { mode: 'auto', proxyUrl: 'http://unselected.fixture.invalid:8080' } }
   const pool = new EmailPool(settings)
-  const auths = []
+  const auths = [], routes = []
   let connects = 0
-  pool.createImap = auth => {
+  pool.createImap = (auth, _cfg, route) => {
+    routes.push(route.route)
     auths.push(auth)
     const client = {
       usable: true,
@@ -591,6 +616,8 @@ test('an OAuth2 connection hands imapflow the token, and retries once after an a
   assert.equal('pass' in auths[0], false)
   assert.equal(calls.length, 1, 'the retry forces exactly one refresh')
   assert.equal(calls[0].params.grant_type, 'refresh_token')
+  assert.deepEqual(routes, ['direct', 'direct'])
+  assert.equal((await import('../lib/network.js')).recentNetworkRecords('work').at(-1).policy, 'direct', 'forced refresh keeps the selected IMAP route')
   pool.dispose()
 })
 
@@ -643,15 +670,17 @@ test('the SMTP transporter is rebuilt with a fresh token after a rejection', asy
     },
   })
   const settings = resolveEmailSettings({ accountsYaml: 'work: { provider: outlook, user: me@outlook.com, clientId: client-1 }\n' })
-  const pool = new EmailPool(settings)
+  settings.accounts.get('work').network = { account: { mode: 'auto', proxyUrl: 'http://unselected.fixture.invalid:8080' } }
+  const pool = authenticatedClient(new EmailPool(settings))
   const auths = []
   let sends = 0
-  pool.transporter = (name, cfg, token) => {
+  pool.transporter = (name, cfg, token, _signal, _onSocket, selected) => {
     auths.push(smtpAuthOf(cfg, token))
     return {
       async sendMail() {
         sends++
-        if (sends === 1) throw new Error('Invalid credentials (Failure)')
+        if (sends === 1) { selected.route = 'direct'; throw new Error('Invalid credentials (Failure)') }
+        assert.equal(selected.route, 'direct')
         return { messageId: '<ok@outlook.com>', accepted: ['to@x.y'], rejected: [], response: '250 OK' }
       },
       close() {},
@@ -670,6 +699,7 @@ test('the SMTP transporter is rebuilt with a fresh token after a rejection', asy
   assert.equal('method' in auths[1], false, 'nodemailer derives the mechanism from type')
   assert.equal(info.accepted[0], 'to@x.y')
   assert.equal(calls.length, 1)
+  assert.equal((await import('../lib/network.js')).recentNetworkRecords('work').at(-1).policy, 'direct', 'forced refresh keeps the selected SMTP route')
   pool.dispose()
 })
 
@@ -677,7 +707,7 @@ test('SMTP diagnostics redact opaque Bearer and named OAuth tokens before return
   const access = 'opaque-access.with-dashes_and-underscores~+', refresh = 'opaque-refresh_with-dashes'
   writeTokens({ work: { user: 'me@outlook.com', clientId: 'client-1', refreshToken: refresh, accessToken: access, expiresAt: Date.now() + 3600_000 } })
   const settings = resolveEmailSettings({ accountsYaml: 'work: { provider: outlook, user: me@outlook.com, clientId: client-1 }\n' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   t.after(() => pool.dispose())
   mockFetch(t, () => assert.fail('a non-authentication SMTP error must not refresh a token'))
   for (const diagnostic of [
@@ -750,7 +780,7 @@ test('cancelling during OAuth refresh settles immediately and never opens SMTP',
   const settings = resolveEmailSettings({
     accountsYaml: `work: { provider: outlook, user: me@outlook.com, clientId: client-1, smtp: { host: 127.0.0.1, port: ${server.address().port}, secure: false } }\n`,
   })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   t.after(() => pool.dispose())
 
   let markRefreshStarted
@@ -773,7 +803,7 @@ test('cancelling during OAuth refresh settles immediately and never opens SMTP',
 
 test('a password account never retries an SMTP rejection', async t => {
   const settings = resolveEmailSettings({ provider: 'qq', user: 'me@qq.com', password: 'pw' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let sends = 0
   pool.transporter = () => ({
     async sendMail() { sends++; throw new Error('Invalid credentials (Failure)') },
@@ -792,14 +822,14 @@ test('a non-auth SMTP failure is reported as itself and is not retried', async t
     },
   })
   const settings = resolveEmailSettings({ accountsYaml: 'work: { provider: outlook, user: me@outlook.com, clientId: client-1 }\n' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let sends = 0
   pool.transporter = () => ({
     async sendMail() { sends++; throw new Error('No recipients defined') },
     close() {},
   })
   const calls = mockFetch(t, () => jsonResponse(tokenPayload()))
-  await assert.rejects(pool.send('work', '', 'subject', 'body', undefined, []), /No recipients defined/)
+  await assert.rejects(pool.send('work', 'to@x.y', 'subject', 'body', undefined, []), /No recipients defined/)
   assert.equal(sends, 1)
   assert.equal(calls.length, 0, 'a compose error is no reason to mint a token')
   pool.dispose()
@@ -862,11 +892,12 @@ test('Outlook OAuth2 device-code login, poll and token refresh route through con
     const started = await startDeviceFlow('proxied-poll', OAUTH_ACCOUNT)
     assert.equal(started.code, 'ABCD-EFGH')
   }
+  delete oauth2Http.fetch
   await assert.rejects(
     pollDeviceFlow('proxied-poll', { proxy: `http://u:poll-secret-val@127.0.0.1:${httpProxy.port}` }),
     err => {
       assert.match(err.message, /无法连接微软登录服务/)
-      assert.match(err.message, /HTTP 407/)
+      assert.match(err.message, /NETWORK_FAILED|PROXY_CONNECT_REFUSED/)
       assert.doesNotMatch(err.message, /poll-secret-val/)
       return true
     },

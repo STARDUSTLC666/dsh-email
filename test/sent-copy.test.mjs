@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
@@ -56,7 +57,7 @@ async function fixture(t, { saveSent = true, sentFolder, existing = false, refus
   })
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const settings = resolveEmailSettings({ user: 'sender@example.invalid', password: 'synthetic-only', saveSent, ...(sentFolder === undefined ? {} : { sentFolder }), imap: { host: '127.0.0.1', port: server.address().port, secure: false }, smtp: { host: '127.0.0.1', port: smtp.port, secure: false } })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   t.after(async () => { pool.dispose(); for (const socket of sockets) socket.destroy(); await Promise.all([smtp.close(), new Promise(resolve => server.close(resolve))]) })
   return { pool, smtp, commands, appended, settings }
 }
@@ -150,7 +151,7 @@ test('prepared replies retain threading headers and propagate the saved-copy rec
 
 test('direct reply propagates saved-copy status and thread identity', async t => {
   const f = await fixture(t)
-  f.pool.withImap = async (_name, _folder, run) => run({ fetchOne: async () => ({ source: messageSource('Original fixture') }) })
+  f.pool.withImap = async (_name, _folder, run) => run({ mailbox: { uidValidity: 1 }, fetchOne: async () => ({ uid: 7, source: messageSource('Original fixture'), headers: Buffer.from('Message-ID: <original@fixture.invalid>\r\n\r\n') }) })
   const receipt = await f.pool.reply('default', 'INBOX', 7, 'reply', 'Reply fixture', '', undefined)
   assert.equal(receipt.sentCopy.status, 'saved'); assert.equal(receipt.originalUid, 7)
   assert.equal((await simpleParser(f.appended[0])).inReplyTo, '<original@fixture.invalid>')

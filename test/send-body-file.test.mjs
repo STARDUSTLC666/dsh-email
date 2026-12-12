@@ -1,3 +1,4 @@
+import { authenticatedMockTools } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises'
@@ -6,7 +7,7 @@ import { join } from 'node:path'
 import { buildEmailTools } from '../lib/tools.js'
 import { installSendApproval } from '../lib/approval.js'
 
-function toolFor(sent) {
+function toolFor(sent, workspace) {
   const runtime = {
     getPool() {
       return {
@@ -24,7 +25,7 @@ function toolFor(sent) {
     },
     watch() {},
   }
-  return buildEmailTools(runtime).find(def => def.name === 'email_send')
+  return authenticatedMockTools(runtime, buildEmailTools(runtime), { workspace }).find(def => def.name === 'email_send')
 }
 
 async function workspace(t) {
@@ -38,7 +39,7 @@ const sendArgs = call => ({ account: call[0], to: call[1], subject: call[2], tex
 test('textFile is read and sent as the plain-text body', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'body.txt'), '见正文\n', 'utf8')
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await tool.execute({ to: 'a@example.test', subject: 'From file', textFile: join(dir, 'body.txt') }, {})
   assert.equal(sent.length, 1)
   assert.equal(sendArgs(sent[0]).text, '见正文\n')
@@ -48,22 +49,22 @@ test('textFile is read and sent as the plain-text body', async t => {
 test('htmlFile is read and sent as the HTML body', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'body.html'), '<p>hi</p>', 'utf8')
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await tool.execute({ to: 'a@example.test', subject: 'From file', htmlFile: join(dir, 'body.html') }, {})
   assert.equal(sendArgs(sent[0]).html, '<p>hi</p>')
-  assert.equal(sendArgs(sent[0]).text, undefined)
+  assert.equal(sendArgs(sent[0]).text, 'hi')
 })
 
 test('explicit text/html wins over the files', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'body.html'), '<p>from file</p>', 'utf8')
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await tool.execute({ to: 'a@example.test', subject: 'Both', text: 'inline text', htmlFile: join(dir, 'body.html') }, {})
   assert.equal(sendArgs(sent[0]).text, 'inline text')
   // text 给了、html 没给 → 仍读 htmlFile，两者可以各走各的来源
   assert.equal(sendArgs(sent[0]).html, '<p>from file</p>')
 
-  const sent2 = [], tool2 = toolFor(sent2)
+  const sent2 = [], tool2 = toolFor(sent2, dir)
   await tool2.execute({ to: 'a@example.test', subject: 'Both', html: '<p>inline</p>', textFile: join(dir, 'body.html') }, {})
   assert.equal(sendArgs(sent2[0]).text, '<p>from file</p>')
   assert.equal(sendArgs(sent2[0]).html, '<p>inline</p>')
@@ -72,17 +73,17 @@ test('explicit text/html wins over the files', async t => {
 test('a relative path resolves against the session workspace, not the process cwd', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'rel.txt'), 'relative ok', 'utf8')
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await tool.execute({ to: 'a@example.test', subject: 'Relative', textFile: 'rel.txt' }, { agent: { session: { header: { cwd: dir } } } })
   assert.equal(sendArgs(sent[0]).text, 'relative ok')
 })
 
 test('a missing body file fails loudly and sends nothing', async t => {
   const dir = await workspace(t)
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await assert.rejects(
     () => tool.execute({ to: 'a@example.test', subject: 'Missing', textFile: join(dir, 'nope.txt') }, {}),
-    /textFile 读取失败/,
+    error => error.code === 'FILE_ACCESS_DENIED' && /does not exist/.test(error.message),
   )
   assert.equal(sent.length, 0)
 })
@@ -90,20 +91,20 @@ test('a missing body file fails loudly and sends nothing', async t => {
 test('a body file over 256 KiB is refused, matching the HTML sanitizer cap', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'big.html'), '<p>' + 'x'.repeat(256 * 1024) + '</p>', 'utf8')
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await assert.rejects(
     () => tool.execute({ to: 'a@example.test', subject: 'Big', htmlFile: join(dir, 'big.html') }, {}),
-    /超过 256 KiB/,
+    { code: 'FILE_TOO_LARGE' },
   )
   assert.equal(sent.length, 0)
 })
 
 test('a directory is refused instead of being read', async t => {
   const dir = await workspace(t)
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await assert.rejects(
     () => tool.execute({ to: 'a@example.test', subject: 'Dir', textFile: dir }, {}),
-    /不是普通文件/,
+    error => error.code === 'FILE_ACCESS_DENIED' && /Only regular files/.test(error.message),
   )
   assert.equal(sent.length, 0)
 })
@@ -111,7 +112,7 @@ test('a directory is refused instead of being read', async t => {
 test('a body file that is not valid UTF-8 is refused instead of being sent as mojibake', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'bad.html'), Buffer.from([0x3c, 0x70, 0x3e, 0xc3, 0x28, 0x3c, 0x2f, 0x70, 0x3e]))
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   await assert.rejects(
     () => tool.execute({ to: 'a@example.test', subject: 'Bad utf8', htmlFile: join(dir, 'bad.html') }, {}),
     /UTF-8 文本/,
@@ -122,7 +123,7 @@ test('a body file that is not valid UTF-8 is refused instead of being sent as mo
 test('reading stops when the execution is cancelled', async t => {
   const dir = await workspace(t)
   await writeFile(join(dir, 'body.txt'), 'body', 'utf8')
-  const sent = [], tool = toolFor(sent)
+  const sent = [], tool = toolFor(sent, dir)
   const controller = new AbortController()
   controller.abort()
   await assert.rejects(
@@ -143,10 +144,10 @@ test('no inline body and no body file is still refused', async t => {
 
 test('NUL bytes and custom abort reasons are handled properly', async t => {
   const dir = await workspace(t)
-  await writeFile(join(dir, 'nul.txt'), Buffer.from('hello\0world'))
-  const sent = [], tool = toolFor(sent)
+  await writeFile(join(dir, 'body-with-nul.txt'), Buffer.from('hello\0world'))
+  const sent = [], tool = toolFor(sent, dir)
   await assert.rejects(
-    () => tool.execute({ to: 'a@example.test', subject: 'NUL', textFile: join(dir, 'nul.txt') }, {}),
+    () => tool.execute({ to: 'a@example.test', subject: 'NUL', textFile: join(dir, 'body-with-nul.txt') }, {}),
     /UTF-8 文本/,
   )
   const controller = new AbortController()
@@ -206,7 +207,8 @@ test('approval dialog lists active body files, flags outside/symlink escapes, an
 
 test('end-to-end: approval gate + htmlFile + non-raster prefix + inline PNG over real local SMTP', async t => {
   const { simpleParser } = await import('mailparser')
-  const { EmailPool, resolveEmailSettings } = await import('../lib/index.js')
+  const { createEmailRuntime } = await import('../lib/runtime.js')
+  const { DraftStore } = await import('../lib/draft-store.js')
   const { createSmtpPeer } = await import('./helpers/smtp-peer.mjs')
   const smtp = await createSmtpPeer()
   t.after(() => smtp.close())
@@ -215,38 +217,23 @@ test('end-to-end: approval gate + htmlFile + non-raster prefix + inline PNG over
   await writeFile(join(ws, 'report.html'), '<h2>Weekly</h2><img src="cid:chart.png" width="400">', 'utf8')
   await writeFile(join(ws, 'summary.txt'), 'attached summary', 'utf8')
   await writeFile(join(ws, 'chart.png'), PNG)
-  const settings = resolveEmailSettings({
-    user: 'me@example.test',
-    password: 'synthetic-smtp-fixture',
-    proxy: 'direct',
-    imap: { host: '127.0.0.1', port: 993, secure: true },
-    smtp: { host: '127.0.0.1', port: smtp.port, secure: false },
-  })
-  const pool = new EmailPool(settings)
-  t.after(() => pool.dispose())
-  const runtime = {
-    getPool: () => pool,
-    getEffectiveSettings: () => settings,
-    getSettingsValue: () => ({ sendApproval: true }),
-    watch: async () => {},
-  }
+  let reason = ''
+  const runtime = createEmailRuntime({ settings: {}, effect() {}, get() { return { request: async request => { reason=request.reason; return 'allowed-once' } } } }, {
+    user: 'me@example.test', password: 'synthetic-smtp-fixture', proxy: 'direct',
+    imap: { host: '127.0.0.1', port: 993, secure: true }, smtp: { host: '127.0.0.1', port: smtp.port, secure: false },
+  }, undefined, {store:new DraftStore(ws)})
+  t.after(() => runtime.dispose())
   const sendTool = buildEmailTools(runtime).find(def => def.name === 'email_send')
-  let gate, reason = ''
-  installSendApproval({
-    on(_event, fn) { gate = fn },
-    get() { return { request: async req => { reason = req.reason; return 'allowed-once' } } },
-  }, runtime)
   const exec = {
     name: 'email_send',
     arguments: { to: 'team@example.test', subject: 'Weekly Report', htmlFile: 'report.html', attachments: ['summary.txt', 'chart.png'] },
     agent: { session: { header: { cwd: ws } } },
   }
-  const decision = await gate(exec, async () => {
-    await sendTool.execute(exec.arguments, exec)
-    return { kind: 'allow' }
-  })
+  Object.freeze(exec.arguments)
+  const decision = await runtime.broker.run(exec, async () => ({ kind: 'allow' }))
   assert.equal(decision.kind, 'allow')
-  assert.match(reason, /正文来自文件 report\.html/)
+  await sendTool.execute(exec.arguments, exec)
+  assert.match(reason, /report\.html/)
   assert.doesNotMatch(reason, /会话工作区之外/)
   assert.equal(smtp.messages.length, 1)
   const parsed = await simpleParser(smtp.messages[0], { keepCidLinks: true })

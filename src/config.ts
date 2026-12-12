@@ -2,11 +2,15 @@ import { isIP } from 'node:net'
 import { homedir } from 'node:os'
 import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
 import { join } from 'node:path'
-import { parseRecipientPolicies, type RecipientPolicy } from './recipient-policy.js'
-import { parseProxyUrl } from './proxy.js'
+import type { AgentSendPolicy } from './types.js'
+import { parseAgentSendPolicy, parseRecipientPolicies, type RecipientPolicy } from './recipient-policy.js'
+import { PROVIDER_PRESETS, PROVIDER_NAMES, POP3_PRESETS, OUTLOOK_PROVIDER, OUTLOOK_IMAP_HOST, type ProviderName, type ProviderPreset } from './providers.js'
+import type { NetworkInput, NetworkPreference } from './network.js'
+export { PROVIDER_PRESETS, PROVIDER_NAMES, POP3_PRESETS, OUTLOOK_PROVIDER, OUTLOOK_IMAP_HOST } from './providers.js'
+export type { ProviderName, ProviderPreset } from './providers.js'
 
 /** The 9 built-in provider ids. A `provider` may also name a custom preset. */
-export type ProviderName = 'qq' | 'exmail' | '163' | '126' | 'sina' | 'aliyun' | 'gmail' | 'outlook' | 'icloud'
+// ProviderName is shared with discovery through providers.ts.
 
 /**
  * A provider id as an account stores it: one of the built-in names, or the name
@@ -23,10 +27,10 @@ export type ProviderRef = ProviderName | (string & {})
  * (imap/smtp.office365.com, straight out of PROVIDER_PRESETS) behind a
  * completely different authentication scheme. `authKind` below is that fact.
  */
-export const OUTLOOK_PROVIDER = 'outlook'
+// OUTLOOK_PROVIDER is re-exported from providers.ts.
 
 /** The Exchange Online IMAP host. Any account dialling it is an OAuth2 account. */
-export const OUTLOOK_IMAP_HOST = 'outlook.office365.com'
+// OUTLOOK_IMAP_HOST is re-exported from providers.ts.
 
 /**
  * The built-in client id for the device-code flow: a community registration.
@@ -161,6 +165,10 @@ export function mailHostProblem(host: string): string | undefined {
 
 /** One mailbox account. Top-level shorthand fields act as shared defaults. */
 export interface AccountConfig {
+  /** Graph identity address; user remains the mailbox and From address. */
+  graphLoginUser?: string
+  agentSendPolicy?: AgentSendPolicy
+  mailMode?: 'send-receive' | 'receive-only'
   /** Incoming protocol only; outgoing messages still use SMTP. */
   receiveProtocol?: 'imap' | 'pop3'
   pop3?: ImapConfig
@@ -193,6 +201,7 @@ export interface AccountConfig {
   oauthProvider?: 'google' | 'microsoft'
   /** Individual Outlook accounts can inherit this choice or explicitly override it. */
   oauthFlow?: OAuthFlow
+  sendTransport?: 'smtp' | 'graph'
   /**
    * Escape hatch over the derived authentication scheme. Left unset, an account
    * pointed at the `outlook` provider or the Exchange Online IMAP host is an
@@ -216,12 +225,15 @@ export interface AccountConfig {
    * machine whose traffic is already routed needs no per-account setup.
    */
   proxy?: string
+  /** New policy; absent values preserve source-aware provider/global inheritance. */
+  network?: NetworkPreference
   inboxFolder?: string
   replyLocale?: string
   replyTimeZone?: string
 }
 
 export interface EmailConfig extends AccountConfig {
+  allowedDirectories?: string[]
   /** Workbench language preference; UI-only and never part of a mail account. */
   uiLocale?: 'auto' | 'zh' | 'en'
   /** Show browser new-mail notifications. UI policy only; default true. */
@@ -267,10 +279,7 @@ export interface EmailConfig extends AccountConfig {
   idleTimeoutMs?: number
 }
 
-export interface ProviderPreset {
-  imap: { host: string; port: number; secure: boolean }
-  smtp: { host: string; port: number; secure: boolean }
-}
+// ProviderPreset is re-exported from providers.ts.
 
 /**
  * Anything that can stand in for a provider: a built-in preset, or a custom
@@ -283,24 +292,7 @@ export interface EndpointPreset {
   label?: string
 }
 
-export const PROVIDER_PRESETS: Record<string, ProviderPreset> = {
-  qq: { imap: { host: 'imap.qq.com', port: 993, secure: true }, smtp: { host: 'smtp.qq.com', port: 465, secure: true } },
-  exmail: { imap: { host: 'imap.exmail.qq.com', port: 993, secure: true }, smtp: { host: 'smtp.exmail.qq.com', port: 465, secure: true } },
-  '163': { imap: { host: 'imap.163.com', port: 993, secure: true }, smtp: { host: 'smtp.163.com', port: 465, secure: true } },
-  '126': { imap: { host: 'imap.126.com', port: 993, secure: true }, smtp: { host: 'smtp.126.com', port: 465, secure: true } },
-  sina: { imap: { host: 'imap.sina.com', port: 993, secure: true }, smtp: { host: 'smtp.sina.com', port: 465, secure: true } },
-  aliyun: { imap: { host: 'imap.aliyun.com', port: 993, secure: true }, smtp: { host: 'smtp.aliyun.com', port: 465, secure: true } },
-  gmail: { imap: { host: 'imap.gmail.com', port: 993, secure: true }, smtp: { host: 'smtp.gmail.com', port: 465, secure: true } },
-  outlook: { imap: { host: 'outlook.office365.com', port: 993, secure: true }, smtp: { host: 'smtp.office365.com', port: 587, secure: false } },
-  icloud: { imap: { host: 'imap.mail.me.com', port: 993, secure: true }, smtp: { host: 'smtp.mail.me.com', port: 587, secure: false } },
-}
-
-export const PROVIDER_NAMES = Object.keys(PROVIDER_PRESETS)
-
-/** Documented POP endpoints; unsupported providers require an explicit host. */
-export const POP3_PRESETS: Record<string, string> = {
-  qq: 'pop.qq.com', exmail: 'pop.exmail.qq.com', '163': 'pop.163.com', '126': 'pop.126.com', gmail: 'pop.gmail.com',
-}
+// Built-in endpoints and names come from providers.ts.
 
 export const EMAIL_PASSWORD_ENV = 'DSH_EMAIL_PASSWORD'
 
@@ -321,6 +313,11 @@ export function draftAttachmentLimit(configuredBytes: number, transport?: Resolv
 
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
+  graphLoginUser?: string
+  agentSendPolicy?: AgentSendPolicy
+  mailMode?: 'send-receive' | 'receive-only'
+  providerId?: string
+  network: NetworkInput
   saveSent: boolean
   sentFolder?: string
   replyLocale?: string
@@ -351,6 +348,7 @@ export interface ResolvedEmailConfig {
   oauthProvider?: 'google' | 'microsoft'
   /** The default Outlook device-code flow stays implicit. */
   oauthFlow?: OAuthFlow
+  sendTransport?: 'smtp' | 'graph'
   imap: ImapConfig & { host: string; port: number; secure: boolean }
   smtp: SmtpConfig & { host: string; port: number; secure: boolean }
   /**
@@ -378,6 +376,8 @@ export function isOAuth2Account(provider: string | undefined, imapHost: string |
 
 /** Fully resolved plugin settings: the account map plus shared policy. */
 export interface ResolvedEmailSettings {
+  allowedDirectories?: readonly string[]
+  allowTrustedReply?: boolean
   recipientPolicies?: Map<string, RecipientPolicy>
   accounts: Map<string, ResolvedEmailConfig>
   defaultAccount: string
@@ -561,6 +561,8 @@ function normalizeAccountForYaml(value: unknown): unknown {
 export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccount?: string): ResolvedEmailSettings {
   const raw = config ?? {}
   const common: AccountConfig = {
+    agentSendPolicy: raw.agentSendPolicy,
+    mailMode: raw.mailMode,
     receiveProtocol: raw.receiveProtocol,
     pop3: raw.pop3,
     provider: raw.provider,
@@ -573,12 +575,15 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     clientSecret: raw.clientSecret,
     oauthProvider: raw.oauthProvider,
     oauthFlow: raw.oauthFlow,
+    sendTransport: raw.sendTransport,
+    graphLoginUser: raw.graphLoginUser,
     authKind: raw.authKind,
     imap: raw.imap,
     smtp: raw.smtp,
     saveSent: raw.saveSent,
     sentFolder: raw.sentFolder,
     proxy: raw.proxy,
+    network: raw.network,
     inboxFolder: raw.inboxFolder,
     replyLocale: raw.replyLocale,
     replyTimeZone: raw.replyTimeZone,
@@ -634,6 +639,8 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     recipientPolicies: parseRecipientPolicies(raw.trustedRecipientsYaml),
     defaultAccount: defaultName,
     sendApproval: raw.sendApproval !== false,
+    allowTrustedReply: raw.allowTrustedReply === true,
+    allowedDirectories: allowedDirectories(raw.allowedDirectories),
     markReadOnOpen: raw.markReadOnOpen !== false,
     maxBodyChars: clampInt(raw.maxBodyChars, 20000, 1000, 200000),
     downloadDir: raw.downloadDir?.trim() || defaultDownloadDir(),
@@ -703,6 +710,15 @@ export function mergeAccountDefaults(common: AccountConfig, account: AccountConf
   }
 }
 
+/** Validate shape here; candidate URLs are parsed only when their route is selected. */
+function networkPreference(value: unknown): NetworkPreference {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new Error('network 必须为对象')
+  const raw = value as Record<string, unknown>
+  if (raw.mode !== undefined && !['direct', 'proxy', 'auto'].includes(raw.mode as string)) throw new Error('network.mode 只能是 direct、proxy 或 auto')
+  if (raw.proxyUrl !== undefined && typeof raw.proxyUrl !== 'string') throw new Error('network.proxyUrl 必须为文本')
+  return { ...(raw.mode !== undefined ? { mode: raw.mode as NetworkPreference['mode'] } : {}), ...(raw.proxyUrl !== undefined ? { proxyUrl: raw.proxyUrl as string } : {}) }
+}
+
 /** Merge one account over shared defaults and its selected provider, then validate it. */
 function resolveAccount(
   name: string,
@@ -715,6 +731,21 @@ function resolveAccount(
   // Public settings persist the form's empty custom-server selection directly.
   // Normalize it like the legacy projection and YAML writer before preset lookup.
   const requested = (acc.provider === '' ? undefined : acc.provider) ?? (common.provider === '' ? undefined : common.provider)
+  const network: NetworkInput = {
+    ...(requested !== undefined ? { providerId: requested } : {}),
+    ...(acc.network !== undefined ? { account: networkPreference(acc.network) } : {}),
+    ...(acc.proxy != null ? { legacyAccountProxy: String(acc.proxy) } : {}),
+    ...(common.network !== undefined ? { global: networkPreference(common.network) } : {}),
+    ...(common.proxy != null ? { legacyGlobalProxy: String(common.proxy) } : {}),
+  }
+  const agentSendPolicy = acc.agentSendPolicy !== undefined ? acc.agentSendPolicy : common.agentSendPolicy
+  const graphLoginUser = normalizeGraphLoginUser(acc.graphLoginUser ?? common.graphLoginUser)
+  const sendTransport = acc.sendTransport ?? common.sendTransport ?? 'smtp'
+  if (!['smtp','graph'].includes(sendTransport)) throw new Error('sendTransport must be smtp or graph')
+  if (sendTransport === 'graph' && requested !== 'outlook') throw new Error('Graph 发信仅支持 Outlook OAuth2 账号')
+  const mailMode = acc.mailMode ?? common.mailMode ?? 'send-receive'
+  if (!['send-receive', 'receive-only'].includes(mailMode)) throw new Error('mailMode 无效')
+  const outgoing = { mailMode, ...(agentSendPolicy !== undefined ? { agentSendPolicy: parseAgentSendPolicy(agentSendPolicy) } : {}) }
   const saveSent = acc.saveSent ?? common.saveSent ?? false
   const rawSentFolder = acc.sentFolder ?? common.sentFolder
   if (typeof saveSent !== 'boolean') throw new Error('saveSent 必须为布尔值')
@@ -728,7 +759,7 @@ function resolveAccount(
     const sharedApi = common.provider === requested
     const key = String(acc.password || acc.apiKey || (sharedApi ? common.password || common.apiKey : '') || (allowEnvPassword ? process.env.DSH_AGENTMAIL_API_KEY ?? '' : '')).trim()
     if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user) || !key || key.length > 4096 || /[^\x21-\x7e]/.test(key)) throw new Error('AgentMail 账号需要有效邮箱地址和 API Key，请在「设置 → 邮件」补全后测试连接。')
-    return { saveSent: false, transport: 'agentmail', apiBase: requested === 'agentmail-eu' ? 'https://api.agentmail.eu' : 'https://api.agentmail.to', user,
+    return { ...outgoing, providerId: requested, network, saveSent: false, transport: 'agentmail', apiBase: requested === 'agentmail-eu' ? 'https://api.agentmail.eu' : 'https://api.agentmail.to', user,
       senderName: '', authUser: user, authPassword: key, password: key, authKind: 'password',
       imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true }, inboxFolder: 'INBOX',
       ...(acc.replyLocale ?? common.replyLocale ? {replyLocale:acc.replyLocale ?? common.replyLocale}:{}),
@@ -790,6 +821,7 @@ function resolveAccount(
   const flow = accountOAuthFlow(flowSetting)
   if (flowSetting && !flow) problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 browser`)
   const oauthProvider = acc.oauthProvider ?? common.oauthProvider ?? (requested === 'gmail' || imap.host?.toLowerCase() === 'imap.gmail.com' ? 'google' : 'microsoft')
+  if (sendTransport === 'graph' && (!oauth2 || oauthProvider !== 'microsoft')) throw new Error('Graph 发信仅支持 Outlook OAuth2 账号')
   // An OAuth2 account has no password on purpose: its credential is the token
   // in the OAuth2 store, and requiring a password would demand a secret
   // Microsoft no longer accepts for Exchange Online.
@@ -820,16 +852,9 @@ function resolveAccount(
       if (problem !== undefined) problems.push(`账号 "${name}" 的 smtp.host 不是有效主机名（${problem}）：只填服务器地址，例如 mail.example.com，不要带 https://、路径、端口或空格`)
     }
   }
-  // A proxy typo should read as a settings error here, not as an opaque connect
-  // failure minutes later when the account is first used.
+  // Preserve the legacy projection; resolveNetwork validates only the selected
+  // target route, after provider defaults and auto bypasses have been applied.
   const proxyValue = String(acc.proxy ?? common.proxy ?? '').trim()
-  if (proxyValue !== '') {
-    try {
-      parseProxyUrl(proxyValue)
-    } catch (error) {
-      problems.push(`账号 "${name}" 的代理地址无效：${error instanceof Error ? error.message : String(error)}`)
-    }
-  }
   if (problems.length > 0) {
     throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
   }
@@ -839,6 +864,11 @@ function resolveAccount(
   // client ID must not silently inherit the shared registration's secret.
   const clientSecret = acc.clientSecret ?? (acc.clientId && acc.clientId.trim() !== (common.clientId ?? '').trim() ? '' : common.clientSecret ?? '')
   return {
+    ...(requested !== undefined ? { providerId: requested } : {}),
+    network,
+    ...outgoing,
+    sendTransport,
+    ...(graphLoginUser ? { graphLoginUser } : {}),
     ...(receiveProtocol === 'pop3' ? { transport: 'pop3' as const, pop3 } : {}),
     saveSent,
     ...(sentFolder ? { sentFolder } : {}),
@@ -864,10 +894,25 @@ function resolveAccount(
   }
 }
 
+/** Optional Graph identity; never replaces the IMAP or From mailbox. */
+export function normalizeGraphLoginUser(value: unknown): string | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || value.length > 254 || /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/.test(value)) throw new Error('graphLoginUser 必须是有效的微软登录邮箱')
+  const address = value.trim()
+  if (address && !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(address)) throw new Error('graphLoginUser 必须是有效的微软登录邮箱')
+  return address || undefined
+}
+
 /** v0.1-compatible wrapper: resolve the single (or default) account. */
 export function resolveEmailConfig(config: EmailConfig | undefined): ResolvedEmailConfig {
   const settings = resolveEmailSettings(config)
   return settings.accounts.get(settings.defaultAccount)!
+}
+
+function allowedDirectories(value: unknown): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > 100 || value.some(x => typeof x !== 'string' || !x.trim() || /[\u0000-\u001f\u007f]/.test(x))) throw new Error('allowedDirectories 必须为明确目录的文本数组')
+  return [...new Set(value.map(x => x.trim()))]
 }
 
 export function clampInt(value: unknown, fallback: number, min: number, max: number): number {

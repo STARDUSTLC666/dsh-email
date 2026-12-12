@@ -23,10 +23,10 @@ async function draftApi(action, payload, upload, signal) {
 }
 
 const draftForm = draft => ({
-  account: draft.account || "", to: draft.to || "", cc: draft.cc || "", subject: draft.subject || "",
+  account: draft.account || "", to: draft.to || "", cc: draft.cc || "", bcc: draft.bcc || "", subject: draft.subject || "",
   text: draft.text || "", html: draft.html || "", sendAt: draft.sendAt || "", attachments: draft.attachments.map(file => file.id),
 });
-const draftState = state => ({
+const draftState = (state, receipt) => state === 'sent' && receipt?.submission?.transport === 'graph' ? dt('已提交至 Microsoft Graph', 'Submitted to Microsoft Graph') : ({
   draft: dt("未发送", "Not sent"),
   scheduled: dt('等待定时发送','Scheduled'),
   sending: dt("正在提交 / 待核对", "Submitting / check mailbox"),
@@ -35,7 +35,7 @@ const draftState = state => ({
 })[state] || state;
 const emptyRecipientPolicy = { skipApproval: false, addresses: [], domains: [], denyAddresses: [], denyDomains: [] };
 
-function useDraftRecipientCheck(open, account, to, cc) {
+function useDraftRecipientCheck(open, account, to, cc, bcc) {
   const [rules, setRules] = useState(null);
   const [result, setResult] = useState(null);
   useEffect(() => {
@@ -49,13 +49,13 @@ function useDraftRecipientCheck(open, account, to, cc) {
     return () => ctrl.abort();
   }, [open]);
 
-  const checkKey = open && account && to.trim() && rules?.accounts.includes(account) ? JSON.stringify([account, to, cc, rules.revision]) : null;
+  const checkKey = open && account && to.trim() && rules?.accounts.includes(account) ? JSON.stringify([account, to, cc, bcc, rules.revision]) : null;
   useEffect(() => {
     if (!checkKey) return;
     const ctrl = new AbortController();
     const policy = Object.hasOwn(rules.policies, account) ? rules.policies[account] : emptyRecipientPolicy;
     const timer = setTimeout(() => {
-      draftApi('matchRules', { account, to, cc, policy }, undefined, ctrl.signal)
+      draftApi('matchRules', { account, to, cc, bcc, policy }, undefined, ctrl.signal)
         .then(matching => { if (!ctrl.signal.aborted) setResult({ key: checkKey, matching }); })
         .catch(error => { if (!ctrl.signal.aborted) setResult({ key: checkKey, error: emailError(error) }); });
     }, 300);
@@ -109,7 +109,7 @@ function DraftSendReview({ preview, busy, acknowledged, onAcknowledge }) {
       preview.draft.sendAt ? h('div', null, h('dt', null, dt('定时发送时间', 'Scheduled send time')), h('dd', null, formatDate(preview.draft.sendAt))) : null),
     preview.matching.blocked ? h(W.Status, { tone: 'error' }, dt('有收件人命中禁止规则，无法发送。请修改草稿或收件人规则。', 'A recipient is blocked. Change the draft or recipient rules before sending.')) : null,
     h('ul', { className: draftCss.recipients }, preview.matching.rows.map((row, index) => h('li', { key: index, 'data-blocked': row.blocked },
-      (row.field === 'cc' ? 'Cc: ' : 'To: ') + contactLabelOf(row.address) + ' · ' + (row.blocked ? dt('禁止发送：', 'Blocked: ') + row.value : row.matched ? dt('匹配可信规则', 'Matches a trusted rule') : dt('需要确认', 'Needs confirmation'))))),
+      (row.field === 'bcc' ? 'Bcc: ' : row.field === 'cc' ? 'Cc: ' : 'To: ') + contactLabelOf(row.address) + ' · ' + (row.blocked ? dt('禁止发送：', 'Blocked: ') + row.value : row.matched ? dt('匹配可信规则', 'Matches a trusted rule') : dt('需要确认', 'Needs confirmation'))))),
     h(DraftSafeBody, { rich: preview.body?.rich, text: preview.body?.text || preview.draft.text }),
     preview.body?.rich?.nodes?.length ? h('details', { className: draftCss.plainAlternative },
       h('summary', null, dt('查看纯文本备选','View plain-text alternative')), h('pre', null, preview.body.text)) : null,
@@ -167,7 +167,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   const dirty = !!selected && !!form && JSON.stringify(form) !== JSON.stringify(draftForm(selected));
   const locked = !selected || selected.state !== 'draft';
   const sender = form?.account || defaultAccount;
-  const live = useDraftRecipientCheck(editorOpen && !locked, sender, form?.to || '', form?.cc || '');
+  const live = useDraftRecipientCheck(editorOpen && !locked, sender, form?.to || '', form?.cc || '', form?.bcc || '');
   const denied = live?.matching?.rows.filter(row => row.blocked) || [];
   const attachmentCap = data.attachmentLimits?.[sender] ?? data.attachmentLimit ?? 20 * 1024 * 1024;
   const capLabel = draftAttachmentSize(attachmentCap);
@@ -313,7 +313,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
     return run(async () => {
       try {
         const sendAt = preview.draft.sendAt;
-        const value = await draftApi(sendAt ? 'schedule' : 'send', { id: selected.id, preview: preview.id, confirmed: true, ...(sendAt ? { sendAt } : {}) });
+        const value = await draftApi(sendAt ? 'schedule' : 'send', { id: selected.id, preview: preview.id, nonce: preview.nonce, confirmed: true, ...(sendAt ? { sendAt } : {}) });
         adopt(value.draft);
       } finally {
         setPreview(null);
@@ -523,8 +523,9 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
           else void run(() => switchTo(target));
         } }, dt('重新打开服务器版本', 'Reopen saved version')))) : null),
       h(W.Status, { tone: 'success' }, notice),
-      h('p', { className: draftCss.hint, role: 'status' }, dirty ? dt('有未保存的编辑', 'Unsaved edits') : draftState(selected.state)),
+      h('p', { className: draftCss.hint, role: 'status' }, dirty ? dt('有未保存的编辑', 'Unsaved edits') : draftState(selected.state, selected.receipt)),
       selected.reply ? h(W.Status, null, dt('此草稿回复原邮件，保留会话关联与原文引用。请在引用上方填写回复，预览后再确认发送。', 'This draft replies in the original thread and includes a quoted copy. Write above the quote, then review and confirm before sending.')) : null,
+      selected.requestId && selected.receipt?.submission?.transport !== 'graph' ? h('p', { className: draftCss.hint }, dt('请求编号：', 'Request ID: ') + selected.requestId + ' · ' + draftState(selected.state, selected.receipt)) : null,
       selected.error ? h(W.Status, { tone: 'warn' }, selected.error) : null,
       h('div', { className: draftCss.fields },
         h('div', { className: draftCss.field },
@@ -536,11 +537,12 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
             onChange: value => change('account', value) })),
         recipientField('to', dt('收件人 To', 'Recipients To'), denied.some(row => row.field === 'to')),
         recipientField('cc', dt('抄送 Cc', 'Copy Cc'), denied.some(row => row.field === 'cc')),
+        recipientField('bcc', dt('密送 Bcc', 'Blind copy Bcc'), denied.some(row => row.field === 'bcc')),
         field('subject', dt('主题', 'Subject'))),
       denied.length ? h(W.Status, { tone: 'error' },
         dt('有收件人命中禁止规则，无法发送。请修改草稿或收件人规则。', 'A recipient is blocked. Change the draft or recipient rules before sending.'),
         h('ul', { className: draftCss.recipients }, denied.map(row => h('li', { key: row.field + row.address },
-          (row.field === 'to' ? 'To: ' : 'Cc: ') + contactLabelOf(row.address) + ' · ' + row.value)))) : live?.error ? h(W.Status, { tone: 'warn' }, live.error) : null,
+          (row.field === 'bcc' ? 'Bcc: ' : row.field === 'to' ? 'To: ' : 'Cc: ') + contactLabelOf(row.address) + ' · ' + row.value)))) : live?.error ? h(W.Status, { tone: 'warn' }, live.error) : null,
       h(DraftBodyEditor, { id, mode, setMode: changeMode, form, locked, busy, onChange: change }),
       !locked || selected.sendAt ? h(ScheduleDraftField, { key: selected.id, value: form.sendAt, disabled: locked || busy, onChange: value => change('sendAt', value) }) : null,
       selected.state === 'scheduled' ? h(W.Button, { disabled: busy, onClick: () => run(async () => {
@@ -554,6 +556,17 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
       !locked ? h('label', { className: draftCss.upload },
         h('span', { className: draftCss.hint }, dt('添加附件（最多 10 个 / 合计 ', 'Add attachments (up to 10 files / ') + capLabel + dt('）', ' total)')),
         h('input', { type: 'file', multiple: true, disabled: busy, 'aria-label': dt('添加附件', 'Add attachments'), onChange: upload })) : null,
+      selected.receipt?.submission?.transport === 'graph' ? h(React.Fragment, null,
+        h(W.Status, { tone: 'info' }, dt('已提交至 Microsoft Graph', 'Submitted to Microsoft Graph')),
+        h('details', { className: draftCss.plainAlternative },
+          h('summary', null, dt('提交详情', 'Submission details')),
+          h('div', null, dt('Microsoft Graph 已受理请求（202）。', 'Microsoft Graph accepted the request (202).')),
+          h('div', null, dt('提交目标：', 'Submitted recipients: ') + (selected.receipt.submission.recipients?.join(', ') || [selected.to, selected.cc, selected.bcc].filter(Boolean).join(', '))),
+          h('div', null, dt('这是提交回执，不代表最终送达；该草稿不会再次发送。', 'This submission receipt does not confirm delivery. This draft will not send again.')),
+          selected.requestId ? h('div', null, dt('请求编号：', 'Request ID: ') + selected.requestId) : null,
+          selected.receipt.submission.requestId ? h('div', null, 'Graph request-id: ' + selected.receipt.submission.requestId) : null,
+          selected.receipt.submission.clientRequestId ? h('div', null, 'client-request-id: ' + selected.receipt.submission.clientRequestId) : null,
+          selected.receipt.submission.date ? h('div', null, 'UTC: ' + selected.receipt.submission.date) : null)) :
       selected.receipt ? h(W.Status, { tone: selected.receipt.rejected.length || selected.receipt.sentCopy?.status === 'failed' ? 'warn' : 'success' },
         (selected.receipt.rejected.length ? dt('部分地址被服务器拒绝，邮件不会自动重发。服务器接受：', 'Some addresses were rejected. This email will not retry automatically. Server accepted: ')
           : dt('服务器已返回回执，邮件不会再次发送。服务器接受：', 'Server receipt saved. This draft will not send again. Server accepted: ')) +
@@ -614,7 +627,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   h('ul', { className: draftCss.batchSummary },
     batchPreviewItems.map(draft => h('li', { key: draft.id },
       h('strong', null, draft.subject || dt('未命名草稿', 'Untitled draft')),
-      h('small', { className: draftCss.hint }, (draft.account || dt('尚未选择账号', 'No account selected')) + ' · ' + (selected?.id === draft.id && dirty ? dt('未保存', 'Unsaved') : draftState(draft.state))))),
+      h('small', { className: draftCss.hint }, (draft.account || dt('尚未选择账号', 'No account selected')) + ' · ' + (selected?.id === draft.id && dirty ? dt('未保存', 'Unsaved') : draftState(draft.state, draft.receipt))))),
     batchHiddenCount > 0 ? h('li', { key: 'more', className: draftCss.hint },
       batchHiddenCount === 1
         ? dt('以及其余 1 份草稿', 'And 1 more draft')
@@ -684,7 +697,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
             onClick: () => { setListNotice(null); requestSwitch({ kind: 'open', id: draft.id }); },
           },
           h('span', null, h('strong', null, title), h('small', { className: draftCss.hint }, draft.account || dt('尚未选择账号', 'No account selected'))),
-          h('small', { className: clsx(draftCss.hint, draftCss.draftState) }, selected?.id === draft.id && dirty ? dt('未保存', 'Unsaved') : draftState(draft.state))));
+          h('small', { className: clsx(draftCss.hint, draftCss.draftState) }, selected?.id === draft.id && dirty ? dt('未保存', 'Unsaved') : draftState(draft.state, draft.receipt))));
         }))
         : h(W.Empty, { title: dt('还没有草稿', 'No drafts yet'), icon: 'mail' }, dt('点击上方“写邮件”开始。', 'Choose Compose above to begin.'))) :
       !editorOpen && error && !pending && !batchDeleteOpen ? h(W.Dialog, { title: composeTitle, closeLabel, onClose: () => setError('') }, h(W.Status, { tone: 'error' }, error)) : null,

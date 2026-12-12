@@ -1,4 +1,4 @@
-import type { EmailSendResult } from './types.js';
+import type { EmailSendResult, GraphSubmissionReceipt } from './types.js';
 export type DraftState = 'draft' | 'scheduled' | 'sending' | 'sent' | 'uncertain';
 export interface DraftAttachment {
     id: string;
@@ -14,6 +14,8 @@ export interface EmailDraft {
     cc: string;
     subject: string;
     text: string;
+    bcc?: string;
+    requestId?: string;
     html?: string;
     sendAt?: string;
     scheduleKey?: string;
@@ -36,10 +38,51 @@ export interface DraftFields {
     account: string;
     to: string;
     cc: string;
+    bcc?: string;
     subject: string;
     text: string;
     html?: string;
     sendAt?: string;
+}
+export type OutgoingKey = Readonly<{
+    accountIdentity: string;
+    requestId: string;
+}>;
+export interface OutgoingReceipt {
+    readonly messageId: string;
+    readonly submission?: Readonly<GraphSubmissionReceipt>;
+    readonly sentCopy?: Readonly<{
+        status: 'saved' | 'exists' | 'failed';
+    }>;
+}
+export type OutgoingCompletion = Readonly<{
+    state: 'submitted';
+    accepted: readonly string[];
+    rejected: readonly string[];
+    receipt: OutgoingReceipt;
+    reason?: string;
+}> | Readonly<{
+    state: 'blocked' | 'failed';
+    precommit: true;
+    rejected?: readonly string[];
+    reason?: string;
+}> | Readonly<{
+    state: 'uncertain';
+    accepted?: readonly string[];
+    rejected?: readonly string[];
+    receipt?: OutgoingReceipt;
+    reason?: string;
+}>;
+export interface OutgoingRecord extends OutgoingKey {
+    readonly intentHash: string;
+    readonly state: 'submitting' | 'blocked' | 'failed' | 'submitted' | 'uncertain';
+    readonly createdAt: string;
+    readonly updatedAt: string;
+    readonly terminalAt?: string;
+    readonly accepted: readonly string[];
+    readonly rejected: readonly string[];
+    readonly receipt?: OutgoingReceipt;
+    readonly reason?: string;
 }
 export type DraftBatchSkipReason = 'missing' | 'conflict' | 'busy';
 export interface DraftBatchSkip {
@@ -64,8 +107,15 @@ export declare class DraftStore {
     list(): Promise<EmailDraft[]>;
     private load;
     private write;
+    private acquireLock;
     private withLock;
     private mutate;
+    private outgoingLock;
+    /** The document lock is held; the activity lock is always attempted without waiting. */
+    private existingOutgoing;
+    getOutgoing(input: OutgoingKey, signal?: AbortSignal): Promise<OutgoingRecord | undefined>;
+    /** Persist the reservation before dispatch; hold the per-request activity lock through result persistence. */
+    withOutgoingReservation(input: OutgoingKey, intentHash: string, submit: (signal: AbortSignal) => Promise<OutgoingCompletion>, signal?: AbortSignal): Promise<OutgoingRecord>;
     get(id: string): Promise<EmailDraft>;
     create(fields: DraftFields, attachments?: DraftAttachment[], signal?: AbortSignal, reply?: EmailDraft['reply']): Promise<EmailDraft>;
     change(id: string, expectedRevision: unknown, action: (draft: EmailDraft) => void, signal?: AbortSignal): Promise<EmailDraft>;

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { attachDraftOutgoing, authenticatedDraftClient } from './draft-auth-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, stat, rm, mkdir } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
@@ -10,12 +11,13 @@ import { buildEmailTools } from '../lib/tools.js'
 async function setup(t, sender) {
   const home = await mkdtemp(join(import.meta.dirname, '.draft-fixture-'))
   t.after(async () => { assert.equal(dirname(home), import.meta.dirname); await rm(home, { recursive: true, force: true }) })
-  const config = { user: 'sender@example.test', password: 'synthetic-secret', senderName: '合成测试', imap: { host: '127.0.0.1' }, smtp: { host: '127.0.0.1' } }, value = { sendApproval: true, trustedRecipientsYaml: '' }, sends = []
+  const config = { allowedDirectories: [home], user: 'sender@example.test', password: 'synthetic-secret', senderName: '合成测试', imap: { host: '127.0.0.1' }, smtp: { host: '127.0.0.1' } }, value = { sendApproval: true, trustedRecipientsYaml: '' }, sends = []
   let revision = 1
   const runtime = { getSettingsValue: () => value, getEffectiveSettings: () => resolveEmailSettings(config), getPool: () => ({ async sendPrepared(...args) { sends.push(args); if (sender) return sender(...args); return { account: args[0], messageId: '<synthetic@example.test>', accepted: ['alice@example.test'], rejected: [], response: '250 accepted' } } }) }
   const settings = { snapshot: async () => ({ accounts: [...runtime.getEffectiveSettings().accounts.keys()], settings: { value, revision }, writable: true }), saveRecipientRules: async (text, expected) => { if (expected !== revision) throw Object.assign(new Error('settings changed'), { code: 'SETTINGS_CONFLICT' }); value.trustedRecipientsYaml = text; revision++ } }
   let now = Date.now()
-  const store = new DraftStore(home), backend = new EmailDraftBackend(runtime, settings, { store, now: () => now })
+  const store = new DraftStore(home); attachDraftOutgoing(runtime, store)
+  const backend = authenticatedDraftClient(new EmailDraftBackend(runtime, settings, { store, now: () => now })).client
   return { home, store, backend, config, value, sends, runtime, tick: ms => { now += ms }, fields: { account: 'default', to: 'Alice <alice@example.test>', cc: 'bob@example.test', subject: '测试草稿', text: '纯文本内容' }, request: (body, headers = {}, signal) => backend.fetch(new Request('http://127.0.0.1' + EMAIL_DRAFT_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-email-draft': '1', ...headers }, body: JSON.stringify(body), signal })) }
 }
 test('drafts persist across backend restarts and remain usable before mailbox configuration', async t => {
@@ -109,7 +111,8 @@ test('concurrent confirmations from separate backends submit at most one message
   let release, entered
   const holding = new Promise(resolve => { release = resolve }), started = new Promise(resolve => { entered = resolve })
   const x = await setup(t, async () => { entered(); await holding; return { account: 'default', accepted: ['alice@example.test'], rejected: [], messageId: 'one', response: '250' } })
-  const second = new EmailDraftBackend(x.runtime, { snapshot: async () => ({ accounts: ['default'], settings: { value: x.value, revision: 1 } }) }, { store: new DraftStore(x.home) })
+  const secondRaw = new EmailDraftBackend(x.runtime, { snapshot: async () => ({ accounts: ['default'], settings: { value: x.value, revision: 1 } }) }, { store: new DraftStore(x.home) })
+  const second = authenticatedDraftClient(secondRaw).client
   const draft = await x.backend.create(x.fields), a = await x.backend.action({ action: 'preview', id: draft.id, revision: 1 }), b = await second.action({ action: 'preview', id: draft.id, revision: 1 })
   const send = x.backend.action({ action: 'send', id: draft.id, preview: a.id, confirmed: true }); await started
   try {
@@ -134,7 +137,7 @@ test('a process crash leaves an uncertain record after the lock is free, never a
 test('aborting an in-flight submit persists uncertainty and does not prevent other drafts', async t => {
   let entered
   const started = new Promise(resolve => { entered = resolve }), controller = new AbortController()
-  const x = await setup(t, async (...args) => { entered(); const signal = args.at(-1); await new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason), { once: true }) }) }), draft = await x.backend.create(x.fields), preview = await x.backend.action({ action: 'preview', id: draft.id, revision: 1 })
+  const x = await setup(t, async (...args) => { entered(); const signal = args[6]; await new Promise((_resolve, reject) => { signal.addEventListener('abort', () => reject(signal.reason), { once: true }) }) }), draft = await x.backend.create(x.fields), preview = await x.backend.action({ action: 'preview', id: draft.id, revision: 1 })
   const send = x.backend.action({ action: 'send', id: draft.id, preview: preview.id, confirmed: true }, controller.signal); await started; controller.abort(new Error('cancelled'))
   assert.equal((await send).draft.state, 'uncertain'); assert.equal((await x.store.get(draft.id)).state, 'uncertain')
   assert.equal((await x.backend.create(x.fields)).state, 'draft')

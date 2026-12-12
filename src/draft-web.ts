@@ -1,4 +1,5 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, stat } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
@@ -12,13 +13,23 @@ import type { EmailSendResult } from './types.js'
 import { prepareMailBody } from './outgoing-body.js'
 import { richEmailBody } from './rich-body.js'
 import { scheduledTime } from './scheduled-time.js'
+import { createWebMailInvocationBroker, createScheduleMailInvocationBroker, readPreparedMail, type MailCarrier, type MailInvocation, type PreparedMail, type ConfirmedReview } from './approval.js'
+import type { OutgoingInput } from './outgoing-coordinator.js'
+
+const authenticatedMail = new AsyncLocalStorage<MailCarrier>()
+const authorizationRequired = () => Object.assign(new Error('A current authenticated mail carrier is required'), { code: 'AUTHORIZATION_REQUIRED' })
+function requestIdFor(draft: EmailDraft): string {
+  if (draft.requestId) return draft.requestId
+  const hex = createHash('sha256').update(draft.id + ':' + draft.revision).digest('hex')
+  return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-8'+hex.slice(17,20)+'-'+hex.slice(20,32)
+}
 
 export const EMAIL_DRAFT_ROUTE = '/api/dsh-email/drafts'
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const json = (status: number, value: unknown): Response => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
 interface Options { store?: DraftStore; now?: () => number }
 interface AttachmentSnapshot { id: string; filename: string; content: Buffer }
-interface Plan { id: string; created: number; key: string; draft: EmailDraft; attachments: AttachmentSnapshot[] }
+interface Plan { id: string; created: number; key: string; draft: EmailDraft; attachments: AttachmentSnapshot[]; raw?: OutgoingInput; context?: MailInvocation; mail?: PreparedMail; review?: ConfirmedReview; nonce?: string; blocked?: boolean; source?: 'web' | 'tool' }
 const editable = (draft: EmailDraft): void => { if (draft.state !== 'draft') throw new DraftError('已提交或结果未确定的邮件不能再次发送；请先去邮箱核对，必要时复制为新草稿', 'draft-submitted') }
 const view = (draft: EmailDraft) => ({ ...draft, attachments: draft.attachments.map(({ id, filename }) => ({ id, filename })) })
 
@@ -59,7 +70,19 @@ export class EmailDraftBackend {
   private scheduleGeneration = 0
   private scheduleActive = false
   private scheduleError = ''
-  constructor(private readonly runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'>, private readonly settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, private readonly options: Options = {}) { this.store = options.store ?? new DraftStore() }
+  private readonly scheduleGrants = new WeakMap<object,{plan:Plan;sendAt:string;exec:any;agent:unknown;callId:unknown;signal:unknown;expires:number}>()
+  private readonly webBroker = createWebMailInvocationBroker(exec => this.coordinator().plan(exec.arguments as object, this.store.root), () => authenticatedMail.getStore())
+  constructor(private readonly runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'> & Partial<Pick<EmailRuntime, 'outgoing' | 'store'>>, private readonly settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, private readonly options: Options = {}) { this.store = options.store ?? runtime.store ?? new DraftStore() }
+  private coordinator() { if (!this.runtime.outgoing) throw authorizationRequired(); return this.runtime.outgoing }
+  private raw(draft: EmailDraft): OutgoingInput { return Object.freeze({ requestId: requestIdFor(draft), account: draft.account, to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, ...(draft.html ? {html:draft.html} : {}), attachments:Object.freeze(draft.attachments.map(file=>file.path)), attachmentNames:Object.freeze(draft.attachments.map(file=>file.filename)), ...(draft.reply ? {reply:Object.freeze({...draft.reply})}: {}) }) }
+  private async prepared(raw: OutgoingInput, source: 'web' | 'tool', signal?: AbortSignal, validate:()=>Promise<boolean>|boolean=()=>true) {
+    const broker = source === 'web' ? this.webBroker : createScheduleMailInvocationBroker(exec=>this.coordinator().plan(exec.arguments as object,this.store.root),validate)
+    const exec={name:source==='web'?'email_draft_send':'email_schedule_submit',arguments:raw,signal}
+    const decision=await broker.run(exec,async()=>({kind:'allow'}))
+    if(decision.kind!=='allow')throw authorizationRequired()
+    const context=broker.take(raw),mail=await this.coordinator().prepare(raw,context,signal),snapshot=readPreparedMail(mail).snapshot
+    return {context,mail,attachments:snapshot.attachments.map((file,index)=>({id:String(index),filename:file.filename,content:Buffer.from(file.content)}))}
+  }
   private now(): number { return this.options.now?.() ?? Date.now() }
   private prune(): void { for (const [id, plan] of this.plans) if (this.now() - plan.created > 10 * 60 * 1000) this.plans.delete(id) }
   private invalidate(id: string): void { for (const [key, plan] of this.plans) if (plan.draft.id === id) this.plans.delete(key) }
@@ -155,7 +178,7 @@ export class EmailDraftBackend {
       if (!snapshot.accounts.includes(body.account)) throw new DraftError('账号已改变，请重新加载规则')
       const single = parseRecipientPolicies(JSON.stringify({ [body.account]: body.policy })).get(body.account)!
       if (!single) throw new DraftError('请填写完整的收件人规则')
-      if (body.action === 'matchRules') return matchRecipients(String(body.to ?? ''), String(body.cc ?? ''), single)
+      if (body.action === 'matchRules') return matchRecipients(String(body.to ?? ''), String(body.cc ?? ''), single, String(body.bcc ?? ''))
       const all = parseRecipientPolicies(snapshot.settings.value.trustedRecipientsYaml); all.set(body.account, single)
       await this.settings.saveRecipientRules(serializeRecipientPolicies(all), body.revision as number)
       return this.action({ action: 'rules' }, signal)
@@ -218,40 +241,81 @@ export class EmailDraftBackend {
     if (body.action === 'preview') {
       editable(draft); if (draft.revision !== body.revision) throw new DraftError('草稿已改变，请保存后重新预览', 'draft-conflict')
       if (!draft.subject) throw new DraftError('请先填写并保存邮件主题')
-      const connection = this.connection(draft.account), matching = await matchRecipients(draft.to, draft.cc, connection.policy), attachments = await this.attachments(draft, connection.cap, signal)
+      if(!authenticatedMail.getStore())throw authorizationRequired()
+      const connection = this.connection(draft.account), matching = await matchRecipients(draft.to, draft.cc, connection.policy)
+      if(draft.bcc){const hidden=await matchRecipients(draft.bcc,'',connection.policy);matching.rows.push(...hidden.rows.map(row=>({...row,field:'bcc' as 'to'})));matching.blocked ||= hidden.blocked;matching.skipsApproval &&= hidden.skipsApproval}
+      const raw=this.raw(draft), prepared=matching.blocked?undefined:await this.prepared(raw,'web',signal)
+      const attachments=prepared?.attachments.map((file,index)=>({...file,id:draft.attachments[index].id,filename:draft.attachments[index].filename}))??[]
+      const proof=prepared?await this.webBroker.preview(prepared.mail,prepared.context):undefined
       if (connection.config.transport === 'pop3' && !connection.config.smtp.host) throw new DraftError('此账号只配置了 POP3 收信；请先补全 SMTP 发信设置。草稿未发送且仍可编辑。', 'smtp-missing')
       if (connection.key !== this.connection(draft.account).key || (await this.store.get(id)).revision !== draft.revision) throw new DraftError('草稿或账号已改变，请重新预览', 'draft-conflict')
       const rendered = prepareMailBody(draft.text, draft.html)
       this.invalidate(id); if (this.plans.size >= 3) this.plans.delete(this.plans.keys().next().value!)
-      const plan: Plan = { id: randomUUID(), created: this.now(), key: connection.key, draft, attachments }; this.plans.set(plan.id, plan)
-      return { id: plan.id, draft: view(draft), body: { ...rendered, rich: richEmailBody(rendered.html, [], true) }, from: { address: connection.config.user, name: connection.config.senderName }, matching, attachments: attachments.map(({ id, filename, content }) => ({ id, filename, size: content.length, sha256: createHash('sha256').update(content).digest('hex') })), expiresAt: plan.created + 10 * 60 * 1000 }
+      const plan: Plan = { id: randomUUID(), created: this.now(), key: connection.key, draft, raw, ...prepared, ...proof, attachments, blocked:matching.blocked, source:'web' }; this.plans.set(plan.id, plan)
+      return { id: plan.id, nonce:plan.nonce, requestId:raw.requestId, draft: view(draft), body: { ...rendered, rich: richEmailBody(rendered.html, [], true) }, from: { address: connection.config.user, name: connection.config.senderName }, matching, attachments: attachments.map(({ id, filename, content }) => ({ id, filename, size: content.length, sha256: createHash('sha256').update(content).digest('hex') })), expiresAt: plan.created + 10 * 60 * 1000 }
     }
     if(body.action==='schedule'){
       if(body.confirmed!==true)throw new DraftError('请核对正文、收件人和时间后确认定时发送')
       const plan=typeof body.preview==='string'?this.plans.get(body.preview):undefined
       if(!plan||plan.draft.id!==id)throw new DraftError('预览已过期或已用过，请重新预览','draft-preview-expired')
-      const sendAt=scheduledTime(body.sendAt??draft.sendAt,this.now()),copies:DraftAttachment[]=[]
+      if(plan.source!=='web'||!plan.context||!plan.mail||!plan.review||typeof body.nonce!=='string')throw authorizationRequired()
+      await this.webBroker.confirm(plan.review,plan.context,body.nonce)
+      await this.coordinator().authorize(plan.mail,plan.context,plan.review)
+      return this.queuePlan(plan,scheduledTime(body.sendAt??draft.sendAt,this.now()),signal)
+    }
+
+    if (body.action === 'send') {
+      if(draft.sendAt)throw new DraftError('此草稿已填写定时时间；请确认定时发送，或先清除时间再立即发送')
+      if (body.confirmed !== true) throw new DraftError('请核对预览后明确确认发送')
+      const plan = typeof body.preview === 'string' ? this.plans.get(body.preview) : undefined
+      if (!plan || plan.draft.id !== id) throw new DraftError('预览已过期或已用过，请重新预览', 'draft-preview-expired')
+      if(plan.blocked)throw new RecipientPolicyError(['One or more recipients are denied'])
+      if(plan.source!=='web'||!plan.context||!plan.review||typeof body.nonce!=='string')throw authorizationRequired()
+      await this.webBroker.confirm(plan.review,plan.context,body.nonce)
+      return this.sendPlan(plan,signal)
+    }
+    throw new DraftError('不支持此草稿操作')
+  }
+  private async queuePlan(plan:Plan,sendAt:string,signal?:AbortSignal):Promise<{draft:unknown}>{
+      const id=plan.draft.id,draft=plan.draft,copies:DraftAttachment[]=[]
       try {
         for(const item of plan.attachments){const owned={id:item.id,...this.store.uploadPath(id,item.filename),owned:true};copies.push(owned);await this.writeUpload(owned.path,item.content,signal)}
         const queued=await this.store.sendLock(id,async current=>{
           const before=await this.store.get(id);editable(before)
           if(before.revision!==plan.draft.revision||plan.key!==this.connection(before.account).key)throw new DraftError('草稿、账号或规则已改变，请重新预览','draft-conflict')
           await assertRecipientsAllowed(before.to,before.cc,this.connection(before.account).policy)
-          return this.store.change(id,before.revision,value=>{editable(value);value.state='scheduled';value.sendAt=sendAt;value.scheduleKey=plan.key;value.attachments=copies;value.scheduledAttachments=Object.fromEntries(plan.attachments.map(item=>[item.id,createHash('sha256').update(item.content).digest('hex')]));delete value.error},current)
+          return this.store.change(id,before.revision,value=>{editable(value);value.state='scheduled';value.requestId=plan.raw?.requestId;value.sendAt=sendAt;value.scheduleKey=plan.key;value.attachments=copies;value.scheduledAttachments=Object.fromEntries(plan.attachments.map(item=>[item.id,createHash('sha256').update(item.content).digest('hex')]));delete value.error},current)
         },signal)
         this.invalidate(id)
         for(const item of draft.attachments)await this.store.removeOwnedFile(id,item)
         void this.armSchedule();return{draft:view(queued)}
       }catch(error){for(const item of copies)await this.store.removeOwnedFile(id,item);throw error}
-    }
-    if (body.action === 'send') {
-      if(draft.sendAt)throw new DraftError('此草稿已填写定时时间；请确认定时发送，或先清除时间再立即发送')
-      if (body.confirmed !== true) throw new DraftError('请核对预览后明确确认发送')
-      const plan = typeof body.preview === 'string' ? this.plans.get(body.preview) : undefined
-      if (!plan || plan.draft.id !== id) throw new DraftError('预览已过期或已用过，请重新预览', 'draft-preview-expired')
-      return this.sendPlan(plan,signal)
-    }
-    throw new DraftError('不支持此草稿操作')
+  }
+  /** Called only by the installed host tool hook; no JSON action can create this grant. */
+  async approveSchedule(exec:any,next:()=>Promise<any>,approval:{request(input:any):Promise<string>}|undefined):Promise<any>{
+    const args=exec.arguments
+    if(!args||typeof args!=='object'||!Object.isFrozen(args))throw authorizationRequired()
+    this.scheduleGrants.delete(args)
+    const draft=await this.store.get(args.id),sendAt=scheduledTime(args.sendAt,this.now()),key=this.connection(draft.account).key
+    if(args.revision!==undefined&&args.revision!==draft.revision)throw new DraftError('草稿已改变，请重新确认','draft-conflict')
+    if(!approval)return{kind:'deny',reason:'定时发送需要单独确认，请打开邮件草稿页'}
+    const decision=await approval.request({agent:exec.agent,toolName:exec.name,callId:exec.callId,signal:exec.signal,reason:'定时发送 '+sendAt+'；账号 '+draft.account+'；收件人 '+draft.to+'；Cc '+draft.cc+'；Bcc '+(draft.bcc||'')+'；主题 '+draft.subject+'；正文 '+draft.text.slice(0,2000)})
+    if(decision!=='allowed-once')return{kind:'deny',reason:'定时发送尚未确认，未安排发送'}
+    const downstream=await next()
+    if(downstream?.kind!=='allow')return downstream
+    const validate=async()=>{const current=await this.store.get(draft.id);return current.state==='draft'&&current.revision===draft.revision&&this.connection(current.account).key===key}
+    if(!await validate())throw authorizationRequired()
+    const raw=this.raw(draft),prepared=await this.prepared(raw,'tool',exec.signal,validate)
+    const plan:Plan={id:randomUUID(),created:this.now(),key,draft,raw,...prepared,source:'tool'}
+    plan.attachments=plan.attachments.map((file,index)=>({...file,id:draft.attachments[index].id,filename:draft.attachments[index].filename}))
+    this.scheduleGrants.set(args,{plan,sendAt,exec,agent:exec.agent,callId:exec.callId,signal:exec.signal,expires:Date.now()+60000})
+    return downstream
+  }
+  async executeSchedule(args:object,exec:any):Promise<unknown>{
+    const grant=this.scheduleGrants.get(args);this.scheduleGrants.delete(args)
+    if(!grant||grant.expires<=Date.now()||grant.exec!==exec||exec.arguments!==args||exec.agent!==grant.agent||exec.callId!==grant.callId||exec.signal!==grant.signal)throw authorizationRequired()
+    await this.coordinator().authorize(grant.plan.mail!,grant.plan.context!)
+    return this.queuePlan(grant.plan,grant.sendAt,exec.signal)
   }
   private async sendPlan(plan:Plan,signal?:AbortSignal,scheduled=false):Promise<{draft:unknown}>{
     const id=plan.draft.id
@@ -260,21 +324,40 @@ export class EmailDraftBackend {
       const before=await this.store.get(id);canSend(before)
       if(before.revision!==plan.draft.revision||plan.key!==this.connection(before.account).key)throw new DraftError('草稿、账号或规则已改变，请重新预览','draft-conflict')
       await assertRecipientsAllowed(before.to,before.cc,this.connection(before.account).policy)
-      const pool=this.runtime.getPool();current.throwIfAborted()
+      current.throwIfAborted()
+      if(scheduled){
+        const raw=this.raw(before),prepared=await this.prepared(raw,'tool',current,async()=>{
+          const latest=await this.store.get(id)
+          return (latest.state==='scheduled'&&latest.revision===before.revision||latest.state==='sending'&&latest.revision===before.revision+1)&&latest.requestId===raw.requestId&&latest.scheduleKey===this.connection(latest.account).key
+        })
+        if(prepared.attachments.length!==before.attachments.length||prepared.attachments.some((file,index)=>createHash('sha256').update(file.content).digest('hex')!==before.scheduledAttachments?.[before.attachments[index].id]))throw new DraftError('定时附件已改变，邮件未提交')
+        Object.assign(plan,{raw,...prepared})
+      }
       const pending=await this.store.change(id,before.revision,value=>{canSend(value);value.state='sending';value.attemptAt=new Date(this.now()).toISOString()},current)
       this.invalidate(id)
       let unchanged=false;try{unchanged=plan.key===this.connection(before.account).key}catch{}
       if(!unchanged){await this.store.change(id,pending.revision,value=>{value.state='draft';delete value.attemptAt});throw new DraftError('账号或规则已改变，邮件未提交；请重新预览','draft-conflict')}
-      let receipt:EmailSendResult
-      try{receipt=await pool.sendPrepared(before.account,before.to,before.subject,before.text,before.cc,plan.attachments.map(({filename,content})=>({filename,content})),current,before.reply,before.html)}
-      catch(error){
-        if(error instanceof RecipientPolicyError){await this.store.change(id,pending.revision,value=>{value.state='draft';delete value.attemptAt});throw error}
-        const failed=await this.store.change(id,pending.revision,value=>{value.state='uncertain';value.error='提交结果未确定；请先去邮箱核对，不会自动重发。'+this.safe(error)}).catch(()=>null)
-        if(!failed)throw new DraftError('提交结果未确定，且回执未能保存；请先去邮箱核对，不要直接重发','draft-storage')
-        return{draft:view(failed)}
+      try {
+        if(!plan.mail||!plan.context)throw authorizationRequired()
+        const permit=await this.coordinator().authorize(plan.mail,plan.context,scheduled?undefined:plan.review)
+        const outcome=await this.coordinator().submit(plan.mail,permit,current)
+        const result=await this.store.change(id,pending.revision,value=>{
+          value.requestId=outcome.requestId
+          if(outcome.state==='submitted'){value.state='sent';value.receipt=outcome.receipt;delete value.error}
+          else if(outcome.state==='blocked'||outcome.state==='failed'){value.state='draft';value.error=outcome.reason;delete value.attemptAt}
+          else{value.state='uncertain';value.error='提交结果待核对 / '+(outcome.reason||outcome.state)}
+        })
+        return {draft:view(result)}
+      } catch(error) {
+        const code=(error as {code?:string})?.code
+        if(error instanceof RecipientPolicyError||['AUTHORIZATION_REQUIRED','ACCOUNT_CANNOT_SEND','BCC_UNSUPPORTED'].includes(code||'')){
+          await this.store.change(id,pending.revision,value=>{value.state='draft';delete value.attemptAt})
+          throw error
+        }
+        const failed=await this.store.change(id,pending.revision,value=>{value.state='uncertain';value.error='提交结果待核对；不会自动重发。'+this.safe(error)}).catch(()=>null)
+        if(!failed)throw new DraftError('提交回执保存失败，请核对邮箱','draft-storage')
+        return {draft:view(failed)}
       }
-      try{return{draft:view(await this.store.change(id,pending.revision,value=>{value.state='sent';value.receipt=receipt}))}}
-      catch{throw new DraftError('服务器已返回回执，但本地保存失败；请先核对邮箱，不要再次发送','draft-storage')}
     },signal)
   }
   async runScheduled(signal?:AbortSignal):Promise<void>{
@@ -285,9 +368,7 @@ export class EmailDraftBackend {
         const attempt=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(120000)])
         if(this.now()-Date.parse(draft.sendAt!)>300000)throw new DraftError('定时延迟超过 5 分钟，未自动补发；请重新确认时间 / Missed schedule; confirm a new time')
         if(draft.scheduleKey!==this.connection(draft.account).key)throw new DraftError('账号或收件人规则已改变，定时已停止；请重新预览 / Account or policy changed; review again')
-        const attachments=await this.attachments(draft,this.connection(draft.account).cap,attempt)
-        if(attachments.some(file=>createHash('sha256').update(file.content).digest('hex')!==draft.scheduledAttachments?.[file.id]))throw new DraftError('定时附件已改变，邮件未发送；请重新预览 / Scheduled attachment changed')
-        await this.sendPlan({id:randomUUID(),created:this.now(),key:draft.scheduleKey!,draft,attachments},attempt,true)
+        await this.sendPlan({id:randomUUID(),created:this.now(),key:draft.scheduleKey!,draft,attachments:[]},attempt,true)
       }catch(error){
         if(error instanceof DraftError&&error.code==='draft-busy')continue
         const latest=await this.store.get(draft.id).catch(()=>null)
@@ -379,7 +460,21 @@ export class EmailDraftBackend {
 }
 export function installEmailDrafts(ctx: any, backend: EmailDraftBackend): void {
   ctx.inject?.(['connection'], (host: any) => {
-    host.connection?.fetch?.register?.({ path: EMAIL_DRAFT_ROUTE, methods: ['POST', 'GET'], requestBody: 'buffered', fetch: (request: Request) => backend.fetch(request) })
-    host.connection?.fetch?.register?.({ path: EMAIL_DRAFT_ROUTE + '/upload', methods: ['POST'], requestBody: 'streaming', fetch: (request: Request) => backend.fetch(request) })
+    const secret=randomBytes(32),generation={},sessions=new Map<string,MailCarrier>()
+    let active=true
+    const cleanup=()=>{active=false;sessions.clear()}
+    host.effect?.(()=>cleanup)
+    host.on?.('dispose',cleanup)
+    host.on?.('connection/request',async(request:any,_response:any,next:()=>Promise<void>)=>{
+      let path='';try{path=new URL(request.url||'','http://dsh.local').pathname}catch{}
+      const cookie=request.headers?.cookie
+      if(!active||!path.startsWith(EMAIL_DRAFT_ROUTE)||typeof cookie!=='string'||!cookie||cookie.length>8192)return next()
+      const key=createHmac('sha256',secret).update(cookie).digest('hex')
+      let carrier=sessions.get(key)
+      if(!carrier){carrier={carrier:generation,session:{}};if(sessions.size>=128)sessions.delete(sessions.keys().next().value!);sessions.set(key,carrier)}
+      return authenticatedMail.run(carrier,()=>next())
+    })
+    host.connection?.fetch?.register?.({ path: EMAIL_DRAFT_ROUTE, methods: ['POST', 'GET'], requestBody: 'buffered', fetch: (request: Request) => active?backend.fetch(request):Promise.resolve(json(403,{ok:false})) })
+    host.connection?.fetch?.register?.({ path: EMAIL_DRAFT_ROUTE + '/upload', methods: ['POST'], requestBody: 'streaming', fetch: (request: Request) => active?backend.fetch(request):Promise.resolve(json(403,{ok:false})) })
   })
 }

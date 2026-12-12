@@ -1,14 +1,15 @@
 import { ImapFlow } from 'imapflow'
+import { sendGraphMessage } from './microsoft-graph.js'
 import { randomUUID } from 'node:crypto'
 import { mailContentId, richEmailBody } from './rich-body.js'
 import { previewImapTrash, moveImapMessages } from './imap-trash.js'
 import { folderPath, assertCustomFolder, previewFolderMutation, purgeConfirmedFolder, type FolderMutationSnapshot } from './imap-folders.js'
 import nodemailer, { type Transporter } from 'nodemailer'
 import type SMTPTransport from 'nodemailer/lib/smtp-transport/index.js'
-import { createConnection, type Socket } from 'node:net'
-import { constants } from 'node:fs'
-import { mkdir, open, stat, unlink, writeFile } from 'node:fs/promises'
-import { basename, extname, join } from 'node:path'
+import type { Socket } from 'node:net'
+import { constants, type Stats } from 'node:fs'
+import { mkdir, open, stat, realpath, unlink, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import type { Readable } from 'node:stream'
 import { draftAttachmentLimit, type AuthKind, type ResolvedEmailConfig, type ResolvedEmailSettings } from './config.js'
 import { getFreshAccessToken, OAuth2Error } from './oauth2.js'
@@ -18,9 +19,13 @@ import { prepareMailBody } from './outgoing-body.js'
 import { rasterMime } from './rich-body.js'
 import { escapeMailHtml } from './mail-html.js'
 import { attribution, replyDate, replyWords, type ReplyOptions } from './reply-locale.js'
+import { takeOutgoingSendPermit, type OutgoingDispatch, type SendPermit } from './approval.js'
+import type { OutgoingCompletion } from './draft-store.js'
+import type { ReplyReference } from './mail-service.js'
 import { assertRecipientsAllowed } from './recipient-policy.js'
 import { mailTlsOptions } from './mail-tls.js'
-import { openProxiedSocket, resolveProxyUrl } from './proxy.js'
+import { imapNetwork, openMailSocketOnRoute, openMailSocketWithRoute, type NetworkContext, type NetworkRoute } from './network.js'
+
 import { flattenAddresses, parseRawMessage, sanitizeFilename, stripHtml, truncateText } from './parse.js'
 import type {
   AddressEntry,
@@ -67,6 +72,19 @@ export interface ImapAuth {
 export type SmtpAuth =
   | { user: string; pass: string }
   | { type: 'OAuth2'; user: string; accessToken: string }
+
+interface SelectedMailRoute { route: NetworkRoute; proxyUrl?: string; alternateProxyUrl?: string }
+function networkContext(name: string, cfg: ResolvedEmailConfig): NetworkContext { return { accountId: name, input: cfg.network } }
+function accountOnRoute(cfg: ResolvedEmailConfig, selected: { route?: NetworkRoute; proxyUrl?: string }): ResolvedEmailConfig {
+  return selected.route === undefined ? cfg : { ...cfg, network: { ...cfg.network, account: { mode: selected.route, ...(selected.route === 'proxy' && selected.proxyUrl ? { proxyUrl: selected.proxyUrl } : {}) } } }
+}
+function proxyForImap(route: SelectedMailRoute): string | undefined {
+  if (route.route === 'direct') return undefined
+  if (route.proxyUrl === undefined) throw new MailError('IMAP proxy route has no proxy URL')
+  // ImapFlow's SOCKS5 connector sends hostnames as domain addresses; normalize
+  // the scheme only because that parser does not accept the socks5h alias.
+  return route.proxyUrl.replace(/^socks5h:/i, 'socks5:')
+}
 
 /**
  * The IMAP `auth` block for one account. Pure so the shape the library
@@ -427,7 +445,7 @@ export class EmailPool {
   private idleTimer: NodeJS.Timeout | undefined
   private disposed = false
 
-  constructor(private readonly settings: ResolvedEmailSettings) {}
+  constructor(private readonly settings: ResolvedEmailSettings, private observeSend?: (account:string,state:'ready'|'unavailable',reason?:string)=>void) {}
 
   account(name: string): ResolvedEmailConfig {
     const cfg = this.settings.accounts.get(name)
@@ -534,28 +552,27 @@ export class EmailPool {
     return this.enqueue(name, () => this.imapRun(name, cfg, folder, readOnly, run, signal), signal)
   }
 
-  private createImap(auth: ImapAuth, cfg: ResolvedEmailConfig): ImapFlow {
-    // ImapFlow negotiates HTTP CONNECT and SOCKS itself, so the resolved URL is
-    // handed over as-is; TLS still validates `host`, the real mail server.
-    const proxy = resolveProxyUrl(cfg.proxy, process.env, cfg.imap.host)
+  private async selectImapRoute(name: string, cfg: ResolvedEmailConfig, signal?: AbortSignal): Promise<SelectedMailRoute> {
+    return imapNetwork.selectRoute(networkContext(name, cfg),
+      { protocol: 'imap', host: cfg.imap.host, port: cfg.imap.port, secure: cfg.imap.secure }, signal)
+  }
+
+  private createImap(auth: ImapAuth, cfg: ResolvedEmailConfig, route: SelectedMailRoute): ImapFlow {
+    // ImapFlow owns the authenticated connection. The anonymous socket above
+    // only selects a route; SOCKS5 keeps the hostname for proxy-side DNS.
+    const proxy = proxyForImap(route)
     const client = new ImapFlow({
       host: cfg.imap.host,
       port: cfg.imap.port,
       secure: cfg.imap.secure,
       auth,
       logger: false,
-      // Include the OS trust store: an intranet server's private CA lives there,
-      // not in Node's bundled roots (see mail-tls.ts).
       tls: mailTlsOptions(),
       connectionTimeout: cfg.imap.connectionTimeoutMs ?? 30000,
       greetingTimeout: 30000,
       socketTimeout: cfg.imap.socketTimeoutMs ?? 60000,
       ...(proxy !== undefined ? { proxy } : {}),
     })
-    // ImapFlow emits 'error' on socket timeouts/drops; without a listener Node
-    // escalates it to an uncaught exception and kills the whole DSH process
-    // (issue #4). Swallow it here and reap the dead connection when idle —
-    // in-flight calls fail through their own promise paths instead.
     client.on('error', () => {
       for (const [name, entry] of this.imaps) {
         if (entry.client === client && entry.inUse === 0) {
@@ -576,13 +593,8 @@ export class EmailPool {
    * indistinguishable from a wrong password at the socket, and guessing wrong
    * would send the user through a browser login for nothing.
    */
-  private async connectImap(name: string, cfg: ResolvedEmailConfig, forceToken = false): Promise<ImapFlow> {
+  private async connectImap(name: string, cfg: ResolvedEmailConfig, forceToken = false, signal?: AbortSignal): Promise<ImapFlow> {
     const oauth2 = cfg.authKind === 'oauth2'
-    const attempt = async (token: string | undefined): Promise<ImapFlow> => {
-      const client = this.createImap(imapAuthOf(cfg, token), cfg)
-      await client.connect()
-      return client
-    }
     let token: string | undefined
     if (oauth2) {
       try {
@@ -591,12 +603,59 @@ export class EmailPool {
         throw this.oauth2ErrorOf(error)
       }
     }
+    signal?.throwIfAborted()
+    let route = await this.selectImapRoute(name, cfg, signal)
+    let preAuthNetworkFailure = false
+    const attempt = async (accessToken: string | undefined): Promise<ImapFlow> => {
+      signal?.throwIfAborted()
+      const client = this.createImap(imapAuthOf(cfg, accessToken), cfg, route)
+      preAuthNetworkFailure = false
+      let authenticationStarted = false
+      // ImapFlow 2.2.1 enters this method before emitting LOGIN/AUTHENTICATE.
+      const native = client as ImapFlow & { authenticate?: () => Promise<unknown> }
+      const authenticate = native.authenticate
+      if (authenticate) native.authenticate = () => { authenticationStarted = true; return authenticate.call(client) }
+      let onAbort: (() => void) | undefined
+      const aborted = signal === undefined ? undefined : new Promise<never>((_resolve, reject) => {
+        onAbort = () => {
+          try { client.close() } catch { /* connection may already be closed */ }
+          reject(signal.reason ?? new Error('IMAP connection aborted'))
+        }
+        signal.addEventListener('abort', onAbort, { once: true })
+        if (signal.aborted) onAbort()
+      })
+      try {
+        const connecting = client.connect()
+        if (aborted === undefined) await connecting
+        else await Promise.race([connecting, aborted])
+        return client
+      } catch (error) {
+        const code = error instanceof Error ? (error as NodeJS.ErrnoException).code : undefined
+        preAuthNetworkFailure = !authenticationStarted && !client.authenticated && !signal?.aborted
+          && ['ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'ETIMEDOUT', 'EPIPE', 'CONNECT_TIMEOUT', 'GREETING_TIMEOUT'].includes(code ?? '')
+        try { client.close() } catch { /* connection may already be closed */ }
+        throw error
+      } finally {
+        if (authenticate) native.authenticate = authenticate
+        if (onAbort !== undefined) signal?.removeEventListener('abort', onAbort)
+      }
+    }
+    const connectSelected = async (): Promise<ImapFlow> => {
+      try { return await attempt(token) } catch (error) {
+        if (!preAuthNetworkFailure || route.route !== 'direct' || !route.alternateProxyUrl) throw error
+        const alternate = { route: 'proxy' as const, proxyUrl: route.alternateProxyUrl }
+        route = await imapNetwork.selectRoute(networkContext(name, cfg),
+          { protocol: 'imap', host: cfg.imap.host, port: cfg.imap.port, secure: cfg.imap.secure }, signal, alternate)
+        return await attempt(token)
+      }
+    }
     try {
-      return await attempt(token)
+      return await connectSelected()
     } catch (error) {
+      if (signal?.aborted === true) throw error
       if (!oauth2 || !looksLikeAuthFailure(error)) throw error
       try {
-        token = await getFreshAccessToken(name, cfg, { force: true })
+        token = await getFreshAccessToken(name, accountOnRoute(cfg, route), { force: true })
       } catch (refreshError) {
         throw this.oauth2ErrorOf(refreshError)
       }
@@ -632,7 +691,7 @@ export class EmailPool {
     try {
       if (entry === undefined || !entry.client.usable) {
         if (entry !== undefined) await this.evictImap(name)
-        const client = await this.connectImap(name, cfg)
+        const client = await this.connectImap(name, cfg, false, signal)
         activeClient = client
         signal?.throwIfAborted()
         entry = { client, selected: null, selectedReadOnly: true, lastUsed: Date.now(), inUse: 0 }
@@ -719,19 +778,12 @@ export class EmailPool {
    * Create an unpooled sender with its own socket. The socket callback exposes
    * only the public SMTP transport hook to the cancellation owner.
    */
-  private transporter(name: string, cfg: ResolvedEmailConfig, accessToken: string | undefined, signal: AbortSignal | undefined, onSocket: (socket: Socket) => void): Transporter {
-    // nodemailer has no proxy option of its own, so the tunnel is opened in the
-    // socket hook this plugin already owns. `servername` keeps certificate
-    // validation on the configured mail host instead of the proxy that carried
-    // the connection.
-    const proxy = resolveProxyUrl(cfg.proxy, process.env, cfg.smtp.host)
+  private transporter(name: string, cfg: ResolvedEmailConfig, accessToken: string | undefined, signal: AbortSignal | undefined, onSocket: (socket: Socket) => void, selectedRoute: { route?: NetworkRoute; proxyUrl?: string }): Transporter {
     const transporter = nodemailer.createTransport({
       host: cfg.smtp.host,
       port: cfg.smtp.port,
       secure: cfg.smtp.secure,
-      ...(proxy !== undefined ? { servername: cfg.smtp.host } : {}),
-      // Same OS trust store as the IMAP socket: a corporate SMTP gateway and its
-      // IMAP sibling usually share one private CA.
+      servername: cfg.smtp.host,
       tls: mailTlsOptions(),
       auth: smtpAuthOf(cfg, accessToken),
       connectionTimeout: 30000,
@@ -740,44 +792,43 @@ export class EmailPool {
       getSocket: (options: SMTPTransport.Options, callback: (error: Error | null, socketOptions: any) => void) => {
         const targetHost = options.host ?? cfg.smtp.host
         const targetPort = Number(options.port ?? cfg.smtp.port)
+        const target = { protocol: 'smtp' as const, host: targetHost, port: targetPort, secure: cfg.smtp.secure }
+        const controller = new AbortController()
+        const connectionSignal = signal === undefined ? controller.signal : AbortSignal.any([signal, controller.signal])
         let socket: Socket | undefined
         let settled = false
         const finish = (error: Error | null, socketOptions?: any): void => {
           if (settled) return
           settled = true
           clearTimeout(timer)
-          socket?.removeListener('connect', onConnect)
           socket?.removeListener('error', onError)
           signal?.removeEventListener('abort', onAbort)
-          if (error !== null) socket?.destroy()
+          if (error !== null) { controller.abort(error); socket?.destroy() }
           callback(error, socketOptions)
         }
-        const onConnect = (): void => {
-          if (signal?.aborted === true) {
-            finish(signal.reason instanceof Error ? signal.reason : new Error('SMTP connection aborted'))
-          } else finish(null, { connection: socket })
-        }
         const onError = (error: Error): void => finish(error)
-        const onAbort = (): void => finish(signal?.reason instanceof Error ? signal.reason : new Error('SMTP connection aborted'))
-        const timer = setTimeout(() => finish(new Error('SMTP connection timeout')), 30000)
-        signal?.addEventListener('abort', onAbort, { once: true })
-        if (proxy !== undefined) {
-          // A proxied socket is already connected when it is handed back, so it
-          // takes the same path the direct socket reaches on 'connect'.
-          openProxiedSocket(proxy, targetHost, targetPort, { timeoutMs: 30000, signal }).then(acquired => {
-            if (settled || signal?.aborted) { acquired.destroy(); return }
-            socket = acquired
-            if (signal?.aborted === true) { onAbort(); return }
-            onSocket(acquired)
-            acquired.once('error', onError)
-            onConnect()
-          }, onError)
-        } else {
-          socket = createConnection({ host: targetHost, port: targetPort })
-          onSocket(socket)
-          socket.once('connect', onConnect)
-          socket.once('error', onError)
+        const onAbort = (): void => {
+          controller.abort()
+          finish(signal?.reason instanceof Error ? signal.reason : new Error('SMTP connection aborted'))
         }
+        const timer = setTimeout(() => {
+          const error = new Error('SMTP connection timeout')
+          controller.abort(error)
+          finish(error)
+        }, 30000)
+        signal?.addEventListener('abort', onAbort, { once: true })
+        const opening = selectedRoute.route === undefined
+          ? openMailSocketWithRoute(networkContext(name, cfg), target, connectionSignal, mailTlsOptions())
+          : openMailSocketOnRoute(networkContext(name, accountOnRoute(cfg, selectedRoute)), target, selectedRoute.route, connectionSignal, mailTlsOptions())
+        opening.then(opened => {
+          if (settled || connectionSignal.aborted) { opened.socket.destroy(); return }
+          selectedRoute.route = opened.route
+          selectedRoute.proxyUrl = opened.proxyUrl
+          socket = opened.socket
+          socket.once('error', onError)
+          onSocket(socket)
+          finish(null, { connection: socket, secured: cfg.smtp.secure })
+        }, onError)
         if (signal?.aborted === true) onAbort()
       },
     })
@@ -814,10 +865,11 @@ export class EmailPool {
         message = { envelope: compiled.envelope, raw: sentSource.raw, disableFileAccess: true, disableUrlAccess: true }
       } finally { composer.close() }
     }
+    const selectedRoute: { route?: NetworkRoute; proxyUrl?: string } = {}
     const attempt = async (forceToken: boolean): Promise<any> => {
       let token: string | undefined
       if (cfg.authKind === 'oauth2') {
-        const refreshing = getFreshAccessToken(name, cfg, { force: forceToken })
+        const refreshing = getFreshAccessToken(name, accountOnRoute(cfg, selectedRoute), { force: forceToken })
         if (signal === undefined) token = await refreshing
         else {
           let onAbort: (() => void) | undefined
@@ -838,7 +890,7 @@ export class EmailPool {
       const transporter = this.transporter(name, cfg, token, signal, socket => {
         smtpSocket = socket
         this.smtps.set(transporter, socket)
-      })
+      }, selectedRoute)
       let onAbort: (() => void) | undefined
       const aborted = signal === undefined ? undefined : new Promise<never>((_resolve, reject) => {
         onAbort = () => {
@@ -864,7 +916,7 @@ export class EmailPool {
       info = await attempt(false)
     } catch (error) {
       if (signal?.aborted === true) throw error
-      if (cfg.authKind !== 'oauth2') throw error
+      if (cfg.authKind !== 'oauth2') { if ((error as {responseCode?:number}).responseCode === 535) this.observeSend?.(name,'unavailable','SMTP_AUTH_REJECTED'); throw error }
       // A connection that already authenticated can fail for reasons no
       // token can fix (a rejected recipient, a full mailbox). Only a credential
       // rejection is worth a second, freshly-tokened attempt — and a token
@@ -876,9 +928,11 @@ export class EmailPool {
         info = await attempt(true)
       } catch (retryError) {
         if (signal !== undefined && Boolean(signal.aborted)) throw retryError
+        if ((retryError as {responseCode?:number}).responseCode === 535) this.observeSend?.(name,'unavailable','SMTP_AUTH_REJECTED')
         throw this.oauth2ErrorOf(retryError)
       }
     }
+    this.observeSend?.(name,'ready')
     // Nothing below this point may turn an accepted SMTP submission into a
     // failed send, or enter the OAuth SMTP retry path again.
     if (sentSource) {
@@ -917,7 +971,8 @@ export class EmailPool {
       copySignal.throwIfAborted()
       // A separate connection lets cancellation close only this optional copy,
       // leaving a reader or another account operation untouched.
-      client = this.createImap(imapAuthOf(cfg, token), cfg)
+      const route = await this.selectImapRoute(name, cfg, copySignal)
+      client = this.createImap(imapAuthOf(cfg, token), cfg, route)
       await client.connect()
       copySignal.throwIfAborted()
       const listed = (await client.list()).filter(row => !row.flags?.has('\\Noselect'))
@@ -1571,122 +1626,71 @@ export class EmailPool {
         : (typeof workspaceHint === 'string' && workspaceHint !== ''
           ? join(workspaceHint, '.dsh-email-downloads')
           : this.settings.downloadDir)
-      await mkdir(dir, { recursive: true })
-      const dest = await writeUniqueAttachment(join(dir, safeName), buf, signal)
+      const dest = await writeDownloadedAttachment(dir, safeName, buf, signal)
       return { account: name, uid, filename: safeName, contentType: att.contentType, size: buf.length, path: dest }
     }, true, signal)
   }
 
   async send(accountName: string | undefined, to: string, subject: string, text: string | undefined, cc: string | undefined, attachmentPaths: string[] | undefined, signal?: AbortSignal, html?: string): Promise<EmailSendResult> {
-    const name = this.resolveName(accountName)
-    const cfg = this.account(name)
-    const attachments = await readSmtpAttachments(attachmentPaths ?? [], this.settings.maxAttachmentBytes, signal)
-    // Only attachments that really are raster images (<= 2 MiB via rasterMime) may be inlined.
-    // Keep original attachment indices with empty slots for non-raster files so `imgN` and
-    // filename resolutions stay 1:1 with `attachments` and never mis-tag a preceding PDF/SVG.
-    const inlinable = attachments.map(file => rasterMime(file.content) !== undefined ? file.filename : '')
-    const body = prepareMailBody(text, html, { cids: inlinable })
-    // Tag only raster attachments that the sanitized HTML really references.
-    for (const [index, file] of attachments.entries()) {
-      if (!inlinable[index]) continue
-      if (!body.html?.includes('src="cid:img' + (index + 1) + '"')) continue
-      file.cid = 'img' + (index + 1)
-      // Outlook / Apple Mail / QQ list an inline part in the attachment bar again unless the part
-      // says `inline` explicitly.
-      file.contentDisposition = 'inline'
-    }
-    const info = await this.sendMail(name, cfg, {
-      from: senderOf(cfg),
-      to,
-      cc,
-      subject,
-      ...body,
-      disableFileAccess: true, disableUrlAccess: true,
-      attachments,
-    }, signal)
-    return {
-      account: name,
-      messageId: typeof info.messageId === 'string' ? info.messageId : String(info.messageId ?? ''),
-      accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [],
-      rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [],
-      response: typeof info.response === 'string' ? info.response : String(info.response ?? ''),
-      ...(info.sentCopy ? { sentCopy: info.sentCopy } : {}),
-    }
+    throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
   }
 
   /** Send the attachment bytes the human reviewed, without re-reading mutable paths. */
-  async sendPrepared(accountName: string, to: string, subject: string, text: string, cc: string, attachments: Array<{ filename: string; content: Buffer }>, signal?: AbortSignal, reply?: { uid: number; folder: string; uidValidity?: number; mode?: EmailReplyMode }, pop3Thread?: Pick<BuiltReply, 'inReplyTo' | 'references'>, html?: string): Promise<EmailSendResult> {
-    const name = this.resolveName(accountName), cfg = this.account(name)
-    if (attachments.length > 10 || attachments.reduce((sum, file) => sum + file.content.length, 0) > draftAttachmentLimit(this.settings.maxAttachmentBytes, cfg.transport)) throw new MailError('草稿附件超过大小或数量上限')
-    const thread: Record<string, unknown> = {}
-    if (cfg.transport === 'pop3' && pop3Thread) {
-      if (pop3Thread.inReplyTo) thread.inReplyTo = '<' + pop3Thread.inReplyTo + '>'
-      if (pop3Thread.references) thread.references = pop3Thread.references.split(' ').filter(Boolean).map(id => '<' + id + '>')
+  /** Consume the exact coordinator permit at the SMTP boundary; compose only immutable bytes. */
+  async dispatchOutgoing(name: string, dispatch: OutgoingDispatch, permit: SendPermit, signal?: AbortSignal,
+    pop3Original?: (reply:ReplyReference)=>Promise<OriginalDigest>, freshReceipt?:(receipt:EmailSendResult & {requestId:string})=>void): Promise<OutgoingCompletion> {
+    let recheck: (() => Promise<void>) | undefined
+    const mail=await takeOutgoingSendPermit(permit,dispatch,signal,guard=>{recheck=guard}), cfg=this.account(name)
+    if(mail.account!==name) throw Object.assign(new Error('Outgoing route changed'),{code:'AUTHORIZATION_REQUIRED'})
+    const headers:Record<string,unknown>={}, reply=mail.reply
+    if(reply) {
+      let ids: {messageId?:string;references?:string}
+      if(cfg.transport==='pop3' && pop3Original) ids=await pop3Original(reply)
+      else ids=await this.withImap(name,reply.folder || cfg.inboxFolder,async client=>{
+        if(reply.uidValidity!==undefined && reply.uidValidity!==this.uidValidityOf(client)) throw new MailError('Reply UIDVALIDITY changed')
+        const original=await client.fetchOne(Number(reply.uid),{uid:true,headers:['message-id','references']},{uid:true})
+        if(!original || !original.headers) throw new MailError('Original thread no longer exists')
+        return extractMessageIds(original.headers)
+      },true,signal)
+      if(!ids.messageId) throw new MailError('Original Message-ID is missing')
+      if(reply.mode!=='forward') headers.inReplyTo='<'+ids.messageId+'>'
+      headers.references=[...(ids.references || '').split(' ').filter(Boolean),ids.messageId].map(id=>'<'+id+'>')
     }
-    if (reply) await this.withImap(name, reply.folder || cfg.inboxFolder, async client => {
-      if (reply.uidValidity !== undefined && reply.uidValidity !== this.uidValidityOf(client)) throw new MailError('原文件夹 UIDVALIDITY 已变化，无法关联旧回复草稿；请重新打开邮件准备回复')
-      const original = await client.fetchOne(reply.uid, { uid: true, headers: ['message-id', 'references'] }, { uid: true })
-      if (!original || !original.headers) throw new MailError('原邮件不存在或缺少线程头，请重新打开邮件')
-      const ids = extractMessageIds(original.headers)
-      if (!ids.messageId) throw new MailError('原邮件缺少 Message-ID，无法安全关联回复线程')
-      if (reply.mode !== 'forward') thread.inReplyTo = '<' + ids.messageId + '>'
-      thread.references = [...(ids.references ?? '').split(' ').filter(Boolean), ids.messageId].map(id => '<' + id + '>')
-    }, true, signal)
-    const info = await this.sendMail(name, cfg, { from: senderOf(cfg), to, cc, subject, ...prepareMailBody(text, html), attachments, ...thread, disableFileAccess: true, disableUrlAccess: true }, signal)
-    return { account: name, messageId: String(info.messageId ?? ''), accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [], rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [], response: String(info.response ?? ''), ...(info.sentCopy ? { sentCopy: info.sentCopy } : {}) }
+    const attachments=mail.attachments.map(file=>({filename:file.filename,content:file.content} as {filename:string;content:Buffer;cid?:string;contentDisposition?:string}))
+    const inlinable=attachments.map(file=>rasterMime(file.content)!==undefined ? file.filename : ''), body=prepareMailBody(mail.text,mail.html,{cids:inlinable})
+    for(const [index,file] of attachments.entries()) if(inlinable[index] && body.html?.includes('src="cid:img'+(index+1)+'"')) {file.cid='img'+(index+1);file.contentDisposition='inline'}
+    const to=mail.envelope.filter(row=>row.field==='to').map(row=>formatRecipient(row)).join(', '), cc=mail.envelope.filter(row=>row.field==='cc').map(row=>formatRecipient(row)).join(', ')
+    if(cfg.sendTransport==='graph') {
+      const completion=await sendGraphMessage(name,cfg,{...mail,text:body.text,...(body.html?{html:body.html}:{})},headers,signal,undefined,recheck)
+      if(completion.state==='submitted') freshReceipt?.({account:name,requestId:mail.requestId,messageId:'',response:'Microsoft Graph: 202 Accepted (submission only)',accepted:[...completion.accepted],rejected:[],submission:completion.receipt.submission})
+      return completion
+    }
+    try {
+      const info=await this.sendMail(name,cfg,{from:senderOf(cfg),to,cc,subject:mail.subject,...body,...headers,
+        envelope:{from:cfg.user,to:mail.envelope.map(row=>row.address)}, attachments,disableFileAccess:true,disableUrlAccess:true},signal)
+      freshReceipt?.({account:name,requestId:mail.requestId,messageId:String(info.messageId ?? ''),response:String(info.response ?? ''),
+        accepted:Array.isArray(info.accepted)?info.accepted.map(String):[],rejected:Array.isArray(info.rejected)?info.rejected.map(String):[],...(info.sentCopy?{sentCopy:{...info.sentCopy}}:{})})
+      return {state:'submitted',accepted:Array.isArray(info.accepted)?info.accepted.map(String):[],rejected:Array.isArray(info.rejected)?info.rejected.map(String):[],
+        receipt:{messageId:String(info.messageId ?? ''),...(info.sentCopy ? {sentCopy:{status:info.sentCopy.status}} : {})}}
+    } catch(error) {
+      const value=error as {responseCode?:number;command?:string;code?:string}
+      if(value.responseCode && value.responseCode>=400 && /^(AUTH|MAIL|RCPT|CONN)/i.test(value.command || '')) return {state:'failed',precommit:true,reason:value.responseCode===535?'SMTP_AUTH_REJECTED':'SMTP_PRECOMMIT_FAILED'}
+      throw error
+    }
+  }
+
+  async sendPrepared(accountName: string, to: string, subject: string, text: string, cc: string, attachments: Array<{ filename: string; content: Buffer }>, signal?: AbortSignal, reply?: { uid: number; folder: string; uidValidity?: number; mode?: EmailReplyMode }, pop3Thread?: Pick<BuiltReply, 'inReplyTo' | 'references'>, html?: string): Promise<EmailSendResult> {
+    throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
   }
 
   async reply(accountName: string | undefined, folder: string, uid: number, mode: EmailReplyMode, text: string, forwardTo: string, cc: string | undefined, signal?: AbortSignal, options: ReplyOptions = {}): Promise<EmailReplyResult> {
-    const name = this.resolveName(accountName)
-    const cfg = this.account(name)
-    const folderName = folder || cfg.inboxFolder
-    // Read the original first (read-only), send second: a failed compose never
-    // leaves a half-written mailbox state behind.
-    const built = await this.withImap(name, folderName, async (client) => {
-      const message = await client.fetchOne(uid, { uid: true, source: true }, { uid: true })
-      if (message === false || message === undefined || message.source === undefined) {
-        throw new MailError('找不到 uid=' + uid + ' 的邮件（可能已被删除，或不在文件夹 "' + folderName + '"；可用 email_list 重新获取 uid）')
-      }
-      const ids = extractMessageIds(message.source)
-      const body = await parseRawMessage(message.source, this.settings.maxBodyChars)
-      signal?.throwIfAborted()
-      return buildReplyMessage(
-        { from: body.from, to: body.to, cc: body.cc, subject: body.subject, date: body.date, text: body.text, messageId: ids.messageId, references: ids.references },
-        mode,
-        // Both the visible address and the login are "me": a reply-all that
-        // keeps either of them would mail the sender his own message.
-        cfg.authUser === cfg.user ? cfg.user : [cfg.user, cfg.authUser],
-        text,
-        forwardTo,
-        options,
-      )
-    }, true, signal)
-    const copy = replyCc(built, cc)
-    const info = await this.sendMail(name, cfg, {
-      from: senderOf(cfg),
-      to: built.to,
-      cc: copy,
-      subject: built.subject,
-      text: built.text,
-      ...(built.html ? { html: built.html } : {}),
-      disableFileAccess: true, disableUrlAccess: true,
-      ...(built.inReplyTo !== undefined ? { inReplyTo: '<' + built.inReplyTo + '>' } : {}),
-      ...(built.references !== undefined ? { references: built.references.split(' ').map(id => '<' + id + '>') } : {}),
-    }, signal)
-    return {
-      account: name,
-      mode,
-      originalUid: uid,
-      messageId: typeof info.messageId === 'string' ? info.messageId : String(info.messageId ?? ''),
-      accepted: Array.isArray(info.accepted) ? info.accepted.map(String) : [],
-      rejected: Array.isArray(info.rejected) ? info.rejected.map(String) : [],
-      response: typeof info.response === 'string' ? info.response : String(info.response ?? ''),
-      ...(info.sentCopy ? { sentCopy: info.sentCopy } : {}),
-      to: built.to.split(',').map(part => part.trim()).filter(part => part !== ''),
-      ...(copy ? { cc: copy } : {}),
-      subject: built.subject,
-    }
+    throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
   }
+}
+
+/** Keep a reviewed display name on the wire without letting it change the SMTP envelope address. */
+function formatRecipient(row:{address:string;name?:string}):string {
+  return row.name ? '"'+row.name.replace(/["\\]/g,'\\$&')+'" <'+row.address+'>' : row.address
 }
 
 /** Stat every attachment path up front; total size must stay under the cap. */
@@ -1763,30 +1767,46 @@ async function collectStream(stream: Readable, maxBytes: number, signal?: AbortS
   }
 }
 
-/** Reserve the filename atomically, including across accounts and processes. */
-async function writeUniqueAttachment(path: string, bytes: Buffer, signal?: AbortSignal): Promise<string> {
-  const ext = extname(path)
-  const base = path.slice(0, path.length - ext.length)
-  for (let suffix = 0; suffix <= 1000; suffix++) {
+/** Filesystem boundary shared by IMAP, API and POP3 download adapters. */
+export interface DownloadWriterIO {
+  open: typeof open; stat: typeof stat; realpath: typeof realpath; mkdir: typeof mkdir; unlink: typeof unlink
+}
+const downloadIO: DownloadWriterIO = {open,stat,realpath,mkdir,unlink}
+function sameDownloadObject(a:Stats,b:Stats):boolean {
+  return a.dev && b.dev && a.ino && b.ino ? a.dev===b.dev && a.ino===b.ino
+    : a.isDirectory()===b.isDirectory() && a.birthtimeMs===b.birthtimeMs
+}
+function equalDownloadPath(a:string,b:string):boolean { return process.platform==='win32' ? resolve(a).toLowerCase()===resolve(b).toLowerCase() : resolve(a)===resolve(b) }
+/** Node detects directory/file replacement around the exclusive write; it is not kernel isolation. */
+export async function writeDownloadedAttachment(directory:string,filename:string,bytes:Buffer,signal?:AbortSignal,io:DownloadWriterIO=downloadIO):Promise<string> {
+  signal?.throwIfAborted()
+  const rootPath=resolve(directory)
+  await io.mkdir(rootPath,{recursive:true})
+  const root=await io.realpath(rootPath), rootIdentity=await io.stat(root), parent=dirname(root), parentIdentity=await io.stat(parent)
+  if(!equalDownloadPath(root,rootPath) || !rootIdentity.isDirectory() || !parentIdentity.isDirectory()) throw Object.assign(new Error('Download directory changed'),{code:'DOWNLOAD_PARENT_CHANGED'})
+  const path=join(root,randomUUID()+'-'+sanitizeFilename(filename))
+  const within=(candidate:string)=>{const rel=relative(root,candidate);return rel!== '..' && !rel.startsWith('..'+sep) && !isAbsolute(rel)}
+  const parentCurrent=async()=>equalDownloadPath(await io.realpath(rootPath),root) && equalDownloadPath(await io.realpath(root),root)
+    && sameDownloadObject(rootIdentity,await io.stat(root)) && sameDownloadObject(parentIdentity,await io.stat(parent))
+  let file:Awaited<ReturnType<typeof open>>|undefined, owned:Stats|undefined
+  try {
+    if(!within(path) || !await parentCurrent()) throw Object.assign(new Error('Download directory changed'),{code:'DOWNLOAD_PARENT_CHANGED'})
     signal?.throwIfAborted()
-    const tag = suffix === 1000 ? randomUUID() : String(suffix)
-    const candidate = suffix ? base + '-' + tag + ext : path
-    const file = await open(candidate, 'wx', 0o600).catch(error => {
-      if (error.code === 'EEXIST') return undefined
-      throw error
-    })
-    if (file === undefined) continue
-    try {
-      signal?.throwIfAborted()
-      await writeFile(file, bytes, { signal })
-      signal?.throwIfAborted()
-      await file.close()
-      return candidate
-    } catch (error) {
-      await file.close().catch(() => {})
-      await unlink(candidate).catch(() => {})
-      throw error
-    }
-  }
-  throw new MailError('无法分配附件文件名，请稍后重试')
+    file=await io.open(path,'wx',0o600); owned=await file.stat()
+    if(!owned.isFile() || !await parentCurrent()) throw Object.assign(new Error('Download directory changed'),{code:'DOWNLOAD_PARENT_CHANGED'})
+    if(!equalDownloadPath(await io.realpath(path),path) || !sameDownloadObject(owned,await io.stat(path))) throw Object.assign(new Error('Download file changed'),{code:'DOWNLOAD_FILE_CHANGED'})
+    signal?.throwIfAborted()
+    await file.writeFile(bytes,{signal})
+    signal?.throwIfAborted()
+    const written=await file.stat()
+    if(!await parentCurrent()) throw Object.assign(new Error('Download directory changed'),{code:'DOWNLOAD_PARENT_CHANGED'})
+    if(!equalDownloadPath(await io.realpath(path),path) || !sameDownloadObject(written,await io.stat(path)) || written.size!==bytes.length) throw Object.assign(new Error('Download file changed'),{code:'DOWNLOAD_FILE_CHANGED'})
+    await file.close(); file=undefined
+    return path
+  } catch(error) {
+    await file?.close().catch(()=>{}); file=undefined
+    // Never unlink through a replaced parent or remove another process's replacement.
+    if(owned) try { if(await parentCurrent() && within(path) && equalDownloadPath(await io.realpath(path),path) && sameDownloadObject(owned,await io.stat(path))) await io.unlink(path) } catch {}
+    throw error
+  } finally { await file?.close().catch(()=>{}) }
 }

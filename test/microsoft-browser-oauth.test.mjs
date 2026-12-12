@@ -22,7 +22,7 @@ const ORIGINAL_HOME = process.env.DSH_HOME
 process.env.DSH_HOME = SUITE_HOME
 const { MicrosoftBrowserOAuth, MS_AUTHORIZE_URL, MS_TOKEN_URL, MS_FLOW_TIMEOUT_MS, MS_REDIRECT_HOST } = await import('../lib/microsoft-browser-oauth.js')
 const {
-  startOAuthLogin, pollOAuthLogin, submitOAuthCallback, cancelOAuthFlow, oauth2StateOf, readTokenStore, writeTokenStore, clearTokenFor,
+  startOAuthLogin, pollOAuthLogin, submitOAuthCallback, cancelOAuthFlow, oauth2StateOf, readTokenStore, writeTokenStore, clearTokenFor, oauth2Http,
 } = await import('../lib/oauth2.js')
 const { OUTLOOK_OAUTH2_CLIENT_ID } = await import('../lib/config.js')
 test.after(() => {
@@ -590,7 +590,7 @@ function fakeGlobalFetch(t, handler) {
   mockOutlookMailbox(t)
   const realFetch = globalThis.fetch
   const calls = []
-  globalThis.fetch = async (input, init) => {
+  oauth2Http.fetch = async (input, init) => {
     const url = String(input instanceof Request ? input.url : input)
     if (url.startsWith('https://login.microsoftonline.com/')) {
       calls.push({ url, params: new URLSearchParams(init?.body) })
@@ -598,7 +598,7 @@ function fakeGlobalFetch(t, handler) {
     }
     return realFetch(input, init)
   }
-  t.after(() => { globalThis.fetch = realFetch })
+  t.after(() => { delete oauth2Http.fetch })
   return { calls, realFetch }
 }
 
