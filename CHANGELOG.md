@@ -1,5 +1,9 @@
 # 更新记录
 
+## Unreleased
+
+- Microsoft 365 Graph preview: separate read-only and write-enabled accounts, storage and health checks. Real-mailbox acceptance is pending. [Scope and setup](docs/EXCHANGE-ONLINE-GRAPH.md).
+
 ## 1.1.4 (2026-12-12)
 
 - Linux、macOS 和容器可通过单独挂载的密钥文件启用 AES-256-GCM 保护 OAuth2 登录数据。提供显式迁移、轮换和存储模式提示，Windows 保持 DPAPI 并修复重复写盘。包含上版的只读不标记选项。详见 [使用说明](docs/USAGE.md)。

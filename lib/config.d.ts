@@ -99,6 +99,7 @@ export interface AccountConfig {
     /** Incoming protocol only; outgoing messages still use SMTP. */
     receiveProtocol?: 'imap' | 'pop3';
     pop3?: ImapConfig;
+    graphWrite?: boolean;
     /** AgentMail credential; the account editor also accepts it through its secret field. */
     apiKey?: string;
     /** Built-in provider name, or a custom serverPresets name. */
@@ -254,7 +255,8 @@ export interface ResolvedEmailConfig {
     sentFolder?: string;
     replyLocale?: string;
     replyTimeZone?: string;
-    transport?: 'agentmail' | 'pop3';
+    graphWrite?: boolean;
+    transport?: 'agentmail' | 'pop3' | 'graph';
     pop3?: ImapConfig & {
         host: string;
         port: number;

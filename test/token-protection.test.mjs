@@ -117,3 +117,23 @@ test('a competing writer cannot replace an encrypted store or leave temporary pl
   assert.notEqual(read(), before)
   assert.deepEqual(readdirSync(dirname(file)), ['oauth2-tokens.json'])
 })
+
+test('Graph migration works independently and protects each account file from mixups', t => {
+  const { file } = setup(t)
+  const graph = join(dirname(file), 'graph-oauth')
+  const name = '1'.repeat(64) + '.json'
+  const doc = { version: 1, access: 'synthetic-access', refresh: 'synthetic-refresh', scope: 'User.Read Mail.Read', expiresAt: 123 }
+  mkdirSync(graph)
+  writeFileSync(join(graph, name), JSON.stringify(doc), { mode: 0o600 })
+  writeTokenStore(fixture)
+  const main = readFileSync(file)
+  const args = windows ? ['--input-type=module', '-e', `Object.defineProperty(process,'platform',{value:'linux'}); await import('./lib/migrate-oauth2.js')`, 'cli'] : ['lib/migrate-oauth2.js']
+  const migrate = target => spawnSync(process.execPath, [...args, 'migrate', target], { timeout: 15000, windowsHide: true }).status
+  assert.equal(migrate('../' + name), 2)
+  assert.equal(migrate(name), 0)
+  assert.deepEqual(readOAuth2Document(join(graph, name)), doc)
+  assert.deepEqual(readFileSync(file), main)
+  const other = join(graph, '2'.repeat(64) + '.json')
+  writeFileSync(other, readFileSync(join(graph, name)))
+  assert.throws(() => readOAuth2Document(other))
+})

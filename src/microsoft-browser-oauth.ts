@@ -37,6 +37,9 @@ export class MicrosoftBrowserOAuthError extends Error {
 }
 
 interface Dependencies {
+  authorizeEndpoint?: string
+  tokenEndpoint?: string
+  scopeText?: string
   verifyMailbox?: typeof verifyMicrosoftMailbox
   /** Persist the token response; throws a user-facing message on failure. */
   persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string
@@ -81,11 +84,11 @@ export class MicrosoftBrowserOAuth {
       redirectHost: deps.redirectHost ?? MS_REDIRECT_HOST,
       binding: bindingOf,
       authorizeUrl: (cfg, { state, challenge, redirect }) => {
-        const url = new URL(MS_AUTHORIZE_URL)
+        const url = new URL(deps.authorizeEndpoint ?? MS_AUTHORIZE_URL)
         for (const [key, value] of Object.entries({
           response_type: 'code',
           client_id: browserClientId(cfg),
-          scope: OAUTH2_SCOPE_TEXT,
+          scope: deps.scopeText ?? OAUTH2_SCOPE_TEXT,
           state,
           code_challenge_method: 'S256',
           code_challenge: challenge,
@@ -170,7 +173,7 @@ export class MicrosoftBrowserOAuth {
   private async exchange(input: { code: string; redirect: string; verifier: string; proxy?: string }, clientId: string): Promise<{ status: number; doc: Record<string, unknown> }> {
     let response: Response
     try {
-      response = await this.fetcher(MS_TOKEN_URL, {
+      response = await this.fetcher(this.deps.tokenEndpoint ?? MS_TOKEN_URL, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },

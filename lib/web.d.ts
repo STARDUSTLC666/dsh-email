@@ -49,6 +49,7 @@ export interface AccountCardData {
      * it. Omitted when the account names none, which means the built-in
      * registration below is the application that will be used.
      */
+    graphWrite?: boolean;
     clientId?: string;
     oauthProvider?: 'google' | 'microsoft';
     /**
@@ -127,6 +128,7 @@ export interface AccountCardInput {
      * （保留 YAML 里已存的 clientId 键），'' = 明确清除（回到内置的社区应用），非空 =
      * 写入。留空不等于不能用：内置注册就是默认值，这一栏是把默认值换成自己的应用。
      */
+    graphWrite?: boolean;
     clientId?: string;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
@@ -309,6 +311,16 @@ export declare class EmailSettingsBackend {
      * what was actually tried — including on failure.
      */
     test(value: EmailSettingsValue, accountName?: string): Promise<{
+        ok: boolean;
+        account: string;
+        apiHost: string;
+        message: string;
+        protocol?: undefined;
+        imapHost?: undefined;
+        imapPort?: undefined;
+        ms?: undefined;
+        messages?: undefined;
+    } | {
         ok: boolean;
         account: string;
         apiHost: "https://api.agentmail.to" | "https://api.agentmail.eu" | undefined;

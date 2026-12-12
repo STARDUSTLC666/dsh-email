@@ -164,6 +164,7 @@ export interface AccountConfig {
   /** Incoming protocol only; outgoing messages still use SMTP. */
   receiveProtocol?: 'imap' | 'pop3'
   pop3?: ImapConfig
+  graphWrite?: boolean
   /** AgentMail credential; the account editor also accepts it through its secret field. */
   apiKey?: string
   /** Built-in provider name, or a custom serverPresets name. */
@@ -316,7 +317,7 @@ export function normalizeAttachmentLimit(value: unknown): number {
 }
 
 export function draftAttachmentLimit(configuredBytes: number, transport?: ResolvedEmailConfig['transport']): number {
-  return Math.min(configuredBytes, transport === 'agentmail' ? 4 * 1024 * 1024 : MAX_DRAFT_ATTACHMENT_BYTES)
+  return Math.min(configuredBytes, transport === 'graph' ? 1024 * 1024 : transport === 'agentmail' ? 4 * 1024 * 1024 : MAX_DRAFT_ATTACHMENT_BYTES)
 }
 
 /** Fully resolved, validated configuration for one account. */
@@ -325,7 +326,8 @@ export interface ResolvedEmailConfig {
   sentFolder?: string
   replyLocale?: string
   replyTimeZone?: string
-  transport?: 'agentmail' | 'pop3'
+  graphWrite?: boolean
+  transport?: 'agentmail' | 'pop3' | 'graph'
   pop3?: ImapConfig & { host: string; port: number; secure: boolean }
   apiBase?: 'https://api.agentmail.to' | 'https://api.agentmail.eu'
   user: string
@@ -372,7 +374,7 @@ export interface ResolvedEmailConfig {
  * accepts — the endpoints are identical, only the credentials are not.
  */
 export function isOAuth2Account(provider: string | undefined, imapHost: string | undefined): boolean {
-  if (provider === OUTLOOK_PROVIDER) return true
+  if (provider === OUTLOOK_PROVIDER || provider === 'exchange-graph') return true
   return (imapHost ?? '').trim().toLowerCase() === OUTLOOK_IMAP_HOST
 }
 
@@ -665,7 +667,7 @@ function providerTable(custom: Record<string, ServerPreset>): Record<string, End
 
 /** Every name a `provider:` may legally use, built-ins first. */
 export function providerNames(custom: Record<string, ServerPreset> = {}): string[] {
-  const names: string[] = [...PROVIDER_NAMES, 'agentmail', 'agentmail-eu']
+  const names: string[] = [...PROVIDER_NAMES, 'agentmail', 'agentmail-eu', 'exchange-graph']
   for (const name of Object.keys(custom)) if (!names.includes(name)) names.push(name)
   return names
 }
@@ -722,6 +724,18 @@ function resolveAccount(
   const sentFolder = rawSentFolder?.trim() || undefined
   if (sentFolder && (sentFolder.length > 1024 || /[\r\n\0]/.test(sentFolder))) throw new Error('sentFolder 路径无效')
   const preset = requested === undefined ? undefined : providers[requested]
+  if (requested === 'exchange-graph') {
+    const user = (acc.user ?? common.user ?? '').trim()
+    const clientId = (acc.clientId ?? (common.provider === requested ? common.clientId : '') ?? '').trim()
+    if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user)) throw new Error('Configure the Microsoft 365 work or school mailbox address.')
+    const proxy = (acc.proxy ?? common.proxy ?? '').trim()
+    if (proxy) parseProxyUrl(proxy)
+    return { saveSent: false, transport: 'graph', graphWrite: acc.graphWrite === true, authKind: 'oauth2', oauthFlow: 'browser',
+      user, authUser: user, senderName: '', authPassword: '', password: '', clientId,
+      ...(proxy ? { proxy } : {}),
+      imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true }, inboxFolder: 'INBOX',
+    }
+  }
   if (requested === 'agentmail' || requested === 'agentmail-eu') {
     if (saveSent) throw new Error('AgentMail 由服务器保存发信记录，不支持 saveSent IMAP 副本')
     const user = String(acc.user ?? common.user ?? '').trim()
