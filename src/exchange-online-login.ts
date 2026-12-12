@@ -109,7 +109,7 @@ export class ExchangeOnlineLogin {
       const file = this.file(name, { ...config, write })
       if (!existsSync(file)) continue
       const unlock = lockfile.lockSync(file, { realpath: false })
-      try { unlinkSync(file) } finally { unlock() }
+      try { readOAuth2Document(file); unlinkSync(file) } finally { unlock() }
     }
   }
 

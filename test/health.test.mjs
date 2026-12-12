@@ -90,3 +90,14 @@ test('email_health: an OAuth2 account with no token reports 需登录 rather tha
   assert.match(String(loggedIn.checks[0].detail), /已登录/)
   assert.match(String(loggedIn.checks[0].detail), /a@outlook\.com/)
 })
+
+test('Graph health reports Microsoft 365 instead of probing the IMAP account store', async t => {
+  const ctx = fakeCtx()
+  const { graphLogin } = await import('../lib/graph-mail-service.js')
+  const state = t.mock.method(graphLogin, 'state', () => 'logged-in')
+  apply(ctx, { accounts: { demo: { provider: 'exchange-graph', user: 'mock@example.invalid', clientId: '00000000-0000-0000-0000-000000000001' } } })
+  const result = await ctx.tools.defs.find(d => d.name === 'email_health').execute({})
+  assert.match(result.checks[0].detail, /Graph.*已登录/)
+  assert.doesNotMatch(result.checks[0].detail, /IMAP/)
+  assert.equal(state.mock.calls.at(-1).arguments[0], 'demo')
+})

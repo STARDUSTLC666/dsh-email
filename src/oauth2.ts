@@ -23,7 +23,7 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { clampInt, OUTLOOK_OAUTH2_CLIENT_ID, type OAuthFlow, type ResolvedEmailConfig } from './config.js'
-import { isLegacyOAuth2Document, OAuth2StorageError, readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
+import { OAuth2StorageError, readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
 import { GoogleOAuth } from './google-oauth.js'
 import { MicrosoftBrowserOAuth } from './microsoft-browser-oauth.js'
 import { OAUTH2_SCOPE_TEXT, verifyMicrosoftMailbox } from './microsoft-mailbox.js'
@@ -241,7 +241,6 @@ export function readTokenStore(): OAuth2TokenStore {
     }
   }
   const store: OAuth2TokenStore = { version: 1, accounts }
-  if (process.platform === 'win32' && isLegacyOAuth2Document(doc) && Object.keys(accounts).length > 0) writeTokenStore(store)
   return store
 }
 
@@ -262,7 +261,7 @@ function tokenEntryOf(value: unknown): OAuth2TokenEntry | undefined {
   }
 }
 
-/** Windows: current-user DPAPI. POSIX: private atomic file. Never write plaintext on Windows. */
+/** Windows: current-user DPAPI. POSIX: private atomic file with optional authenticated encryption. Never write plaintext on Windows. */
 export function writeTokenStore(store: OAuth2TokenStore): void {
   try { writeOAuth2Document(oauth2TokenFile(), store) } catch (error) {
     if (error instanceof OAuth2StorageError) throw new OAuth2Error(error.message)
