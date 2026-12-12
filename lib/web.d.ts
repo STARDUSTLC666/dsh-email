@@ -1,3 +1,4 @@
+import { oauthStorageMode } from './token-protection.js';
 import { type EmailSettingsValue } from './settings.js';
 import { type OAuthFlow, type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
 import { type OAuth2State } from './oauth2.js';
@@ -74,6 +75,7 @@ export interface AccountCardData {
     hasAuthPassword?: boolean;
     /** Login state of an OAuth2 account: none / a device code in flight / logged in. */
     oauthState: OAuth2State;
+    oauthStorage?: ReturnType<typeof oauthStorageMode>;
     /** The mailbox address the stored token belongs to (OAuth2 accounts only). */
     oauthUser?: string;
     imap: {

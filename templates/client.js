@@ -43,6 +43,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 return message;
             if (/未写入明文令牌/.test(message))
                 return 'Windows credential encryption is unavailable. Check system PowerShell / DPAPI and retry. No plaintext tokens were written.';
+            if (/无法读取 OAuth2 加密密钥/.test(message))
+                return 'Check the separate, read-only 32-byte OAuth key file. The original was not overwritten.';
+            if (/显式迁移旧版 OAuth2/.test(message))
+                return 'Stop DSH and explicitly migrate the plaintext OAuth file first. The original was not overwritten.';
+            if (/无法解锁 OAuth2 登录数据/.test(message))
+                return 'Check the original system account, OAuth key and file integrity. The original was not overwritten.';
             if (/无法读取或解锁 OAuth2 登录数据/.test(message))
                 return 'The OAuth login file could not be read or unlocked. Windows encrypted files require the original Windows user. Preserve and move aside oauth2-tokens.json before signing in again on a new device or recovering damaged data. The original file was not overwritten.';
             if (/无法读取 OAuth2 登录数据/.test(message))
@@ -3842,6 +3848,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 saveSent: card.saveSent === true,
                 sentFolder: typeof card.sentFolder === 'string' ? card.sentFolder : '',
                 authKind: card.authKind === "oauth2" || card.authKind === "password" ? card.authKind : undefined,
+                oauthStorage: card.oauthStorage,
                 oauthState: card.oauthState === "pending" || card.oauthState === "logged-in" ? card.oauthState : "none",
                 oauthUser: card.oauthUser === undefined || card.oauthUser === null ? "" : String(card.oauthUser),
                 oauthFlow: card.oauthFlowSetting || "",
@@ -4321,6 +4328,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             return {
                 authKind,
                 isOauth: authKind === "oauth2",
+                oauthStorage: live?.oauthStorage || draft.oauthStorage,
                 oauthState: sameProvider && liveState !== "" ? liveState : draftState,
                 oauthUser: sameProvider && live && typeof live.oauthUser === "string" ? live.oauthUser : String(draft.oauthUser || ""),
                 hasPassword: !draft.clearCredentials && live !== null && live.hasPassword === true,
@@ -4379,6 +4387,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const sharedId = String(view.sharedClientId ?? draft.sharedClientId ?? "").trim();
             const needsClient = browserFlow && !String(draft.clientId || "").trim() && !sharedId;
             const clientIdField = () => h("div", { className: "dshe-field dshe-oauth-client" }, [
+                view.oauthStorage ? h('div', { className: 'dshe-hint' }, dt('令牌存储模式：', 'Token storage mode: ') + (
+                    view.oauthStorage === 'windows-dpapi-current-user' ? 'Windows DPAPI' : view.oauthStorage === 'aes-256-gcm' ? 'AES-256-GCM' : dt('本机明文 (0600)', 'Local plaintext (0600)')
+                )) : null,
                 h("label", null, t("oauth.clientIdLabel")),
                 h("input", {
                     type: "text",

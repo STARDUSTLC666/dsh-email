@@ -1,5 +1,10 @@
 # 更新记录
 
+## 1.1.4 (2026-12-12)
+
+- Linux、macOS 和容器可通过单独挂载的密钥文件启用 AES-256-GCM 保护 OAuth2 登录数据。提供显式迁移、轮换和存储模式提示，Windows 保持 DPAPI 并修复重复写盘。包含上版的只读不标记选项。详见 [使用说明](docs/USAGE.md)。
+- Optional file-key AES-256-GCM for OAuth2 on POSIX, with offline migration and rotation. Windows retains DPAPI without rewriting protected files on reads. Includes the optional markRead flag. [Instructions](docs/USAGE.en.md).
+
 ## 1.1.3 (2026-12-06)
 
 - `email_read` 新增可选参数 `markRead`：传 `false` 时只读取、不标记已读，邮件的未读状态保持原样（适合后台或无人值守的 agent）；传 `true` 或不传时仍按 `markReadOnOpen` 设置，默认行为不变。IMAP、AgentMail 一致；POP3 本来就没有已读状态。
