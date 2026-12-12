@@ -1,6 +1,5 @@
-export declare class OAuth2StorageError extends Error {
-}
+export { OAuth2StorageError } from './token-protection.js';
 export declare function readOAuth2Document(file: string): unknown;
-/** Encrypt before touching the destination, then replace it in one rename. */
 export declare function writeOAuth2Document(file: string, doc: unknown): void;
-export declare function isLegacyOAuth2Document(doc: unknown): boolean;
+/** Offline only: migrate v1, or rotate v3 with an explicitly supplied old key. */
+export declare function migrateOAuth2Document(file: string, rotate?: boolean): void;

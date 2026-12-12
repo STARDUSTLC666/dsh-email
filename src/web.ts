@@ -1,3 +1,4 @@
+import { oauthStorageMode } from './token-protection.js'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -176,6 +177,7 @@ export interface AccountCardData {
   hasAuthPassword?: boolean
   /** Login state of an OAuth2 account: none / a device code in flight / logged in. */
   oauthState: OAuth2State
+  oauthStorage?: ReturnType<typeof oauthStorageMode>
   /** The mailbox address the stored token belongs to (OAuth2 accounts only). */
   oauthUser?: string
   imap: { host: string; port: number; secure: boolean }
@@ -407,6 +409,7 @@ function buildAccountCards(
       ...(authUser !== '' ? { authUser } : {}),
       ...(typeof account.authPassword === 'string' && account.authPassword !== '' ? { hasAuthPassword: true } : {}),
       oauthState: oauth.state,
+      ...(authKind === 'oauth2' ? { oauthStorage: oauthStorageMode() } : {}),
       ...(oauth.user !== undefined ? { oauthUser: oauth.user } : {}),
       imap,
       smtp: accountEndpoint(preset?.smtp, account.smtp, SMTP_FALLBACK),

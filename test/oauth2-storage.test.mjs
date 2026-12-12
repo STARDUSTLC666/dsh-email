@@ -96,3 +96,10 @@ test('unavailable Windows encryption fails without plaintext fallback or destroy
     if (windirBefore === undefined) delete process.env.WINDIR; else process.env.WINDIR = windirBefore
   }
 })
+
+test('regular reads of an already encrypted Windows store leave the bytes alone', { skip: !windows }, () => {
+  seed(); writeTokenStore(store)
+  const before = readFileSync(file)
+  assert.deepEqual(readTokenStore(), store)
+  assert.deepEqual(readFileSync(file), before)
+})

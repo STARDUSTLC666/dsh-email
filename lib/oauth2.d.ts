@@ -72,7 +72,7 @@ interface OAuthFailure {
 export declare function classifyOAuthFailure(payload: unknown, httpStatus?: number): OAuthFailure;
 /** Missing/legacy malformed entries mean no tokens; unreadable or corrupt files fail closed. */
 export declare function readTokenStore(): OAuth2TokenStore;
-/** Windows: current-user DPAPI. POSIX: private atomic file. Never write plaintext on Windows. */
+/** Windows: current-user DPAPI. POSIX: private atomic file with optional authenticated encryption. Never write plaintext on Windows. */
 export declare function writeTokenStore(store: OAuth2TokenStore): void;
 /** Drop one account's tokens (a dead refresh token, or a mailbox that moved). */
 export declare function clearTokenFor(name: string): boolean;

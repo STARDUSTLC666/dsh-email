@@ -1,6 +1,6 @@
 # 更新记录
 
-## 1.2.0 (2026-12-05)
+## Unreleased
 
 - 新增「Exchange（公司自建，EWS）」账号（#73）。公司自建的 Exchange Server 2013 SP1 及以上版本无需开启 IMAP/SMTP，填服务器地址和域账号密码即可收发。支持列表、搜索、读信、附件、已读与星标、移动、工作台删除（可撤销）、发信、回复、草稿和新邮件提醒，发出的邮件由 Exchange 存入「已发送邮件」。登录使用 NTLMv2（含 MIC 与 TLS 通道绑定，兼容扩展保护）或 https 下的 Basic；密码被拒后 5 分钟内不再自动登录，以免锁定域账号。Microsoft 365 邮箱仍使用 Outlook。说明见 [Exchange](docs/EXCHANGE.md)。
 - 登录被拒时，提示里给出服务器报告的域和其他常见原因；经代理连不上内网时，提示改为直接连接。发信前检查公司的邮件大小上限，超过时不上传。
@@ -13,6 +13,16 @@
 - Exchange support in this release is validated against a mock EWS server only, not a real Exchange server; see the [validation notes](docs/validation/1.2.0-exchange-ews.md).
 - A server preset already named `exchange` keeps serving accounts without `ewsUrl` over IMAP/SMTP.
 - After an Exchange message is moved, `email_mark` returns its new uid (a string).
+
+## 1.1.4 (2026-12-12)
+
+- Linux、macOS 和容器可通过单独挂载的密钥文件启用 AES-256-GCM 保护 OAuth2 登录数据。提供显式迁移、轮换和存储模式提示，Windows 保持 DPAPI 并修复重复写盘。包含上版的只读不标记选项。详见 [使用说明](docs/USAGE.md)。
+- Optional file-key AES-256-GCM for OAuth2 on POSIX, with offline migration and rotation. Windows retains DPAPI without rewriting protected files on reads. Includes the optional markRead flag. [Instructions](docs/USAGE.en.md).
+
+## 1.1.3 (2026-12-06)
+
+- `email_read` 新增可选参数 `markRead`：传 `false` 时只读取、不标记已读，邮件的未读状态保持原样（适合后台或无人值守的 agent）；传 `true` 或不传时仍按 `markReadOnOpen` 设置，默认行为不变。IMAP、AgentMail 一致；POP3 本来就没有已读状态。
+- `email_read` gains an optional `markRead` parameter: `false` reads the message without marking it read, leaving its unread state as it was (for background or unattended agents); `true` or omitted, `markReadOnOpen` decides as before, so the default is unchanged. IMAP and AgentMail behave alike; POP3 has no read state.
 
 ## 1.1.2 (2026-12-04)
 
