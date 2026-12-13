@@ -2,9 +2,9 @@
 
 # Email
 
-> **Manage multi-account mail in DeepSeek Harness and review every draft before immediate or scheduled delivery.**
+> **Read, reply to and schedule email across multiple accounts.**
 
-Opens in the tactile **Letter Desk (`Desk`)** airmail stack with 1-click switch to classic **3-Pane**, featuring full-protocol accounts, local SQLite pinyin Contacts autocomplete, interactive Whale-Girl **Courier**, and 13 bright styles × 8 fonts.
+Search messages in DeepSeek Harness and look up contacts by pinyin. When drafts share a subject, compare recipients, body previews and edit times to find the right one. Supports IMAP, POP3 and SMTP. Requires DSH `>=0.2.2-rc.1`.
 
 [![npm](https://img.shields.io/npm/v/dsh-email)](https://www.npmjs.com/package/dsh-email) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-downloads.svg)](https://www.npmjs.com/package/dsh-email) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-total-downloads.svg)](https://www.npmjs.com/package/dsh-email)
 

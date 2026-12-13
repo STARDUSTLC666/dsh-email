@@ -2,9 +2,9 @@
 
 # Email
 
-> **在 DeepSeek Harness 中安全收发多账号邮件，核对草稿后再立即或定时发送。**
+> **在一个工作台里收信、回复和安排发送时间。**
 
-默认进入 **「信桌」实体航空书信分拣台**（1 键切回经典三栏），支持全协议多账号、本地 SQLite 通讯录拼音补全、互动鲸鱼娘「信使」与 13 套风格 / 8 套双层字体。
+在 DeepSeek Harness 中接入多个邮箱，搜索往来邮件，用拼音查找联系人。几封草稿主题相同时，可按收件人、正文摘要和修改时间找回要发的那一封。支持 IMAP、POP3 和 SMTP。需要 DSH `>=0.2.2-rc.1`。
 
 [![npm](https://img.shields.io/npm/v/dsh-email)](https://www.npmjs.com/package/dsh-email) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-downloads.svg)](https://www.npmjs.com/package/dsh-email) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-total-downloads.svg)](https://www.npmjs.com/package/dsh-email)
 
