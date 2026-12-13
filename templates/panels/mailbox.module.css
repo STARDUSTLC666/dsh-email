@@ -1,3 +1,35 @@
+.setup {
+  margin: auto;
+  max-width: 476px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  padding: clamp(24px, 7vh, 70px) 18px;
+  gap: 12px;
+  overflow-wrap: anywhere;
+}
+.setupIcon {
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  margin-bottom: 6px;
+  color: var(--dsw-alias-state-business-primary, #4176e6);
+  border-radius: var(--dsw-radius-lg, 16px);
+  background: color-mix(in srgb, currentColor 10%, var(--dsw-alias-bg-base, #fff));
+}
+.setup h2 { margin: 0; font-size: 23px; line-height: 1.35; font-weight: 650; }
+.setup p, .setup small { color: var(--dsw-alias-label-secondary, #63676d); line-height: 1.6; text-wrap: balance; margin: 0; }
+.setup p { font-size: 14px; }
+.setup small { font-size: 12px; }
+.setupActions { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 10px 0; }
+.mailbox .setupActions > button { min-height: 36px; padding-inline: 16px; }
+@container (max-width: 410px) {
+  .setup { padding-block: 22px; gap: 10px; }
+  .setupActions { display: grid; width: 100%; max-width: 245px; }
+}
+
 .mailbox,
 .columns,
 .rail,

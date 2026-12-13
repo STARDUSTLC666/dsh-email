@@ -4999,8 +4999,24 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 setDrafts(nextDrafts);
                 setOrder(nextOrder);
                 setOpen(row.id);
-                autoSave(nextDrafts, nextOrder, defaultAccount);
+                // A blank form is a local draft. Only edits start validation and saving.
+                props.onDraftStatus?.(true);
+                return row.id;
             };
+            const pendingAddressFocus = React.useRef(false);
+            const addressInput = React.useRef(null);
+            React.useEffect(() => {
+                if (!props.setupRequest || detail.error || busy) return;
+                pendingAddressFocus.current = true;
+                const id = orderRef.current[0]?.id || addAccount();
+                setOpen(id);
+            }, [props.setupRequest]);
+            React.useEffect(() => {
+                if (pendingAddressFocus.current && open && addressInput.current) {
+                    addressInput.current.focus();
+                    pendingAddressFocus.current = false;
+                }
+            }, [open, props.setupRequest]);
             const removeAccount = (id) => {
                 const row = orderRef.current.filter((item) => item.id === id)[0];
                 if (row === undefined)
@@ -5219,6 +5235,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         h("div", { className: "dshe-endpoint-row" }, [
                                             h("input", {
                                                 id: cardIdPrefix + "-addr-" + id,
+                                                ref: addressInput,
                                                 type: "email",
                                                 autoComplete: "username",
                                                 autoCorrect: "off",
@@ -5903,6 +5920,7 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
             );
         }
         function EmailSettingsSection({workbench=false}={}) {
+            const [setupRequest, setSetupRequest] = useState(0);
             const [composeAccount, setComposeAccount] = useState("");
             const [composeRequest, setComposeRequest] = useState(null);
             const requestId = useRef(0);
@@ -6203,7 +6221,9 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             }
             const accounts = snapshot && snapshot.accounts ? snapshot.accounts : [];
             const presetsMerged = presetsWithNames((snapshot && snapshot.presets) || undefined, customNames);
-            const statusText = hasIncompleteDraft ? t("status.draft") : saveState === null
+            const statusText = incompleteDrafts.accounts && !accounts.length
+                ? dt("填写邮箱地址并选择服务商，设置完成后可测试连接。", "Enter your email and choose a provider, then test the connection.")
+                : hasIncompleteDraft ? t("status.draft") : saveState === null
                 ? t("status.saved")
                 : saveState.kind === "busy"
                     ? t("status.saving")
@@ -6274,6 +6294,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 },
             ];
             return h(W.Page, { workbench, lang: uiLanguage(), title: dt("邮件", "Email"), className: settingsCss.root, showUpdates: tab === "accounts",
+                autoTour: accounts.length > 0 && tab === "mailbox",
                 tourSteps: mailTourSteps,
                 onTourCopyPrompt: writeClipboardText,
                 onTourOpen: () => { if (accounts.length > 0 && tab !== "mailbox") setTab("mailbox"); },
@@ -6285,7 +6306,13 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         onClick: () => setComposeRequest({ id: ++requestId.current, account: accounts.includes(composeAccount) ? composeAccount : defaultAccount }) }, dt("写邮件", "Compose")),
                 ],
             },
-                h("div", panel("mailbox"), h(MailboxWorkbench, { active: tab === "mailbox", onConfigure: () => setTab("accounts"), onDraft: openMailboxDraft, onAccountChange: setComposeAccount })),
+                h("div", panel("mailbox"), h(MailboxWorkbench, {
+                    active: tab === "mailbox", onConfigure: () => setTab("accounts"),
+                    onSetup: snapshot?.writable === false || cardsDetail?.error || snapshot?.configurationManagedAccounts?.length
+                        ? undefined : () => { setTab("accounts"); setSetupRequest(n => n + 1); },
+                    hasDraft: incompleteDrafts.accounts, onContacts: () => setTab("contacts"),
+                    onDraft: openMailboxDraft, onAccountChange: setComposeAccount,
+                })),
                 h("div", panel("drafts"), h(DraftWorkbench, { active: tab === "drafts", defaultAccount, composeRequest, onComposeFinished: finishCompose })),
                 h("div", panel("contacts"), h("div", { className: settingsCss.content }, h(ContactWorkbench, { active: tab === "contacts" }))),
                 h("div", panel("rules"), h("div", { className: settingsCss.content }, h(RecipientRules, { active: tab === "rules", onSaved: revision => { setSnapshot(old => ({ ...old, settings: { ...old.settings, revision } })); } }))),
@@ -6294,6 +6321,21 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     saveState !== null || hasIncompleteDraft ? h("div", { className: settingsCss.accountStatus }, status,
                         !hasIncompleteDraft && saveState?.kind === "error" ? h(W.Button, { onClick: () => flushSave() }, dt("重试保存", "Retry save")) : null) : null,
                     h("section", { className: "dshe-panel" },
+                    snapshot?.configurationManagedAccounts?.length ? h('div', { className: 'dshe-alert info', role: 'status' },
+                        h('p', null, dt('以下账号由配置文件管理：', 'These accounts are managed in the configuration file: '), snapshot.configurationManagedAccounts.join('、')),
+                        h('p', null, dt('可以在这里保存通用设置。账号及其授权码保持原样；如需新增或编辑账号，请修改配置文件中的 accounts。', 'You can save general settings here. Accounts and credentials are preserved; add or edit accounts in the configuration accounts map.')))
+                    : h(AccountCardsEditor, {
+                        setupRequest,
+                        detail: cardsDetail,
+                        presets: presetsMerged,
+                        extraNotice: cardsNotice,
+                        onAutoSave: onCardsAutoSave,
+                        onDraftStatus: (blocked) => setIncompleteDrafts((current) => ({ ...current, accounts: blocked })),
+                        onTest: onCardTest,
+                        // OAuth2 登录成功后重拉整份快照：卡片的 authKind/oauthState/oauthUser 是
+                        // 服务端算出来的，只有新快照才拿得到（和加载走同一条路径）。
+                        onReload: load,
+                    }),
                     // 全局设置：发信确认和下载目录对所有账号一视同仁，不属于任何一张卡片，
                     // 所以摆在卡片列表上方，而不是塞进某一张卡里。
                     h("div", { className: "dshe-global" }, [
@@ -6346,20 +6388,6 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         }),
                         h("div", { className: "dshe-hint" }, t("global.hint")),
                     ]),
-                    snapshot?.configurationManagedAccounts?.length ? h('div', { className: 'dshe-alert info', role: 'status' },
-                        h('p', null, dt('以下账号由配置文件管理：', 'These accounts are managed in the configuration file: '), snapshot.configurationManagedAccounts.join('、')),
-                        h('p', null, dt('可以在这里保存通用设置。账号及其授权码保持原样；如需新增或编辑账号，请修改配置文件中的 accounts。', 'You can save general settings here. Accounts and credentials are preserved; add or edit accounts in the configuration accounts map.')))
-                    : h(AccountCardsEditor, {
-                        detail: cardsDetail,
-                        presets: presetsMerged,
-                        extraNotice: cardsNotice,
-                        onAutoSave: onCardsAutoSave,
-                        onDraftStatus: (blocked) => setIncompleteDrafts((current) => ({ ...current, accounts: blocked })),
-                        onTest: onCardTest,
-                        // OAuth2 登录成功后重拉整份快照：卡片的 authKind/oauthState/oauthUser 是
-                        // 服务端算出来的，只有新快照才拿得到（和加载走同一条路径）。
-                        onReload: load,
-                    }),
                     h("details", { className: "dshe-details dshe-prst-section" }, [
                         h("summary", null, t("preset.sectionTitle")),
                         h(ServerPresetsEditor, {

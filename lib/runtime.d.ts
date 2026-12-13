@@ -37,6 +37,8 @@ export interface EmailRuntime {
     readonly settingsScope: EmailSettingsScope;
     getSettingsValue(): EmailSettingsValue;
     getEffectiveSettings(): ResolvedEmailSettings;
+    /** Listing is the sole operation where an unconfigured profile is valid. */
+    getMailboxSettings?(): ResolvedEmailSettings | undefined;
     getPool(): EmailClient;
     watch(account: string, folder: string, limit: number, scope: string, signal?: AbortSignal): Promise<EmailWatchResult>;
     dispose(): void;

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.2.0 (2026-12-13)
+
+- 首次打开邮件时，可以直接添加账号或使用本地通讯录。没有账号时，账号列表返回空结果。配置不完整和加载失败仍会提示并支持重试。
+- 账号表单移到通用设置之前。空白草稿留在本地，返回时可继续填写。窄屏下可直接切换六个功能页。
+- Start with an account form or local contacts. A new profile returns an empty account list. Invalid settings and failed requests still show recovery actions.
+- Account forms appear before general settings. Resume an unfinished draft and reach every tab in a narrow window.
+
 ## 1.1.4 (2026-12-12)
 
 - Linux、macOS 和容器可通过单独挂载的密钥文件启用 AES-256-GCM 保护 OAuth2 登录数据。提供显式迁移、轮换和存储模式提示，Windows 保持 DPAPI 并修复重复写盘。包含上版的只读不标记选项。详见 [使用说明](docs/USAGE.md)。

@@ -34,10 +34,10 @@ export class EmailMailboxBackend {
   private images = new Map<string, ImageTicket>()
   private folderTickets = new Map<string, FolderTicket>()
   constructor(
-    private runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getPool'>,
+    private runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getMailboxSettings' | 'getPool'>,
     private drafts: EmailDraftBackend,
     private download: typeof downloadPublicBytes = downloadPublicBytes,
-    /**
+    /*
      * Local address book. Omitted by embedders and protocol fixtures that do not
      * want a browser-only, filesystem-backed side effect; the contacts actions
      * then answer with a clear error and message harvesting is skipped.
@@ -121,15 +121,11 @@ export class EmailMailboxBackend {
       await this.addressBook().remove(body.id, signal)
       return { ok: true }
     }
-    const settings = this.runtime.getEffectiveSettings(),
-      account =
-        typeof body.account === 'string' && body.account
-          ? body.account
-          : settings.defaultAccount,
-      cfg = settings.accounts.get(account)
-    if (!cfg) throw new Error('账号不存在，请重新选择')
-    const accountFingerprint = this.fingerprint(account)
-    if (body.action === 'accounts')
+    if (body.action === 'accounts') {
+      const settings = this.runtime.getMailboxSettings
+        ? this.runtime.getMailboxSettings()
+        : this.runtime.getEffectiveSettings()
+      if (!settings) return { accounts: [], defaultAccount: '' }
       return {
         accounts: [...settings.accounts].map(([name, c]) => ({
           name,
@@ -140,6 +136,12 @@ export class EmailMailboxBackend {
         })),
         defaultAccount: settings.defaultAccount,
       }
+    }
+    const settings = this.runtime.getEffectiveSettings()
+    const account = typeof body.account === 'string' && body.account ? body.account : settings.defaultAccount
+    const cfg = settings.accounts.get(account)
+    if (!cfg) throw new Error('账号不存在，请重新选择')
+    const accountFingerprint = this.fingerprint(account)
     const pool = this.runtime.getPool(),
       folder =
         typeof body.folder === 'string' && body.folder

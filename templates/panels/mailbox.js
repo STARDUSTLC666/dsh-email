@@ -1071,7 +1071,21 @@ function MailStationerySheet({
               : null)));
 }
 
-function MailboxWorkbench({ active, onConfigure, onDraft, onAccountChange }) {
+function MailboxSetup({ onConfigure, onSetup, onContacts, hasDraft }) {
+  return h("div", { className: mailCss.setup, "data-mail-setup": "" },
+    h("div", { className: mailCss.setupIcon }, h(W.Icon, { name: "mail", size: 32 })),
+    h("h2", null, hasDraft ? dt("继续设置邮箱", "Finish setting up your mailbox") : dt("连接你的邮箱", "Connect your mailbox")),
+    h("p", null, hasDraft
+      ? dt("账号信息还没填完，回到设置后可以继续编辑。", "Return to your account draft to finish setting it up.")
+      : dt("添加并测试邮箱账号后，即可在这里阅读和回复邮件。", "Add and test an email account to read and reply here.")),
+    h("div", { className: mailCss.setupActions },
+      h(W.Button, { variant: "primary", icon: onSetup && !hasDraft ? "plus" : "right", onClick: onSetup || onConfigure },
+        hasDraft ? dt("继续填写", "Continue setup") : onSetup ? dt("添加邮箱账号", "Add email account") : dt("邮箱设置", "Account settings")),
+      onContacts ? h(W.Button, { onClick: onContacts }, dt("打开通讯录", "Open contacts")) : null),
+    h("small", null, dt("支持 Outlook、Gmail、QQ 邮箱和自定义服务器等。", "Supports Outlook, Gmail, QQ Mail and custom servers.")));
+}
+
+function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, onDraft, onAccountChange }) {
   const [viewMode, setViewMode] = useState(storedViewMode);
   const [deckIndex, setDeckIndex] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -1168,16 +1182,20 @@ function MailboxWorkbench({ active, onConfigure, onDraft, onAccountChange }) {
   }, [moved]);
 
   useEffect(() => {
+    setAccountsLoading(true);
     if (!active) return;
     const ctrl = new AbortController();
-    setAccountsLoading(true);
     setError("");
     mailboxApi("accounts", {}, ctrl.signal).then(value => {
       if (ctrl.signal.aborted) return;
+      if (!Array.isArray(value?.accounts)) throw new Error(dt("邮箱账号列表无效", "Invalid mailbox list"));
       setAccounts(value.accounts);
-      setAccount(old => value.accounts.some(row => row.name === old) ? old : value.defaultAccount);
+      setAccount(old => value.accounts.some(row => row.name === old) ? old : value.defaultAccount || "");
     }).catch(error => {
-      if (!ctrl.signal.aborted) setError(emailError(error));
+      if (ctrl.signal.aborted) return;
+      setAccounts([]);
+      setAccount("");
+      setError(emailError(error));
     }).finally(() => {
       if (!ctrl.signal.aborted) setAccountsLoading(false);
     });
@@ -1196,7 +1214,7 @@ function MailboxWorkbench({ active, onConfigure, onDraft, onAccountChange }) {
   }, [active, account]);
 
   useEffect(() => {
-    if (!active || !account) { setFoldersLoading(false); return; }
+    if (!active || accountsLoading || !account) { setFoldersLoading(false); return; }
     const ctrl = new AbortController();
     setFoldersLoading(true);
     mailboxApi("folders", { account, refresh: true }, ctrl.signal).then(value => {
@@ -1211,7 +1229,7 @@ function MailboxWorkbench({ active, onConfigure, onDraft, onAccountChange }) {
       if (!ctrl.signal.aborted) setFoldersLoading(false);
     });
     return () => ctrl.abort();
-  }, [active, account, folderReload, accountReload]);
+  }, [active, accountsLoading, account, folderReload]);
 
   useEffect(() => {
     context.current++;
@@ -1595,9 +1613,7 @@ function MailboxWorkbench({ active, onConfigure, onDraft, onAccountChange }) {
         h(W.Skeleton, { variant: 'row' }),
         h(W.Skeleton, { variant: 'row' }),
         h(W.Skeleton, { variant: 'row' })) :
-        h(W.Empty, { title: error ? dt('暂时无法读取邮箱','Mailbox unavailable') : dt('连接你的邮箱','Connect your mailbox'),
-          action: h(W.Button, { variant: 'primary', onClick: onConfigure }, dt('邮箱设置','Account settings')),
-        }, dt('添加并测试邮箱账号后，即可在这里阅读和回复邮件。','Add and test an email account to read and reply here.')));
+        error ? null : h(MailboxSetup, { onConfigure, onSetup, onContacts, hasDraft }));
   }
 
   const submitSearch = event => {

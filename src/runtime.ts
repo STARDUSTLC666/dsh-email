@@ -33,6 +33,8 @@ export interface EmailRuntime {
   readonly settingsScope: EmailSettingsScope
   getSettingsValue(): EmailSettingsValue
   getEffectiveSettings(): ResolvedEmailSettings
+  /** Listing is the sole operation where an unconfigured profile is valid. */
+  getMailboxSettings?(): ResolvedEmailSettings | undefined
   getPool(): EmailClient
   watch(account: string, folder: string, limit: number, scope: string, signal?: AbortSignal): Promise<EmailWatchResult>
   dispose(): void
@@ -97,9 +99,9 @@ export function createEmailRuntime(
     },
   }
   const getSettingsValue = (): EmailSettingsValue => settingsScope.get() as EmailSettingsValue
-  const getEffectiveSettings = (): ResolvedEmailSettings => {
+  const effectiveConfig = (): EmailConfig => {
     // Form defaults must not overwrite row settings or provider presets.
-    if (!legacy) return resolveEmailSettings({ ...config })
+    if (!legacy) return { ...config }
     const descriptor = (ctx.settings.describe?.() ?? []).find(row => row.ns === namespace)
     const value = getSettingsValue()
     // serverPresets is a *lookup source* for provider ids, not part of the
@@ -108,11 +110,23 @@ export function createEmailRuntime(
     // fingerprint. toEmailConfig deliberately drops the field, so it is re-added
     // from the scope value — which already merges the row's text with the user's.
     const presets = value.serverPresets
-    return resolveEmailSettings({
+    return {
       ...config,
       ...toEmailConfig(value, descriptor?.user),
       ...(typeof presets === 'string' ? { serverPresets: presets } : {}),
-    })
+    }
+  }
+  const getEffectiveSettings = () => resolveEmailSettings(effectiveConfig())
+  const getMailboxSettings = () => {
+    const raw = effectiveConfig()
+    // An untouched profile has no identities, named rows or connection data.
+    // Keep partial credentials and malformed YAML on the normal validation path.
+    const configured = Object.keys(raw.accounts ?? {}).length > 0 ||
+      raw.accountsYaml?.split('\n').some(line => line.trim() && !line.trim().startsWith('#')) ||
+      [raw.user, raw.provider, raw.defaultAccount, raw.password, raw.authUser, raw.authPassword,
+        raw.apiKey, raw.clientId, raw.clientSecret, raw.imap?.host, raw.smtp?.host, raw.pop3?.host]
+        .some(value => String(value ?? '').trim() !== '')
+    return configured ? resolveEmailSettings(raw) : undefined
   }
 
   let pool: EmailClient | null = null
@@ -202,5 +216,5 @@ export function createEmailRuntime(
     ctx.logger?.warn?.('[dsh-email] ' + messageOf(error, '未配置邮箱账号'))
   }
   ctx.effect(() => dispose)
-  return { settingsScope, getSettingsValue, getEffectiveSettings, getPool, watch, dispose }
+  return { settingsScope, getSettingsValue, getEffectiveSettings, getMailboxSettings, getPool, watch, dispose }
 }
