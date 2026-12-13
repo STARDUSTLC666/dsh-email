@@ -33,6 +33,61 @@ const draftState = state => ({
   sent: dt("已保存服务端回执", "Server receipt saved"),
   uncertain: dt("结果未确定，请核对邮箱", "Outcome uncertain, check mailbox"),
 })[state] || state;
+// The composer adds a localized attribution and quoted message to replies.
+// Only summarize the author's plain text. Never mount an HTML draft in a list.
+function draftExcerpt(draft) {
+  let text = draft.text || '';
+  if (draft.reply) {
+    const lines = text.split(/\r?\n/);
+    const quote = lines.findIndex((line, i) =>
+      /^---------- (?:Forwarded message|转发的邮件|Message transféré) ----------$/.test(line) ||
+      (/^(?:On .* wrote:|在 .* 写道：|Le .* a écrit :)$/.test(line) && /^>/.test(lines[i + 1] || '')));
+    if (quote >= 0) text = lines.slice(0, quote).join('\n');
+  }
+  const excerpt = text.trim().replace(/\s+/g, ' ');
+  if (excerpt) return excerpt.length <= 128 ? excerpt : Array.from(excerpt.slice(0, 260)).slice(0, 128).join('') + '…';
+  if (draft.html && !draft.reply) return dt('HTML 排版', 'Formatted HTML');
+  return draft.reply && draft.reply.mode !== 'forward'
+    ? dt('还没写回复', 'No reply written yet') : dt('暂无正文', 'No message text');
+}
+
+function draftSummaries(drafts) {
+  const names = new Map();
+  const result = new Map();
+  for (const draft of drafts) {
+    const title = (draft.subject || '').trim() || dt('未命名草稿', 'Untitled draft');
+    const recipient = (draft.to || '').trim() || (draft.cc || '').trim() || dt('尚未填写收件人', 'No recipient yet');
+    const when = draft.updatedAt || draft.createdAt;
+    result.set(draft.id, { title, recipient, excerpt: draftExcerpt(draft),
+      date: Number.isFinite(Date.parse(when)) ? formatDate(when) : '', tag: '' });
+    if (!names.has(title)) names.set(title, []);
+    names.get(title).push(draft.id);
+  }
+  // A copy may have identical text, recipient and timestamp. Keep its short
+  // identifier independent of the order of the rows, even on refresh.
+  for (const ids of names.values()) {
+    if (ids.length < 2) continue;
+    let size = 4;
+    while (size < 36 && new Set(ids.map(id => id.slice(-size))).size !== ids.length) size += 2;
+    for (const id of ids) result.get(id).tag = '#' + id.slice(-size).toUpperCase();
+  }
+  return result;
+}
+
+function renderDraftSummary(draft, summary, dirty) {
+  const { title, recipient, excerpt, date, tag } = summary;
+  return h('span', { className: draftCss.summary, 'data-draft-summary': '' },
+    h('span', { className: draftCss.subjectLine },
+      h('strong', null, title),
+      tag && h('small', { className: draftCss.shortId }, tag)),
+    h('small', { className: draftCss.recipient, title: recipient }, dt('收件人', 'To') + ' · ' + recipient),
+    h('span', { className: draftCss.excerpt }, excerpt),
+    h('span', { className: clsx(draftCss.hint, draftCss.details) },
+      h('span', null, draft.account || dt('尚未选择账号', 'No account selected')),
+      date && h('time', { dateTime: draft.updatedAt || draft.createdAt }, dt('修改于', 'Edited') + ' ' + date),
+      h('small', { className: draftCss.draftState }, dirty ? dt('未保存', 'Unsaved') : draftState(draft.state))));
+}
+
 const emptyRecipientPolicy = { skipApproval: false, addresses: [], domains: [], denyAddresses: [], denyDomains: [] };
 
 function useDraftRecipientCheck(open, account, to, cc) {
@@ -171,6 +226,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   const denied = live?.matching?.rows.filter(row => row.blocked) || [];
   const attachmentCap = data.attachmentLimits?.[sender] ?? data.attachmentLimit ?? 20 * 1024 * 1024;
   const capLabel = draftAttachmentSize(attachmentCap);
+  const summaries = React.useMemo(() => draftSummaries(data.drafts), [data.drafts, uiLanguage()]);
   const deletableDrafts = data.drafts.filter(draft => draft.state !== 'sending');
   const deletableIdSet = new Set(deletableDrafts.map(draft => draft.id));
   const activeCheckedIds = checkedIds.filter(draftId => deletableIdSet.has(draftId));
@@ -613,8 +669,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   checkedIncludesDirty ? h(W.Status, { tone: 'warn' }, dt('包含当前有未保存编辑的草稿，删除后未保存内容将一并丢弃。', 'Includes a draft with unsaved edits, which will be discarded.')) : null,
   h('ul', { className: draftCss.batchSummary },
     batchPreviewItems.map(draft => h('li', { key: draft.id },
-      h('strong', null, draft.subject || dt('未命名草稿', 'Untitled draft')),
-      h('small', { className: draftCss.hint }, (draft.account || dt('尚未选择账号', 'No account selected')) + ' · ' + (selected?.id === draft.id && dirty ? dt('未保存', 'Unsaved') : draftState(draft.state))))),
+      renderDraftSummary(draft, summaries.get(draft.id), selected?.id === draft.id && dirty))),
     batchHiddenCount > 0 ? h('li', { key: 'more', className: draftCss.hint },
       batchHiddenCount === 1
         ? dt('以及其余 1 份草稿', 'And 1 more draft')
@@ -654,7 +709,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
             ? dt('批量删除（', 'Delete selected (') + activeCheckedIds.length + dt('）', ')')
             : dt('批量删除', 'Delete selected'))),
         data.drafts.map(draft => {
-          const title = draft.subject || dt('未命名草稿', 'Untitled draft');
+          const summary = summaries.get(draft.id);
           const isChecked = checkedSet.has(draft.id);
           const isSending = draft.state === 'sending';
           return h('div', {
@@ -671,7 +726,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
             onClickCapture: event => { if (!(busy || isSending) && event.shiftKey) shiftHeldRef.current = true; },
           }, h(W.Checkbox, {
             hiddenLabel: true,
-            label: dt('选择草稿：', 'Select draft: ') + title,
+            label: dt('选择草稿：', 'Select draft: ') + [summary.title, summary.tag, summary.recipient, summary.date].filter(Boolean).join(' · '),
             checked: isChecked,
             disabled: busy || isSending,
             onChange: value => toggleDraftChecked(draft.id, value),
@@ -683,8 +738,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
             disabled: busy,
             onClick: () => { setListNotice(null); requestSwitch({ kind: 'open', id: draft.id }); },
           },
-          h('span', null, h('strong', null, title), h('small', { className: draftCss.hint }, draft.account || dt('尚未选择账号', 'No account selected'))),
-          h('small', { className: clsx(draftCss.hint, draftCss.draftState) }, selected?.id === draft.id && dirty ? dt('未保存', 'Unsaved') : draftState(draft.state))));
+          renderDraftSummary(draft, summary, selected?.id === draft.id && dirty)));
         }))
         : h(W.Empty, { title: dt('还没有草稿', 'No drafts yet'), icon: 'mail' }, dt('点击上方“写邮件”开始。', 'Choose Compose above to begin.'))) :
       !editorOpen && error && !pending && !batchDeleteOpen ? h(W.Dialog, { title: composeTitle, closeLabel, onClose: () => setError('') }, h(W.Status, { tone: 'error' }, error)) : null,

@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.2.1 (2026-12-13)
+
+- 草稿列表和批量删除确认框显示收件人、正文摘要和修改时间。同名草稿另有短编号。回复摘要略过自动引用的原文。
+- 修复部分 Web 版本中草稿和邮件的勾选框被隐藏的问题。
+- Restore visible checkboxes for drafts and messages in newer Web hosts.
+- Drafts and the batch confirmation show recipients, a text excerpt and the edit time. Matching subjects get short identifiers. Reply excerpts skip automatically quoted messages.
+
 ## 1.2.0 (2026-12-13)
 
 - 首次打开邮件时，可以直接添加账号或使用本地通讯录。没有账号时，账号列表返回空结果。配置不完整和加载失败仍会提示并支持重试。

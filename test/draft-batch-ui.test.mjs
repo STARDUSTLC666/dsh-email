@@ -64,6 +64,7 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, ca
     renderMailNodes: () => null,
     RecipientField: 'RecipientField',
     dt: (_zh, en) => en,
+    uiLanguage: () => "en",
     t: key => key,
     emailError: err => err instanceof Error ? err.message : String(err),
     clsx: (...values) => values.filter(Boolean).join(' '),
@@ -558,4 +559,49 @@ test('DraftWorkbench restores indeterminate after tab switch, clears stale shift
   await ui.flush()
   assert.equal(ui.findAll(n => n.type === 'div' && n.props['data-dsh-row'] !== undefined).length, 4, 'optimistic filter removed deleted draft #3 despite reload failure')
   assert.match(ui.textOf(ui.getView()), /transient list refresh error/)
+})
+
+test('same-subject replies stay distinguishable in the list, checkbox labels and deletion preview', async () => {
+  const quote = '\n\nOn 1 December 2026, Pat wrote:\n> Original private text'
+  const same = { subject: 'Re: Update', reply: { uid: 7 }, to: 'pat@example.test' }
+  const ui = mountDraftWorkbench({ initialDrafts: [
+    makeDraft(1, { ...same, text: quote }),
+    makeDraft(2, { ...same, text: 'Send Thursday.\nThanks!' + quote }),
+  ] })
+  await ui.flush()
+  const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '')
+  assert.equal(rows.length, 2)
+  assert.match(ui.textOf(rows[0]), /No reply written yet/)
+  assert.match(ui.textOf(rows[1]), /Send Thursday\. Thanks!/)
+  assert.ok(rows.every(row => !ui.textOf(row).includes('Original private text')))
+  const [, first, second] = ui.findAll(n => n.type === 'Checkbox')
+  assert.notEqual(first.props.label, second.props.label)
+  assert.match(second.props.label, /pat@example\.test/)
+  second.props.onChange(true)
+  await ui.flush()
+  ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Delete selected (1)')[0].props.onClick()
+  await ui.flush()
+  const dialog = ui.findAll(n => n.type === 'Dialog')[0]
+  assert.match(ui.textOf(dialog), /#0002/)
+  assert.match(ui.textOf(dialog), /Send Thursday/)
+  assert.doesNotMatch(ui.textOf(dialog), /#0001/)
+})
+
+test('draft summaries handle translated quote headers, forwards, HTML-only content and exact copies', async () => {
+  const ui = mountDraftWorkbench({ initialDrafts: [
+    makeDraft(1, { reply: {}, text: '周五开会。\n\n在 今天，李 写道：\n> 机密原文' }),
+    makeDraft(2, { reply: {}, text: '\nLe 1 mai, Lee a écrit :\n> Ancien texte' }),
+    makeDraft(3, { reply: { mode: 'forward' }, text: '\n---------- Forwarded message ----------\nFrom: someone' }),
+    makeDraft(4, { text: '', html: '<b>markup</b>', to: '', cc: 'copy@example.test' }),
+    ...[5, 6].map(i => makeDraft(i, { id: String(i) + 'c0ffee', subject: '', to: '', text: 'identical', updatedAt: 'bad' })),
+  ] })
+  await ui.flush()
+  const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '').map(ui.textOf)
+  assert.match(rows[0], /周五开会。/)
+  assert.match(rows[1], /No reply written yet/)
+  assert.match(rows[2], /No message text/)
+  assert.match(rows[3], /copy@example\.test.*Formatted HTML/)
+  assert.match(rows[4], /Untitled draft.*No recipient yet/)
+  assert.notEqual(rows[4], rows[5])
+  assert.doesNotMatch(rows.join(' '), /机密原文|Ancien texte|someone|markup|Invalid Date/)
 })

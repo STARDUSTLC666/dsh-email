@@ -191,7 +191,8 @@
   accent-color: var(--dsw-alias-state-business-primary);
 }
 
-.checkboxIcon > span {
+/* The host may wrap the checkbox itself in the first span. Only clip the text. */
+.checkboxIcon > span:last-child {
   position: absolute;
   inline-size: 1px;
   block-size: 1px;
