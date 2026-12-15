@@ -1,5 +1,7 @@
 import z from 'schemastery';
 import { type EmailConfig } from './config.js';
+import type { NetworkPreference } from './network.js';
+import type { AgentSendPolicy } from './types.js';
 export declare const UI_LOCALES: readonly ["auto", "zh", "en"];
 /** A workbench interface language choice: `auto` follows host locale or the legacy Chinese fallback. */
 export type UiLocale = (typeof UI_LOCALES)[number];
@@ -57,6 +59,12 @@ export interface EmailSettingsValue {
         secure: boolean;
     };
     proxy?: string;
+    network?: NetworkPreference;
+    agentSendPolicy?: AgentSendPolicy;
+    mailMode?: 'send-receive' | 'receive-only';
+    sendTransport?: 'smtp' | 'graph';
+    graphLoginUser?: string;
+    allowedDirectories?: string[];
 }
 /** Project the row config (cordis.patch.yml) into the settings-schema base shape. */
 export declare function toSettingsBase(config: EmailConfig): Partial<EmailSettingsValue>;
@@ -92,4 +100,6 @@ export declare function toEmailConfig(value: EmailSettingsValue, user?: Partial<
  * provider dropdown offers them beside the 8 built-ins, so a value naming one
  * is a legal choice, not an unknown provider.
  */
+/** Shape validation deliberately leaves unused proxy URLs unparsed. */
+export declare function normalizeSettingsNetwork(value: unknown): NetworkPreference;
 export declare function validateSettingsValue(value: EmailSettingsValue, extraProviders?: readonly string[]): void;

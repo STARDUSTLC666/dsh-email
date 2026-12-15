@@ -10,6 +10,7 @@ import type { Pop3WireOptions } from './pop3-wire.js'
 import type { ResolvedEmailSettings } from './config.js'
 import type {
   EmailFoldersResult,
+  EmailSendResult,
   EmailReplyMode,
   EmailReplyResult,
   EmailMarkAction,
@@ -20,6 +21,9 @@ import type { downloadPublicBytes } from './public-download.js'
 import type { ReplyOptions } from './reply-locale.js'
 import { prepareMailBody } from './outgoing-body.js'
 import type { FolderMutationSnapshot } from './imap-folders.js'
+import type { MailInvocation, ConfirmedReview, OutgoingDispatch, SendPermit } from './approval.js'
+import type { OutgoingCoordinator } from './outgoing-coordinator.js'
+import type { OutgoingCompletion } from './draft-store.js'
 
 export interface ReplyReference {
   uid: MessageRef
@@ -35,6 +39,18 @@ export interface MailDependencies {
 }
 /** Route accounts independently. IMAP's numeric UIDs retain their original meaning. */
 export class EmailService {
+  private outgoing?: OutgoingCoordinator
+  private observe?: (account:string,direction:'send'|'receive',state:'ready'|'unavailable',reason?:string)=>void
+  bindOutgoing(outgoing: OutgoingCoordinator, observe?: EmailService['observe']): void { this.outgoing=outgoing; this.observe=observe }
+  async sendIntent(raw: object, context: MailInvocation, signal?: AbortSignal, review?: ConfirmedReview) {
+    if (!this.outgoing) throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
+    const mail=await this.outgoing.prepare(raw,context,signal), permit=await this.outgoing.authorize(mail,context,review)
+    return this.outgoing.submit(mail,permit,signal)
+  }
+  dispatchOutgoing(account:string,dispatch:OutgoingDispatch,permit:SendPermit,signal?:AbortSignal,freshReceipt?:(receipt:EmailSendResult & {requestId:string})=>void):Promise<OutgoingCompletion> {
+    return this.usesApi(account) ? this.api.dispatchOutgoing(account,dispatch,permit,signal,freshReceipt) : this.imap.dispatchOutgoing(account,dispatch,permit,signal,
+      this.usesPop3(account) ? async reply => this.pop3.original(account,reply.uid,this.folder(account,reply.folder),signal) : undefined,freshReceipt)
+  }
   private readonly locale: () => string | undefined
   private imap: EmailPool
   private api: AgentMailClient
@@ -44,7 +60,7 @@ export class EmailService {
     dependencies: MailDependencies = {},
   ) {
     this.locale = dependencies.replyLocale ?? (() => undefined)
-    this.imap = new EmailPool(settings)
+    this.imap = new EmailPool(settings,(account,state,reason)=>this.observe?.(account,'send',state,reason))
     this.pop3 = new Pop3Client(settings, dependencies.pop3)
     this.api = new AgentMailClient(
       settings,
@@ -323,25 +339,8 @@ export class EmailService {
     paths: string[] | undefined,
     signal?: AbortSignal,
     html?: string,
-  ) {
-    if (!this.usesApi(account))
-      return this.imap.send(account, to, subject, text, cc, paths, signal, html)
-    const body = prepareMailBody(text, html)
-    await validateAttachmentPaths(
-      paths ?? [],
-      Math.min(this.settings.maxAttachmentBytes, 4 * 1024 * 1024),
-      signal,
-    )
-    return this.api.sendPaths(
-      this.name(account),
-      to,
-      subject,
-      body.text,
-      cc ?? '',
-      paths ?? [],
-      signal,
-      body.html,
-    )
+  ): Promise<EmailSendResult> {
+    throw Object.assign(new Error('A current outgoing invocation is required; use sendIntent with a broker context'),{code:'AUTHORIZATION_REQUIRED'})
   }
   async sendPrepared(
     account: string,
@@ -353,39 +352,8 @@ export class EmailService {
     signal?: AbortSignal,
     reply?: ReplyReference,
     html?: string,
-  ) {
-    const body = prepareMailBody(text, html)
-    if (this.usesPop3(account) && reply) {
-      const original = await this.pop3.original(this.name(account), reply.uid, this.folder(account, reply.folder), signal)
-      if (!original.messageId) throw new Error('原邮件缺少 Message-ID，无法关联回复草稿；请新建草稿发送')
-      return this.imap.sendPrepared(account, to, subject, text, cc, attachments, signal, undefined, {
-        ...(reply.mode === 'forward' ? {} : { inReplyTo: original.messageId }), references: [original.references, original.messageId].filter(Boolean).join(' '),
-      }, html)
-    }
-    return this.usesApi(account)
-      ? this.api.send(
-          this.name(account),
-          to,
-          subject,
-          body.text,
-          cc,
-          attachments,
-          signal,
-          reply?.mode === 'forward' ? undefined : reply,
-          body.html,
-        )
-      : this.imap.sendPrepared(
-          account,
-          to,
-          subject,
-          text,
-          cc,
-          attachments,
-          signal,
-          reply ? { ...reply, uid: this.number(reply.uid) } : undefined,
-          undefined,
-          html,
-        )
+  ): Promise<EmailSendResult> {
+    throw Object.assign(new Error('A current outgoing invocation is required; use sendIntent with a broker context'),{code:'AUTHORIZATION_REQUIRED'})
   }
   async reply(
     account: string | undefined,
@@ -398,62 +366,7 @@ export class EmailService {
     signal?: AbortSignal,
     options: ReplyOptions = {},
   ): Promise<EmailReplyResult> {
-    if (this.usesPop3(account)) {
-      const name = this.name(account), cfg = this.settings.accounts.get(name)!
-      const original = await this.pop3.original(name, uid, this.folder(account, folder), signal)
-      const built = buildReplyMessage(original, mode, [cfg.user, cfg.authUser], text, to, this.replyOptions(account, options))
-      const copy = replyCc(built, cc)
-      const sent = await this.imap.sendPrepared(name, built.to, built.subject, built.text, copy, [], signal, undefined, built, built.html)
-      return { ...sent, mode, originalUid: uid, to: built.to.split(','), ...(copy ? { cc: copy } : {}), subject: built.subject }
-    }
-    if (!this.usesApi(account))
-      return this.imap.reply(
-        account,
-        folder,
-        this.number(uid),
-        mode,
-        text,
-        to,
-        cc,
-        signal,
-        this.replyOptions(account, options),
-      )
-    const name = this.name(account),
-      cfg = this.settings.accounts.get(name)!,
-      original = await this.api.read(
-        name,
-        uid,
-        this.folder(account, folder),
-        signal,
-      ),
-      built = buildReplyMessage(
-        { ...original, messageId: String(uid), references: '' },
-        mode,
-        [cfg.user, cfg.authUser],
-        text,
-        to,
-        this.replyOptions(account, options),
-      ),
-      copy = replyCc(built, cc),
-      sent = await this.api.send(
-        name,
-        built.to,
-        built.subject,
-        built.text,
-        copy,
-        [],
-        signal,
-        mode === 'forward' ? undefined : { uid, folder },
-        built.html,
-      )
-    return {
-      ...sent,
-      mode,
-      originalUid: uid,
-      to: built.to.split(','),
-      ...(copy ? { cc: copy } : {}),
-      subject: built.subject,
-    }
+    throw Object.assign(new Error('A current outgoing invocation is required; use sendIntent with a broker context'),{code:'AUTHORIZATION_REQUIRED'})
   }
   unseenUids(...args: Parameters<EmailPool['unseenUids']>) {
     if (this.usesPop3(args[0])) throw new Error('POP3 使用独立 UIDL 新邮件游标，不提供服务器未读状态')

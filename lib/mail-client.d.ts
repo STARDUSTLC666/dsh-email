@@ -1,8 +1,12 @@
 import { ImapFlow } from 'imapflow';
 import { type FolderMutationSnapshot } from './imap-folders.js';
+import { mkdir, open, stat, realpath, unlink } from 'node:fs/promises';
 import { type ResolvedEmailConfig, type ResolvedEmailSettings } from './config.js';
 export { redactCredentials } from './credential-redaction.js';
 import { type ReplyOptions } from './reply-locale.js';
+import { type OutgoingDispatch, type SendPermit } from './approval.js';
+import type { OutgoingCompletion } from './draft-store.js';
+import type { ReplyReference } from './mail-service.js';
 import type { AddressEntry, EmailAttachmentMeta, EmailAttachmentResult, EmailFoldersResult, EmailListResult, EmailMarkAction, EmailMarkResult, EmailReadResult, EmailReplyMode, EmailReplyResult, EmailSearchResult, EmailSearchOptions, EmailSendResult, ListedMessage } from './types.js';
 export declare class MailError extends Error {
     constructor(message: string);
@@ -103,13 +107,14 @@ export declare function buildReplyMessage(original: OriginalDigest, mode: EmailR
  */
 export declare class EmailPool {
     private readonly settings;
+    private observeSend?;
     private readonly imaps;
     private readonly smtps;
     private readonly sentCopyControllers;
     private readonly queues;
     private idleTimer;
     private disposed;
-    constructor(settings: ResolvedEmailSettings);
+    constructor(settings: ResolvedEmailSettings, observeSend?: ((account: string, state: "ready" | "unavailable", reason?: string) => void) | undefined);
     account(name: string): ResolvedEmailConfig;
     resolveName(name?: string): string;
     /** Serialize operations per account: one IMAP connection serves one op at a time. */
@@ -127,6 +132,7 @@ export declare class EmailPool {
     private attachmentIndexOf;
     private recallRead;
     withImap<T>(accountName: string | undefined, folder: string | null, run: (client: ImapFlow) => Promise<T>, readOnly?: boolean, signal?: AbortSignal): Promise<T>;
+    private selectImapRoute;
     private createImap;
     /**
      * Dial and authenticate one fresh IMAP connection.
@@ -225,6 +231,10 @@ export declare class EmailPool {
     downloadAttachment(accountName: string | undefined, folder: string, uid: number, index: number, workspaceHint?: string, signal?: AbortSignal, byteLimit?: number, expectedValidity?: number): Promise<EmailAttachmentResult>;
     send(accountName: string | undefined, to: string, subject: string, text: string | undefined, cc: string | undefined, attachmentPaths: string[] | undefined, signal?: AbortSignal, html?: string): Promise<EmailSendResult>;
     /** Send the attachment bytes the human reviewed, without re-reading mutable paths. */
+    /** Consume the exact coordinator permit at the SMTP boundary; compose only immutable bytes. */
+    dispatchOutgoing(name: string, dispatch: OutgoingDispatch, permit: SendPermit, signal?: AbortSignal, pop3Original?: (reply: ReplyReference) => Promise<OriginalDigest>, freshReceipt?: (receipt: EmailSendResult & {
+        requestId: string;
+    }) => void): Promise<OutgoingCompletion>;
     sendPrepared(accountName: string, to: string, subject: string, text: string, cc: string, attachments: Array<{
         filename: string;
         content: Buffer;
@@ -240,3 +250,13 @@ export declare class EmailPool {
 export declare function validateAttachmentPaths(paths: string[], maxBytes: number, signal?: AbortSignal): Promise<Array<{
     path: string;
 }>>;
+/** Filesystem boundary shared by IMAP, API and POP3 download adapters. */
+export interface DownloadWriterIO {
+    open: typeof open;
+    stat: typeof stat;
+    realpath: typeof realpath;
+    mkdir: typeof mkdir;
+    unlink: typeof unlink;
+}
+/** Node detects directory/file replacement around the exclusive write; it is not kernel isolation. */
+export declare function writeDownloadedAttachment(directory: string, filename: string, bytes: Buffer, signal?: AbortSignal, io?: DownloadWriterIO): Promise<string>;

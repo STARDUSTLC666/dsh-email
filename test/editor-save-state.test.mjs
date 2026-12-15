@@ -73,7 +73,7 @@ test('switching providers clears the old projected servers before the next snaps
   assert.equal(view.find(view.render(), node => node.children.some(value => typeof value === 'string' && /old\.private/.test(value))), undefined)
 })
 
-test('an incomplete new account reports unsaved edits until a provider is selected', () => {
+test('an incomplete new account stays local until both provider and address are present', () => {
   const states = [], saves = []
   const view = editor('AccountCardsEditor', {
     detail: { list: [] },
@@ -85,8 +85,15 @@ test('an incomplete new account reports unsaved edits until a provider is select
   assert.equal(saves.length, 0, 'an incomplete account must not overwrite the saved account list')
   const select = view.find(view.render(), node => node.type === 'select')
   select.props.onChange({ target: { value: 'qq' } })
+  assert.equal(states.at(-1), true)
+  assert.equal(saves.length, 0)
+  const email = view.find(view.render(), node => node.type === 'input' && node.props.type === 'email')
+  email.props.onChange({ target: { value: '  ' } })
+  assert.equal(saves.length, 0)
+  email.props.onChange({ target: { value: 'fixture@example.invalid' } })
   assert.equal(states.at(-1), false)
   assert.equal(saves.length, 1)
+  assert.equal(saves[0][0][0].user, 'fixture@example.invalid')
 })
 
 test('an incomplete server preset also reports unsaved edits', () => {

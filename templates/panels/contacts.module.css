@@ -211,7 +211,10 @@
   font-weight: 400;
 }
 
-.suggestions {
+/* Both states must float. Hiding an in-flow hint on blur shifted the
+   composer footer between pointerdown and click, losing a Save click. */
+.suggestions,
+.suggestionEmpty {
   position: absolute;
   z-index: 4;
   inset-inline: 0;
@@ -256,6 +259,7 @@
 }
 
 .suggestionEmpty {
+  pointer-events: none;
   padding: 8px;
   color: var(--dsw-alias-label-secondary);
   font-size: 12px;

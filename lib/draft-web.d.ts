@@ -19,7 +19,12 @@ export declare class EmailDraftBackend {
     private scheduleGeneration;
     private scheduleActive;
     private scheduleError;
-    constructor(runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'>, settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, options?: Options);
+    private readonly scheduleGrants;
+    private readonly webBroker;
+    constructor(runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'> & Partial<Pick<EmailRuntime, 'outgoing' | 'store'>>, settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, options?: Options);
+    private coordinator;
+    private raw;
+    private prepared;
     private now;
     private prune;
     private invalidate;
@@ -32,6 +37,12 @@ export declare class EmailDraftBackend {
     create(input: Record<string, unknown>, signal?: AbortSignal): Promise<EmailDraft>;
     private recover;
     action(body: Record<string, unknown>, signal?: AbortSignal): Promise<unknown>;
+    private queuePlan;
+    /** Called only by the installed host tool hook; no JSON action can create this grant. */
+    approveSchedule(exec: any, next: () => Promise<any>, approval: {
+        request(input: any): Promise<string>;
+    } | undefined): Promise<any>;
+    executeSchedule(args: object, exec: any): Promise<unknown>;
     private sendPlan;
     runScheduled(signal?: AbortSignal): Promise<void>;
     private armSchedule;

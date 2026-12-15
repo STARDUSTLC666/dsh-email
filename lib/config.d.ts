@@ -1,6 +1,10 @@
+import type { AgentSendPolicy } from './types.js';
 import { type RecipientPolicy } from './recipient-policy.js';
+import { type ProviderName } from './providers.js';
+import type { NetworkInput, NetworkPreference } from './network.js';
+export { PROVIDER_PRESETS, PROVIDER_NAMES, POP3_PRESETS, OUTLOOK_PROVIDER, OUTLOOK_IMAP_HOST } from './providers.js';
+export type { ProviderName, ProviderPreset } from './providers.js';
 /** The 9 built-in provider ids. A `provider` may also name a custom preset. */
-export type ProviderName = 'qq' | 'exmail' | '163' | '126' | 'sina' | 'aliyun' | 'gmail' | 'outlook' | 'icloud';
 /**
  * A provider id as an account stores it: one of the built-in names, or the name
  * of a custom `serverPresets` entry. The union keeps autocomplete for the
@@ -15,9 +19,7 @@ export type ProviderRef = ProviderName | (string & {});
  * (imap/smtp.office365.com, straight out of PROVIDER_PRESETS) behind a
  * completely different authentication scheme. `authKind` below is that fact.
  */
-export declare const OUTLOOK_PROVIDER = "outlook";
 /** The Exchange Online IMAP host. Any account dialling it is an OAuth2 account. */
-export declare const OUTLOOK_IMAP_HOST = "outlook.office365.com";
 /**
  * The built-in client id for the device-code flow: a community registration.
  *
@@ -96,6 +98,10 @@ export declare function splitMailHost(value: unknown): {
 export declare function mailHostProblem(host: string): string | undefined;
 /** One mailbox account. Top-level shorthand fields act as shared defaults. */
 export interface AccountConfig {
+    /** Graph identity address; user remains the mailbox and From address. */
+    graphLoginUser?: string;
+    agentSendPolicy?: AgentSendPolicy;
+    mailMode?: 'send-receive' | 'receive-only';
     /** Incoming protocol only; outgoing messages still use SMTP. */
     receiveProtocol?: 'imap' | 'pop3';
     pop3?: ImapConfig;
@@ -128,6 +134,7 @@ export interface AccountConfig {
     oauthProvider?: 'google' | 'microsoft';
     /** Individual Outlook accounts can inherit this choice or explicitly override it. */
     oauthFlow?: OAuthFlow;
+    sendTransport?: 'smtp' | 'graph';
     /**
      * Escape hatch over the derived authentication scheme. Left unset, an account
      * pointed at the `outlook` provider or the Exchange Online IMAP host is an
@@ -151,11 +158,14 @@ export interface AccountConfig {
      * machine whose traffic is already routed needs no per-account setup.
      */
     proxy?: string;
+    /** New policy; absent values preserve source-aware provider/global inheritance. */
+    network?: NetworkPreference;
     inboxFolder?: string;
     replyLocale?: string;
     replyTimeZone?: string;
 }
 export interface EmailConfig extends AccountConfig {
+    allowedDirectories?: string[];
     /** Workbench language preference; UI-only and never part of a mail account. */
     uiLocale?: 'auto' | 'zh' | 'en';
     /** Show browser new-mail notifications. UI policy only; default true. */
@@ -207,18 +217,6 @@ export interface EmailConfig extends AccountConfig {
     /** Unused IMAP connections close after this many ms. Default 60000. */
     idleTimeoutMs?: number;
 }
-export interface ProviderPreset {
-    imap: {
-        host: string;
-        port: number;
-        secure: boolean;
-    };
-    smtp: {
-        host: string;
-        port: number;
-        secure: boolean;
-    };
-}
 /**
  * Anything that can stand in for a provider: a built-in preset, or a custom
  * `serverPresets` entry (whose port/secure are optional and whose label is
@@ -237,10 +235,6 @@ export interface EndpointPreset {
     };
     label?: string;
 }
-export declare const PROVIDER_PRESETS: Record<string, ProviderPreset>;
-export declare const PROVIDER_NAMES: string[];
-/** Documented POP endpoints; unsupported providers require an explicit host. */
-export declare const POP3_PRESETS: Record<string, string>;
 export declare const EMAIL_PASSWORD_ENV = "DSH_EMAIL_PASSWORD";
 export declare const DEFAULT_MAX_ATTACHMENT_BYTES: number;
 export declare const MIN_ATTACHMENT_BYTES = 1024;
@@ -250,6 +244,11 @@ export declare function normalizeAttachmentLimit(value: unknown): number;
 export declare function draftAttachmentLimit(configuredBytes: number, transport?: ResolvedEmailConfig['transport']): number;
 /** Fully resolved, validated configuration for one account. */
 export interface ResolvedEmailConfig {
+    graphLoginUser?: string;
+    agentSendPolicy?: AgentSendPolicy;
+    mailMode?: 'send-receive' | 'receive-only';
+    providerId?: string;
+    network: NetworkInput;
     saveSent: boolean;
     sentFolder?: string;
     replyLocale?: string;
@@ -284,6 +283,7 @@ export interface ResolvedEmailConfig {
     oauthProvider?: 'google' | 'microsoft';
     /** The default Outlook device-code flow stays implicit. */
     oauthFlow?: OAuthFlow;
+    sendTransport?: 'smtp' | 'graph';
     imap: ImapConfig & {
         host: string;
         port: number;
@@ -314,6 +314,8 @@ export interface ResolvedEmailConfig {
 export declare function isOAuth2Account(provider: string | undefined, imapHost: string | undefined): boolean;
 /** Fully resolved plugin settings: the account map plus shared policy. */
 export interface ResolvedEmailSettings {
+    allowedDirectories?: readonly string[];
+    allowTrustedReply?: boolean;
     recipientPolicies?: Map<string, RecipientPolicy>;
     accounts: Map<string, ResolvedEmailConfig>;
     defaultAccount: string;
@@ -395,6 +397,8 @@ export declare function providerNames(custom?: Record<string, ServerPreset>): st
 export declare function presetNamesIn(text: string | undefined): string[];
 /** Materialize shared account defaults without replacing a named provider's servers. */
 export declare function mergeAccountDefaults(common: AccountConfig, account?: AccountConfig): AccountConfig;
+/** Optional Graph identity; never replaces the IMAP or From mailbox. */
+export declare function normalizeGraphLoginUser(value: unknown): string | undefined;
 /** v0.1-compatible wrapper: resolve the single (or default) account. */
 export declare function resolveEmailConfig(config: EmailConfig | undefined): ResolvedEmailConfig;
 export declare function clampInt(value: unknown, fallback: number, min: number, max: number): number;

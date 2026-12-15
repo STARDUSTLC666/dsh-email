@@ -430,6 +430,16 @@ test('the composer reaches 汉字, pinyin, initials and 工号 through the store
   probe.reset()
 })
 
+test('dismissing a recipient hint on blur cannot shift the draft save button', () => {
+  const styles = readFileSync(new URL('../templates/panels/contacts.module.css', import.meta.url), 'utf8')
+  for (const selector of ['.suggestions', '.suggestionEmpty']) {
+    const blocks = [...styles.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    assert.ok(blocks.some(([, selectors, declarations]) =>
+      selectors.split(',').some(part => part.trim().endsWith(selector)) && /position:\s*absolute/.test(declarations)
+    ), selector + ' must be outside the layout flow')
+  }
+})
+
 test('the composer resolves names with curated entries first and completes one recipient at a time', () => {
   const probe = loadClientProbe()
   probe.adoptContactRows([

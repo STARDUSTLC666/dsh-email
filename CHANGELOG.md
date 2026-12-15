@@ -1,5 +1,15 @@
 # 更新记录
 
+## 待发布 / Unreleased
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及以上版本。
+- 统一立即发送、回复、草稿和定时任务的确认及请求去重。可为每个账号配置网络路线、收件人策略、只收信模式和文件访问范围。
+- Outlook 默认使用 SMTP，可选择 Microsoft Graph 发信。微软登录地址和实际发信邮箱可以分开填写。Graph 接收提交后可展开查看请求编号，提交成功不代表已送达。
+- 新增 `/send-email` 和 `/check-email` 技能。
+- Share confirmation and duplicate prevention across sends, replies, drafts and scheduled jobs. Configure network routes, recipients, receive-only mode and file access per account.
+- Outlook keeps SMTP as the default. Optional Graph sending supports a separate Microsoft sign-in address and shows submission details without claiming delivery.
+- Add the `/send-email` and `/check-email` skills.
+
 ## 1.2.1 (2026-12-13)
 
 - 草稿列表和批量删除确认框显示收件人、正文摘要和修改时间。同名草稿另有短编号。回复摘要略过自动引用的原文。

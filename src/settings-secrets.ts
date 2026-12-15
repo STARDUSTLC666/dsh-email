@@ -40,6 +40,12 @@ export function publicSettingsValue<T extends object>(value: T): T {
   // Native runtimes project the legacy map into accountsYaml; this hidden copy
   // is neither an editor field nor something the client should receive.
   delete projected.accounts
+  const network = projected.network
+  if (network && typeof network === 'object' && !Array.isArray(network)) {
+    const copy = { ...network } as Record<string, unknown>
+    if (typeof copy.proxyUrl === 'string') copy.proxyUrl = sealSettingsText('network.proxyUrl', copy.proxyUrl)
+    projected.network = copy
+  }
   return projected as T
 }
 
@@ -50,6 +56,18 @@ export function openSettingsValue<T extends object>(value: T, previous?: object)
     // fields retain their values; an explicit empty string still clears them.
     if (!Object.hasOwn(restored, field) && previous && Object.hasOwn(previous, field)) restored[field] = (previous as Record<string, unknown>)[field]
     if (typeof restored[field] === 'string') restored[field] = openSettingsText(field, restored[field])
+  }
+  const prior = previous as Record<string, unknown> | undefined
+  for (const field of ['network', 'agentSendPolicy', 'mailMode', 'allowedDirectories'] as const) {
+    if (restored[field] === undefined && prior?.[field] !== undefined) restored[field] = prior[field]
+  }
+  if (restored.network && typeof restored.network === 'object' && !Array.isArray(restored.network)) {
+    const network = { ...restored.network } as Record<string, unknown>
+    const oldNetwork = prior?.network as Record<string, unknown> | undefined
+    if (network.proxyUrl === undefined && oldNetwork && typeof oldNetwork === 'object') network.proxyUrl = oldNetwork.proxyUrl
+    if (typeof network.proxyUrl === 'string') network.proxyUrl = openSettingsText('network.proxyUrl', network.proxyUrl)
+    if (network.proxyUrl === undefined) delete network.proxyUrl
+    restored.network = network
   }
   return restored as T
 }

@@ -2,10 +2,13 @@ import { EmailPool } from './mail-client.js';
 import { type MessageRef } from './agentmail.js';
 import type { Pop3WireOptions } from './pop3-wire.js';
 import type { ResolvedEmailSettings } from './config.js';
-import type { EmailFoldersResult, EmailReplyMode, EmailReplyResult, EmailMarkAction, EmailSearchOptions, InlineAttachmentRef } from './types.js';
+import type { EmailFoldersResult, EmailSendResult, EmailReplyMode, EmailReplyResult, EmailMarkAction, EmailSearchOptions, InlineAttachmentRef } from './types.js';
 import type { downloadPublicBytes } from './public-download.js';
 import type { ReplyOptions } from './reply-locale.js';
 import type { FolderMutationSnapshot } from './imap-folders.js';
+import type { MailInvocation, ConfirmedReview, OutgoingDispatch, SendPermit } from './approval.js';
+import type { OutgoingCoordinator } from './outgoing-coordinator.js';
+import type { OutgoingCompletion } from './draft-store.js';
 export interface ReplyReference {
     uid: MessageRef;
     folder: string;
@@ -21,6 +24,13 @@ export interface MailDependencies {
 /** Route accounts independently. IMAP's numeric UIDs retain their original meaning. */
 export declare class EmailService {
     private settings;
+    private outgoing?;
+    private observe?;
+    bindOutgoing(outgoing: OutgoingCoordinator, observe?: EmailService['observe']): void;
+    sendIntent(raw: object, context: MailInvocation, signal?: AbortSignal, review?: ConfirmedReview): Promise<import("./types.js").SendOutcome>;
+    dispatchOutgoing(account: string, dispatch: OutgoingDispatch, permit: SendPermit, signal?: AbortSignal, freshReceipt?: (receipt: EmailSendResult & {
+        requestId: string;
+    }) => void): Promise<OutgoingCompletion>;
     private readonly locale;
     private imap;
     private api;
@@ -70,11 +80,11 @@ export declare class EmailService {
     }): Promise<EmailFoldersResult>;
     readInlineAttachment(ref: InlineAttachmentRef, byteLimit: number, signal?: AbortSignal): Promise<Buffer>;
     downloadAttachment(account: string | undefined, folder: string, uid: MessageRef, index: number, workspace?: string, signal?: AbortSignal, byteLimit?: number, expectedValidity?: number): Promise<import("./types.js").EmailAttachmentResult>;
-    send(account: string | undefined, to: string, subject: string, text: string | undefined, cc: string | undefined, paths: string[] | undefined, signal?: AbortSignal, html?: string): Promise<import("./types.js").EmailSendResult>;
+    send(account: string | undefined, to: string, subject: string, text: string | undefined, cc: string | undefined, paths: string[] | undefined, signal?: AbortSignal, html?: string): Promise<EmailSendResult>;
     sendPrepared(account: string, to: string, subject: string, text: string, cc: string, attachments: Array<{
         filename: string;
         content: Buffer;
-    }>, signal?: AbortSignal, reply?: ReplyReference, html?: string): Promise<import("./types.js").EmailSendResult>;
+    }>, signal?: AbortSignal, reply?: ReplyReference, html?: string): Promise<EmailSendResult>;
     reply(account: string | undefined, folder: string, uid: MessageRef, mode: EmailReplyMode, text: string, to: string, cc: string | undefined, signal?: AbortSignal, options?: ReplyOptions): Promise<EmailReplyResult>;
     unseenUids(...args: Parameters<EmailPool['unseenUids']>): Promise<{
         account: string;

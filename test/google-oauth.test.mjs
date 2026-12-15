@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {readFileSync} from 'node:fs'
+import {createTlsFixture} from './tls-fixture.mjs'
 import {createServer as httpsServer} from 'node:https'
 import {gzipSync} from 'node:zlib'
 import {GoogleOAuth,GOOGLE_TOKEN_URL,GOOGLE_MAIL_SCOPE} from '../lib/google-oauth.js'
@@ -86,8 +86,7 @@ test('Gmail OAuth is explicit and does not break existing application-password a
  assert.equal(scoped.clientSecret,undefined)
 })
 
-const TEST_KEY=readFileSync(new URL('./fixtures/smtp-test-key.pem',import.meta.url))
-const TEST_CERT=readFileSync(new URL('./fixtures/smtp-test-ca.pem',import.meta.url))
+const {key:TEST_KEY,cert:TEST_CERT}=createTlsFixture()
 
 test('default GoogleOAuth routes token exchange and refresh through configured SOCKS5 proxy and preserves tokens on failure',async t=>{
  const socks=await startSocks5Proxy({failReply:0x05})
@@ -113,6 +112,35 @@ test('default GoogleOAuth routes token exchange and refresh through configured S
  assert.equal(store.accounts.gmail.refreshToken,'keep-me')
  assert.equal(socks.seen.length,2)
  assert.equal(socks.seen[1].host,'oauth2.googleapis.com')
+})
+
+test('GoogleOAuth rejects untrusted and wrong-SAN TLS before sending token-exchange credentials',async t=>{
+ const sockets=new Set();let googleHits=0
+ const mockGoogle=httpsServer({key:TEST_KEY,cert:TEST_CERT},(_req,res)=>{googleHits++;res.end('{}')})
+ mockGoogle.on('connection',socket=>{sockets.add(socket);socket.on('error',()=>{});socket.once('close',()=>sockets.delete(socket))})
+ mockGoogle.on('tlsClientError',()=>{})
+ await new Promise(resolve=>mockGoogle.listen(0,'127.0.0.1',resolve))
+ t.after(async()=>{for(const socket of sockets)socket.destroy();await new Promise(resolve=>mockGoogle.close(resolve))})
+ const proxy=await startHttpProxy({rewriteTarget:()=>({host:'127.0.0.1',port:mockGoogle.address().port})})
+ t.after(()=>proxy.close())
+ for(const [name,tls,expectedCode] of [
+  ['untrusted',{servername:'localhost',rejectUnauthorized:true},'DEPTH_ZERO_SELF_SIGNED_CERT'],
+  ['wrong SAN',{ca:TEST_CERT,servername:'absent-fixture.invalid',rejectUnauthorized:true},'ERR_TLS_CERT_ALTNAME_INVALID'],
+ ])await t.test(name,async t=>{
+  let store={version:1,accounts:{}};const errorCodes=[]
+  const auth=new GoogleOAuth(
+   {read:()=>structuredClone(store),write:x=>{store=structuredClone(x)}},
+   {proxyFetch:async(input,init,proxyUrl)=>{try{return await fetchWithProxy(input,init,proxyUrl,{tls})}catch(error){errorCodes.push(error.code);throw error}}},
+  )
+  t.after(()=>auth.dispose())
+  const start=await auth.start('gmail',{...cfg,proxy:proxy.url})
+  const response=await fetch(callback(start))
+  assert.equal(response.status,400)
+  assert.deepEqual(errorCodes,[expectedCode])
+  assert.equal(googleHits,0,'TLS failure must precede request headers, authorization code, PKCE verifier and client secret')
+  assert.deepEqual(store.accounts,{})
+  assert.equal(proxy.seen.at(-1).target,'oauth2.googleapis.com:443')
+ })
 })
 
 test('GoogleOAuth completes full login, userinfo and refresh through real SOCKS5 and HTTP CONNECT proxies',async t=>{
@@ -144,7 +172,7 @@ test('GoogleOAuth completes full login, userinfo and refresh through real SOCKS5
  let store={version:1,accounts:{}}
  const auth=new GoogleOAuth(
   {read:()=>structuredClone(store),write:x=>{store=structuredClone(x)}},
-  {proxyFetch:(input,init,proxy)=>fetchWithProxy(input,init,proxy,{tls:{rejectUnauthorized:false}})},
+  {proxyFetch:(input,init,proxy)=>fetchWithProxy(input,init,proxy,{tls:{ca:TEST_CERT,servername:'localhost',rejectUnauthorized:true}})},
  )
  t.after(()=>auth.dispose())
 
@@ -163,6 +191,7 @@ test('GoogleOAuth completes full login, userinfo and refresh through real SOCKS5
  assert.equal(httpProxy.seen[0].method,'CONNECT')
  assert.equal(httpProxy.seen[0].target,'oauth2.googleapis.com:443')
  assert.equal(googleHits.length,3)
+ assert.deepEqual(googleHits.map(hit=>hit.host),['oauth2.googleapis.com','openidconnect.googleapis.com','oauth2.googleapis.com'])
 })
 
 test('GoogleOAuth decodes gzipped + split-UTF8 proxied responses and maps mid-body stream errors to connection failure',async t=>{
@@ -183,7 +212,7 @@ test('GoogleOAuth decodes gzipped + split-UTF8 proxied responses and maps mid-bo
  let store={version:1,accounts:{}}
  const auth=new GoogleOAuth(
   {read:()=>structuredClone(store),write:x=>{store=structuredClone(x)}},
-  {proxyFetch:(input,init,proxy)=>fetchWithProxy(input,init,proxy,{tls:{rejectUnauthorized:false}})},
+  {proxyFetch:(input,init,proxy)=>fetchWithProxy(input,init,proxy,{tls:{ca:TEST_CERT,servername:'localhost',rejectUnauthorized:true}})},
  )
  t.after(()=>auth.dispose())
  const start=await auth.start('gmail',{...cfg,proxy:httpProxy.url})

@@ -1,4 +1,6 @@
 import test from 'node:test'
+import { createEmailRuntime } from '../lib/runtime.js'
+import { authenticatedDraftClient } from './draft-auth-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -26,9 +28,15 @@ async function setup(t) {
     return mail.attachments.map(file => [file.filename, file.content.toString('utf8')])
   }))
   t.after(() => pool.dispose())
-  const runtime = { getPool: () => pool, getEffectiveSettings: () => settings, getSettingsValue: () => ({ sendApproval: true }), watch() {} }
-  const backend = new EmailDraftBackend(runtime, {}, { store: new DraftStore(home) })
-  const tools = buildEmailTools(runtime, { create: (input, signal) => backend.create(input, signal) })
+  const store = new DraftStore(home)
+  const runtime = createEmailRuntime({ settings: {}, effect() {}, get: () => ({ request: async () => 'allowed-once' }) },
+    { ...settings.accounts.get('default'), allowedDirectories: [home], maxAttachmentBytes: 1024 }, () => pool, { store })
+  const backend = authenticatedDraftClient(new EmailDraftBackend(runtime, {}, { store })).client
+  const tools = buildEmailTools(runtime, { create: (input, signal) => backend.create(input, signal) }).map(def => def.name !== 'email_send' ? def : { ...def, execute: async (raw, exec = {}) => {
+    Object.freeze(raw)
+    await runtime.broker.run({ ...exec, name: def.name, arguments: raw, agent: exec.agent ?? { session: { header: { cwd: startup } } } }, async () => ({ kind: 'allow' }))
+    return def.execute(raw, exec)
+  } })
   return { home, startup, workspace, delivered, backend, send: tools.find(tool => tool.name === 'email_send'), draft: tools.find(tool => tool.name === 'email_draft'), exec: { agent: { session: { header: { cwd: workspace } } } }, input: { to: 'to@example.test', subject: 'Workspace attachment', text: 'Synthetic only', attachments: ['report.txt'] } }
 }
 
@@ -61,6 +69,6 @@ test('absolute attachment paths remain exact and calls without a session retain 
 test('email_send rejects attachments above the combined cap before SMTP delivery', async t => {
   const x = await setup(t)
   await writeFile(join(x.workspace, 'large.txt'), Buffer.alloc(1024))
-  await assert.rejects(x.send.execute({ ...x.input, attachments: ['report.txt', 'large.txt'] }, x.exec), /附件总大小超过上限/)
+  await assert.rejects(x.send.execute({ ...x.input, attachments: ['report.txt', 'large.txt'] }, x.exec), { code: 'FILE_TOO_LARGE' })
   assert.deepEqual(await x.delivered(), [])
 })

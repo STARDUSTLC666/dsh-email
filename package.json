@@ -16,6 +16,7 @@
   },
   "files": [
     "lib",
+    "skills",
     "assets/whale-fallback.png",
     "assets/whale-happy.png",
     "assets/whale-check.png",

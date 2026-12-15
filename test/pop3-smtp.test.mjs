@@ -1,3 +1,5 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
+import { attachDraftOutgoing, authenticatedDraftClient } from './draft-auth-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EmailService, resolveEmailSettings, EmailDraftBackend, DraftStore } from '../lib/index.js'
@@ -11,7 +13,7 @@ async function fixture(t,extra={}){
  const pop=await createPop3Peer({messages:[message('original','Original thread','Review this')]});t.after(()=>pop.close())
  const smtp=await createSmtpPeer();t.after(()=>smtp.close())
  const settings=resolveEmailSettings({receiveProtocol:'pop3',user:'user@example.invalid',password:'fixture-secret',pop3:{host:'127.0.0.1',port:pop.port,secure:false},smtp:{host:'127.0.0.1',port:smtp.port,secure:false},...extra})
- const service=new EmailService(settings);t.after(()=>service.dispose())
+ const service=authenticatedClient(new EmailService(settings));t.after(()=>service.dispose())
  return{pop,smtp,service,uid:(await service.list(undefined,'INBOX',1,0,false)).messages[0].uid}
 }
 test('POP3 direct reply and reviewed draft reply send through SMTP with correct thread headers',async t=>{
@@ -38,7 +40,7 @@ test('POP3 reply-all preserves Cc on the SMTP message', async t => {
 test('POP3 blocked recipients still stop SMTP and a disappeared original blocks a reply draft',async t=>{
  const{service,smtp,pop,uid}=await fixture(t,{trustedRecipientsYaml:'default:\n  denyAddresses: [sender@example.invalid]\n'})
  await assert.rejects(service.reply(undefined,'INBOX',uid,'reply','blocked','',undefined),/禁止|blocked/i);assert.equal(smtp.messages.length,0)
- pop.messages.length=0;await assert.rejects(service.sendPrepared('default','sender@example.invalid','Reply','text','',[],undefined,{uid,folder:'INBOX'}),/原邮件已不存在/)
+ service.settings.recipientPolicies.clear();pop.messages.length=0;await assert.rejects(service.sendPrepared('default','sender@example.invalid','Reply','text','',[],undefined,{uid,folder:'INBOX'}),/原邮件已不存在/)
 })
 test('receive-only POP3 configuration keeps mail readable and reports SMTP setup before sending',async t=>{
  const{service,smtp}=await fixture(t,{smtp:{}})
@@ -47,7 +49,8 @@ test('receive-only POP3 configuration keeps mail readable and reports SMTP setup
 test('missing SMTP is caught at preview, keeping a receive-only account draft editable',async t=>{
  const settings=resolveEmailSettings({receiveProtocol:'pop3',user:'user@example.invalid',password:'fixture-secret',pop3:{host:'pop.example.invalid'}}),root=await mkdtemp(join(tmpdir(),'pop3-draft-'))
  t.after(()=>rm(root,{recursive:true,force:true}));const value={sendApproval:true,trustedRecipientsYaml:''},runtime={getEffectiveSettings:()=>settings,getSettingsValue:()=>value,getPool:()=>{throw Error('No network expected')}}
- const backend=new EmailDraftBackend(runtime,{snapshot:async()=>({accounts:['default'],settings:{value,revision:0},writable:true})},{store:new DraftStore(root)})
+ const store=new DraftStore(root);attachDraftOutgoing(runtime,store)
+ const backend=authenticatedDraftClient(new EmailDraftBackend(runtime,{snapshot:async()=>({accounts:['default'],settings:{value,revision:0},writable:true})},{store})).client
  const draft=await backend.create({account:'default',to:'receiver@example.invalid',subject:'Draft',text:'Editable'})
  await assert.rejects(backend.action({action:'preview',id:draft.id,revision:draft.revision}),error=>error.code==='smtp-missing')
  assert.equal((await backend.store.get(draft.id)).state,'draft')

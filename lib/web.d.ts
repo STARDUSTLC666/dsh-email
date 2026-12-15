@@ -2,8 +2,10 @@ import { oauthStorageMode } from './token-protection.js';
 import { type EmailSettingsValue } from './settings.js';
 import { type OAuthFlow, type EmailConfig, type ProviderPreset, type ServerPreset } from './config.js';
 import { type OAuth2State } from './oauth2.js';
+import type { EmailRuntime } from './runtime.js';
 import { type AutodiscoverDependencies, type AutodiscoverResult } from './autodiscover.js';
-import type { EmailWatchResult } from './types.js';
+import type { AgentSendPolicy, EmailWatchResult } from './types.js';
+import type { NetworkPreference } from './network.js';
 /** Same-origin route the browser settings section talks to. */
 export declare const SETTINGS_ROUTE = "/_dsh/dsh-email/settings";
 export declare const SETTINGS_API_ROUTE = "/api/dsh-email/settings";
@@ -18,6 +20,10 @@ export declare function parseWhaleMood(rawUrl?: unknown): WhaleMood;
  * boundary — the card only needs to know if the field is filled.
  */
 export interface AccountCardData {
+    graphLoginUser?: string;
+    network?: NetworkPreference;
+    agentSendPolicy?: AgentSendPolicy;
+    mailMode?: 'send-receive' | 'receive-only';
     proxyMode?: 'inherit' | 'direct' | 'custom';
     hasProxy?: boolean;
     receiveProtocol?: 'imap' | 'pop3';
@@ -29,6 +35,8 @@ export interface AccountCardData {
     providerLabel?: string;
     user: string;
     hasPassword: boolean;
+    sendTransport?: 'smtp' | 'graph';
+    graphState?: 'none' | 'pending' | 'logged-in';
     /**
      * How this account authenticates. An `oauth2` card shows the device-code
      * login button instead of a 授权码, because Microsoft no longer accepts one.
@@ -106,6 +114,10 @@ interface CardEndpointInput {
 }
 /** One account card as the editor sends it back; every field is optional. */
 export interface AccountCardInput {
+    graphLoginUser?: string;
+    network?: NetworkPreference;
+    agentSendPolicy?: AgentSendPolicy;
+    mailMode?: 'send-receive' | 'receive-only';
     /** Empty clears the override; direct disables environment proxies; absent preserves it. */
     proxy?: string;
     receiveProtocol?: 'imap' | 'pop3';
@@ -135,6 +147,7 @@ export interface AccountCardInput {
      * stored key is kept), an empty string inherits, and an explicit method overrides the global choice.
      */
     oauthFlow?: string;
+    sendTransport?: 'smtp' | 'graph';
     /**
      * 发件显示名，三态契约同 clientId：undefined = 本卡片没提供（保留已存的
      * senderName 键），'' = 明确清除，非空 = 写入。只改收件人看到的名称，发件地址
@@ -205,13 +218,31 @@ export declare function postVerdict(headers: Record<string, unknown>): {
     status: number;
     message: string;
 } | undefined;
+export interface PolicyAuditEntry {
+    readonly time: string;
+    readonly actorKind: 'web';
+    readonly accountId: string | null;
+    readonly fromRevision: number;
+    readonly toRevision: number | null;
+    readonly changedFieldNames: readonly string[];
+    readonly ruleCounts: Readonly<Record<string, number>>;
+    readonly result: 'pending' | 'applied' | 'failed';
+}
+/** Resolving means the append is durable; fixtures may inject memory persistence. */
+export type PolicyAuditWriter = (entry: Readonly<PolicyAuditEntry>) => Promise<void>;
 export declare class EmailSettingsBackend {
     private readonly ctx;
     private readonly scope;
     private readonly rowConfig;
     private readonly apiFetch?;
-    constructor(ctx: any, scope: any, rowConfig: EmailConfig, apiFetch?: typeof fetch | undefined);
+    private readonly auditFile;
+    private readonly auditWriter;
+    private readonly injectedAudit;
+    constructor(ctx: any, scope: any, rowConfig: EmailConfig, apiFetch?: typeof fetch | undefined, audit?: PolicyAuditWriter);
+    private serializedSave;
+    private publishSettings;
     /** Wired by apply(): the email_watch core; 'web' keeps its own cursor scope. */
+    runtime?: Pick<EmailRuntime, 'capability' | 'resetCapability' | 'networkFacts'>;
     watchImpl?: (account: string, folder: string, limit: number, scope: string) => Promise<EmailWatchResult>;
     /** Test/embedder seam for deterministic autodiscover fixtures; never settable by HTTP callers. */
     autodiscoverDeps?: AutodiscoverDependencies;
@@ -222,11 +253,6 @@ export declare class EmailSettingsBackend {
     private effectiveStored;
     private configurationManagedAccounts;
     snapshot(): Promise<{
-        settings: {
-            value: EmailSettingsValue;
-            revision: any;
-            applies: any;
-        };
         writable: boolean;
         configurationManagedAccounts: string[];
         accounts: string[];
@@ -244,15 +270,19 @@ export declare class EmailSettingsBackend {
             url: string;
             skin: boolean;
             credit: string;
+        };
+        policyAudit?: {
+            pending: number;
+            observedRevision: any;
+        } | undefined;
+        settings: {
+            value: EmailSettingsValue;
+            revision: any;
+            applies: any;
         };
     }>;
     private effectiveAccounts;
     save(value: EmailSettingsValue, expectedRevision: number): Promise<{
-        settings: {
-            value: EmailSettingsValue;
-            revision: any;
-            applies: any;
-        };
         writable: boolean;
         configurationManagedAccounts: string[];
         accounts: string[];
@@ -271,7 +301,17 @@ export declare class EmailSettingsBackend {
             skin: boolean;
             credit: string;
         };
+        policyAudit?: {
+            pending: number;
+            observedRevision: any;
+        } | undefined;
+        settings: {
+            value: EmailSettingsValue;
+            revision: any;
+            applies: any;
+        };
     }>;
+    private saveValue;
     /**
      * What each stored account signs in with (auth kind, issuer, method, client
      * id, mailbox). An account that does not resolve gets a marker of its own,
@@ -279,11 +319,6 @@ export declare class EmailSettingsBackend {
      */
     private signInIdentities;
     saveRecipientRules(text: string, expectedRevision: number): Promise<{
-        settings: {
-            value: EmailSettingsValue;
-            revision: any;
-            applies: any;
-        };
         writable: boolean;
         configurationManagedAccounts: string[];
         accounts: string[];
@@ -301,6 +336,15 @@ export declare class EmailSettingsBackend {
             url: string;
             skin: boolean;
             credit: string;
+        };
+        policyAudit?: {
+            pending: number;
+            observedRevision: any;
+        } | undefined;
+        settings: {
+            value: EmailSettingsValue;
+            revision: any;
+            applies: any;
         };
     }>;
     /**
@@ -360,7 +404,7 @@ export declare class EmailSettingsBackend {
      * interval and expires_in are in seconds, the unit the page schedules its
      * polling with.
      */
-    oauthLogin(name: unknown, force?: boolean): Promise<Record<string, unknown>>;
+    oauthLogin(name: unknown, force?: boolean, purpose?: string): Promise<Record<string, unknown>>;
     /**
      * One poll of an in-flight login.
      *
@@ -368,7 +412,7 @@ export declare class EmailSettingsBackend {
      * in the browser, so it is reported as a state rather than an error: only a
      * refused or expired flow comes back as ok:false.
      */
-    oauthPoll(name: unknown): Promise<Record<string, unknown>>;
+    oauthPoll(name: unknown, purpose?: string): Promise<Record<string, unknown>>;
     /**
      * Finish a browser login (Microsoft or Google) from a callback
      * address the user pasted back. The settings page offers this when the

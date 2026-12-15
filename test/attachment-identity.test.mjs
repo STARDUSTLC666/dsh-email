@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { Readable } from 'node:stream'
 import { EmailPool, resolveEmailSettings, selectAttachmentPart } from '../lib/index.js'
 
@@ -102,7 +102,8 @@ test('concurrent IMAP downloads with the same filename keep every file and its b
   })
   const destination = join(dir, '.dsh-email-downloads')
   const existing = await pool.downloadAttachment(undefined, 'INBOX', 1, 0, dir)
-  assert.equal(existing.path, join(destination, 'report.pdf'))
+  assert.equal(dirname(existing.path), destination)
+  assert.match(basename(existing.path), /-report\.pdf$/)
   writeFileSync(existing.path, 'keep existing')
 
   const uids = [2, 3, 4, 5, 6, 7]

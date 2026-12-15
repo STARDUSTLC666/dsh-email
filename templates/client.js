@@ -35,6 +35,17 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 const split = message.indexOf(' / ');
                 return uiLanguage() === 'zh' ? message.slice(0, split) : message.slice(split + 3);
             }
+            const graphMessages = {
+                GRAPH_LOGIN_REQUIRED: ['请在 Outlook 账号卡片单独授权 Graph 发信。','Authorize Graph sending separately in the Outlook account card.'],
+                GRAPH_RELOGIN_REQUIRED: ['Graph 登录已失效，请重新授权发信。','Graph sign-in expired. Authorize Graph sending again.'],
+                GRAPH_PERMISSION_DENIED: ['请核对应用的 Mail.Send 委托权限与邮箱许可，再重新授权 Graph。','Check delegated Mail.Send and mailbox permissions, then authorize Graph again.'],
+                GRAPH_MESSAGE_TOO_LARGE: ['Graph 附件需小于 3 MiB，整封编码请求需小于约 4 MiB。','Graph attachments must be under 3 MiB and the encoded request under about 4 MiB.'],
+                GRAPH_THREAD_BCC_UNSUPPORTED: ['带密送的线程回复暂未支持；请保留收件人并单独撰写新邮件。','Threaded replies with Bcc are not supported. Preserve recipients and compose a separate new message.'],
+                GRAPH_THROTTLED: ['Graph 返回限流；请先核对结果，再人工处理。','Graph throttled this request. Check its result before taking further action.'],
+                GRAPH_RESULT_UNKNOWN: ['Graph 提交结果待核对；请检查邮箱，保留原请求记录。','Graph submission is uncertain. Check the mailboxes and retain the original request record.'],
+            };
+            const graphCode = message.match(/GRAPH_[A-Z_]+/)?.[0];
+            if (graphCode && graphMessages[graphCode]) return graphMessages[graphCode][uiLanguage() === 'en' ? 1 : 0];
             if (uiLanguage() !== 'en')
                 return translateError(message);
             if (error?.status === 401)
@@ -3786,6 +3797,65 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function rekeyRows(rows, oldKey, nextKey) {
             return rows.map((row) => (row.key === oldKey ? { id: row.id, key: nextKey } : row));
         }
+        function settingsLines(text) {
+            return String(text || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        }
+        function patchedNetwork(network, patch) {
+            const next = { ...(network || {}), ...patch };
+            if (!next.mode) delete next.mode;
+            return next;
+        }
+        function editedProxy(network, text, saved) {
+            if (!network && !text && saved === undefined) return undefined;
+            const next = { ...network };
+            if (text || saved !== undefined) next.proxyUrl = text || saved;
+            else delete next.proxyUrl;
+            return next;
+        }
+        // Stored proxy references stay in the draft, never in an input value.
+        function networkSettingsFields({ network, proxyText, hasProxy, legacyMode, disabled, onChange, onProxy, onClear }) {
+            const label = dt("连接方式", "Connection routing");
+            const proxyLabel = dt("代理地址", "Proxy URL");
+            return h("div", { className: "dshe-field" }, [
+                h("label", null, label),
+                h(W.SettingsChoice, null, h("select", { "aria-label": label, value: network?.mode || "", disabled, onChange: e => onChange({ mode: e.target.value }) }, [
+                    h("option", { value: "" }, dt("沿用既有设置", "Use existing settings")),
+                    h("option", { value: "direct" }, dt("直接连接", "Direct")),
+                    h("option", { value: "proxy" }, dt("使用代理", "Proxy")),
+                    h("option", { value: "auto" }, dt("自动选择", "Automatic")),
+                ])),
+                legacyMode && legacyMode !== "inherit" ? h("div", { className: "dshe-hint" }, legacyMode === "direct"
+                    ? dt("旧版连接：直连；单独选择后优先使用新设置。", "Legacy connection: direct; a new choice takes precedence.")
+                    : dt("旧版连接：代理；单独选择后优先使用新设置。", "Legacy connection: proxy; a new choice takes precedence.")) : null,
+                h("label", null, proxyLabel),
+                h("input", { type: "password", autoComplete: "new-password", "aria-label": proxyLabel, value: proxyText || "", disabled,
+                    placeholder: hasProxy ? dt("已保存，留空保持不变", "Saved; leave blank to retain") : dt("可选，沿用其他代理设置", "Optional; use other proxy settings"),
+                    onChange: e => onProxy(e.target.value) }),
+                h("button", { type: "button", className: "dshe-btn", disabled: disabled || !(hasProxy || proxyText), onClick: onClear }, dt("清除已存代理", "Clear saved proxy")),
+                h("div", { className: "dshe-hint" }, dt("未单独选择时沿用旧连接、服务商、全局或环境设置。支持 HTTP CONNECT、HTTPS 与 SOCKS；已存地址隐藏显示。清除仅移除这里的代理，其他代理设置仍可生效。", "An unset mode uses existing account, provider, global or environment settings. Supports HTTP CONNECT, HTTPS and SOCKS. Stored URLs stay hidden. Clearing removes this proxy; other proxy settings may still apply.")),
+            ]);
+        }
+        function agentPolicyFields({ policy, addressesText, disabled, account, globalPolicy, legacySendApproval, onMode, onAddresses }) {
+            const label = dt("助手发信", "Assistant sending");
+            const addressesLabel = dt("允许的邮箱地址（每行一个）", "Allowed email addresses (one per line)");
+            const source = policy ? (account ? dt("策略来源：此账号设置", "Policy source: this account") : dt("策略来源：全局设置", "Policy source: global settings"))
+                : account && globalPolicy ? dt("策略来源：全局设置", "Policy source: global settings")
+                : dt("策略来源：旧设置或默认（默认每次确认）", "Policy source: legacy settings or default (confirm each send by default)");
+            return h("div", { className: "dshe-field" }, [
+                h("label", null, label),
+                h(W.SettingsChoice, null, h("select", { "aria-label": label, value: policy?.mode || "", disabled, onChange: e => { if (e.target.value) onMode(e.target.value); } }, [
+                    h("option", { value: "", disabled: !!policy }, account ? dt("沿用全局或旧设置", "Use global or legacy settings") : dt("沿用旧设置（默认每次确认）", "Use legacy settings (confirm by default)")),
+                    h("option", { value: "approval" }, dt("每次确认", "Confirm each send")),
+                    h("option", { value: "exact-address" }, dt("仅限指定邮箱地址", "Only listed email addresses")),
+                    h("option", { value: "self-only" }, dt("仅限邮箱本人", "Only this mailbox")),
+                ])),
+                h("div", { className: "dshe-hint", role: "status" }, source),
+                !policy && !globalPolicy && legacySendApproval === false ? h("div", { className: "dshe-hint" }, dt("旧版发信确认已关闭；选择新策略后优先使用新策略。", "Legacy sending confirmation is off; a new policy takes precedence.")) : null,
+                policy?.mode === "exact-address" ? h("label", { className: "dshe-field" }, addressesLabel,
+                    h("textarea", { rows: 3, "aria-label": addressesLabel, value: addressesText, disabled, placeholder: "name@example.com", onChange: e => onAddresses(e.target.value) })) : null,
+                h("div", { className: "dshe-hint" }, dt("仅主动选择才保存新策略；旧收件人规则保持不变，域名规则不授予自动发信权限。可信回复仍需单独开启，草稿仍需核对后确认。", "A new policy is saved only when selected. Existing recipient rules stay in place; domains do not grant automatic sending. Trusted replies need their separate opt-in, and drafts still need review and confirmation.")),
+            ]);
+        }
         /** 新卡片的空草稿。账号只认服务商 + 凭证，端点由预设展开，草稿里不存端点。 */
         function emptyAccountDraft(name) {
             return {
@@ -3848,6 +3918,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function draftFromCard(card) {
             return {
                 proxy: "", proxyMode: card.proxyMode || "inherit", hasProxy: card.hasProxy === true, proxyDirty: false,
+                ...(card.network ? { network: { ...card.network } } : {}), networkProxyText: "", networkProxySaved: card.network?.proxyUrl, networkDirty: false,
+                ...(card.agentSendPolicy ? { agentSendPolicy: { ...card.agentSendPolicy, ...(card.agentSendPolicy.addresses ? { addresses: [...card.agentSendPolicy.addresses] } : {}) } } : {}),
+                agentAddressesText: (card.agentSendPolicy?.addresses || []).join("\n"), agentPolicyDirty: false,
+                ...(card.mailMode ? { mailMode: card.mailMode } : {}), mailModeDirty: false,
                 name: String(card.name || ""),
                 originalName: String(card.name || ""),
                 imap: card.imap,
@@ -3862,6 +3936,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 hasAuthPassword: card.hasAuthPassword === true,
                 senderName: card.senderName === undefined || card.senderName === null ? "" : String(card.senderName),
                 authUser: card.authUser === undefined || card.authUser === null ? "" : String(card.authUser),
+                sendTransport: card.sendTransport || 'smtp', graphState: card.graphState || 'none',
+                graphLoginUser: card.graphLoginUser || '',
                 clientId: card.clientId === undefined || card.clientId === null ? "" : String(card.clientId),
                 clientSecret: "", hasClientSecret: card.hasClientSecret === true,
                 oauthProvider: card.oauthProvider || (card.provider === 'gmail' ? 'google' : 'microsoft'),
@@ -3955,6 +4031,13 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const custom = next === CUSTOM_SERVER_PROVIDER;
             return Object.assign({}, draft, {
                 provider: next,
+                // The backend preserves omitted fields. Explicitly clear Outlook-only
+                // settings when an existing account moves to another provider.
+                ...(next !== draft.provider && next !== 'outlook' ? {
+                    ...(draft.sendTransport === 'graph' ? { sendTransport: 'smtp', sendTransportDirty: true } : {}),
+                    ...(draft.graphLoginUser ? { graphLoginUser: '', graphLoginUserDirty: true } : {}),
+                    graphState: 'none',
+                } : {}),
                 receiveProtocol: custom || next.startsWith('agentmail')
                     ? (custom && draft.receiveProtocol === 'pop3' ? 'pop3' : 'imap')
                     : draft.receiveProtocol,
@@ -4037,6 +4120,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 else if (draft.clearCredentials)
                     input.authPassword = "";
             }
+            if (draft.mailModeDirty) input.mailMode = draft.mailMode;
+            if (draft.sendTransportDirty) input.sendTransport = draft.sendTransport;
+            if (draft.graphLoginUserDirty) input.graphLoginUser = String(draft.graphLoginUser || '').trim();
+            if (draft.networkDirty) input.network = { ...draft.network };
+            if (draft.agentPolicyDirty) input.agentSendPolicy = { ...draft.agentSendPolicy };
             if (draft.proxyDirty) {
                 if (draft.proxyMode === 'custom' && !draft.proxy.trim() && !draft.hasProxy) throw new Error(dt('请填写自定义代理地址。', 'Enter the custom proxy URL.'));
                 if (draft.proxyMode !== 'custom' || draft.proxy.trim()) input.proxy = draft.proxyMode === 'direct' ? 'direct' : draft.proxyMode === 'custom' ? draft.proxy.trim() : '';
@@ -4360,6 +4448,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 isOauth: authKind === "oauth2",
                 oauthStorage: live?.oauthStorage || draft.oauthStorage,
                 oauthState: sameProvider && liveState !== "" ? liveState : draftState,
+                graphState: sameProvider ? live.graphState || "none" : "none",
                 oauthUser: sameProvider && live && typeof live.oauthUser === "string" ? live.oauthUser : String(draft.oauthUser || ""),
                 hasPassword: !draft.clearCredentials && live !== null && live.hasPassword === true,
                 hasAuthPassword: !draft.clearCredentials && live !== null && live.hasAuthPassword === true,
@@ -4411,9 +4500,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const disabled = props.disabled === true;
             const label = props.providerLabel || draft.provider || "OAuth2";
             const google = draft.provider === 'gmail' || draft.oauthProvider === 'google';
-            const microsoftBrowser = !google && view.oauthFlow === "browser";
+            const microsoftBrowser = !google && (session?.flow !== undefined ? session.flow === "browser" : view.oauthFlow === "browser");
             const browserFlow = google || microsoftBrowser;
-            const builtInClientId = browserFlow ? "" : String(view.defaultClientId ?? draft.defaultClientId ?? "").trim();
+            const builtInClientId = props.purpose === "graph" || browserFlow ? "" : String(view.defaultClientId ?? draft.defaultClientId ?? "").trim();
             const sharedId = String(view.sharedClientId ?? draft.sharedClientId ?? "").trim();
             const needsClient = browserFlow && !String(draft.clientId || "").trim() && !sharedId;
             const clientIdField = () => h("div", { className: "dshe-field dshe-oauth-client" }, [
@@ -4430,7 +4519,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     onChange: (e) => { if (props.onClientId)
                         props.onClientId(e.target.value); },
                 }),
-                h("div", { className: "dshe-hint" }, google ? dt('在 Google Cloud 创建「桌面应用」OAuth 客户端，启用 Gmail 邮件授权并将自己的账号加入测试用户。登录会在浏览器完成，再自动回到本机；无需提供邮箱密码。','Create a Desktop app OAuth client in Google Cloud, enable Gmail mail consent and add your account as a test user. Complete sign-in in your browser; no mailbox password is needed.') : microsoftBrowser
+                h("div", { className: "dshe-hint" }, props.purpose === 'graph' ? dt('Graph 使用自己的应用 ID；添加 User.Read / Mail.Send 委托权限并启用公共客户端流。IMAP / SMTP 登录保持独立。','Graph uses your own app ID with delegated User.Read / Mail.Send and public client flow. IMAP / SMTP sign-in stays independent.') : google ? dt('在 Google Cloud 创建「桌面应用」OAuth 客户端，启用 Gmail 邮件授权并将自己的账号加入测试用户。登录会在浏览器完成，再自动回到本机；无需提供邮箱密码。','Create a Desktop app OAuth client in Google Cloud, enable Gmail mail consent and add your account as a test user. Complete sign-in in your browser; no mailbox password is needed.') : microsoftBrowser
                     ? dt('使用你或单位为此插件登记的 Microsoft Entra 桌面应用，重定向地址为 http://localhost。', 'Use the Microsoft Entra desktop app registered for this plugin. Its redirect URI is http://localhost.')
                     : t("oauth.clientIdHint")),
                 google ? h('label', null, dt('Google 客户端密钥（如注册信息提供）','Google client secret (if issued)')) : null,
@@ -4604,9 +4693,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             orderRef.current = order;
             /**
              * 卡片的当前快照 -> 父级。顺序来自 order，内容来自 drafts（键已随改名同步）。
-             * 半填的账号照抛不误 —— 这正是草稿的意义；名字没填、重名、或「多账号却没指定
-             * 默认账号」是「还不能写进 YAML」，只提示、不抛给父级（否则一次半填就会把
-             * YAML 里的账号整片抹掉）。改名/删除这类中间态同理，等名字打完自然就存了。
+             * 名称、邮箱地址和服务商未填齐时保留编辑状态，避免空账号进入收件箱。
+             * 多账号还需指定默认账号。补齐字段后再自动保存整份配置。
              */
             const autoSave = (draftsNow, orderNow, defaultNow, immediate) => {
                 if (typeof props.onAutoSave !== "function")
@@ -4627,6 +4715,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 }
                 if (built.some((card) => String(card.name || "").trim() === "")) {
                     incomplete(t("card.errNoName"));
+                    return null;
+                }
+                if (built.some((card) => !String(card.user || "").trim())) {
+                    incomplete(dt("请填写邮箱地址或收件箱 ID，填完后会自动保存。", "Enter the email address or inbox ID to save this account."));
                     return null;
                 }
                 if (names.some((name) => !draftsNow[name].provider && !(draftsNow[name].imap?.host && draftsNow[name].smtp?.host))) {
@@ -4654,14 +4746,36 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     props.onDraftStatus(false);
                 // 返回值只给 OAuth 登录用：它必须等这份配置真的落盘（后端按账号名去读 provider
                 // 和端点）。其余调用方照旧忽略返回值。
-                return props.onAutoSave(built, String(defaultNow || ""), immediate === true);
+                const result = props.onAutoSave(built, String(defaultNow || ""), immediate === true);
+                const retainProxy = saved => {
+                    if (saved?.ok === true) {
+                        const next = { ...draftsRef.current };
+                        for (const name of names) {
+                            const sent = draftsNow[name];
+                            if (next[name] && sent.networkDirty && sent.network?.proxyUrl !== undefined)
+                                next[name] = { ...next[name], networkProxySaved: sent.network.proxyUrl };
+                        }
+                        draftsRef.current = next;
+                        setDrafts(next);
+                    }
+                    return saved;
+                };
+                return result && typeof result.then === "function" ? result.then(retainProxy) : retainProxy(result);
             };
             const patchDraft = (name, patch) => {
-                const next = Object.assign({}, draftsRef.current, { [name]: Object.assign({}, draftsRef.current[name], patch) });
+                const change = typeof patch === "function" ? patch(draftsRef.current[name]) : patch;
+                const next = Object.assign({}, draftsRef.current, { [name]: Object.assign({}, draftsRef.current[name], change) });
                 draftsRef.current = next;
                 setDrafts(next);
                 autoSave(next, orderRef.current, defaultAccount);
             };
+            const accountNetworkFields = (name, draft) => networkSettingsFields({
+                network: draft.network, proxyText: draft.networkProxyText, hasProxy: !!draft.network?.proxyUrl || draft.hasProxy,
+                legacyMode: draft.proxyMode, disabled: busy !== '',
+                onChange: patch => patchDraft(name, current => ({ network: patchedNetwork(current.network, patch), networkDirty: true })),
+                onProxy: text => patchDraft(name, current => ({ networkProxyText: text, network: editedProxy(current.network, text, current.networkProxySaved), networkDirty: current.networkDirty || !!text })),
+                onClear: () => patchDraft(name, current => ({ network: patchedNetwork(current.network, { proxyUrl: '' }), networkDirty: true, networkProxyText: '', networkProxySaved: '', hasProxy: false, proxy: '', proxyMode: 'inherit', proxyDirty: true })),
+            });
             // -------------------------------------------------------------------------
             // OAuth2 登录。会话只存在于内存（见 oauth state 的注释），三个动作：
             // startOauth 取设备码、pollOauth 轮询、cancelOauth 放弃。
@@ -4763,22 +4877,22 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     catch (e) { /* 保存失败由父级的状态条报，这里不重复说 */ }
                 }
             };
-            const startOauth = async (name) => {
+            const startOauth = async (name, purpose) => {
                 const draft = draftsRef.current[name];
                 if (draft === undefined)
                     return;
                 const seq = bumpOauth(name);
                 setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", oauth: true, text: t("oauth.requestingCode") } }));
-                setOauthOf(name, { state: "starting" });
+                setOauthOf(name, { state: "starting", purpose });
                 await ensureSaved();
                 if (seq !== oauthCurrent(name))
                     return;
                 try {
-                    const body = await apiOauth("oauthLogin", { account: name, force: draft.oauthState === 'logged-in' });
+                    const body = await apiOauth("oauthLogin", { account: name, force: draft.oauthState === 'logged-in', ...(purpose ? {purpose} : {}) });
                     if (seq !== oauthCurrent(name))
                         return;
                     if (!body.ok) {
-                        setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                        setOauthOf(name, { state: "error", purpose, message: oauthErrorMessage(body, t("oauth.loginFailed")) });
                         setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
                         return;
                     }
@@ -4786,6 +4900,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     if (body.status === "pending") {
                         setOauthOf(name, {
                             state: "pending",
+                            purpose,
                             // device | browser | google：决定面板给不给粘贴回调的入口。
                             flow: typeof body.flow === "string" ? body.flow : undefined,
                             url: String(body.url === undefined || body.url === null ? "" : body.url),
@@ -4804,7 +4919,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     if (seq !== oauthCurrent(name))
                         return;
                     setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
-                    setOauthOf(name, { state: "error", message: emailError(e) });
+                    setOauthOf(name, { state: "error", purpose, message: emailError(e) });
                 }
             };
             /** 轮询一次。pending 就等下一轮（定时器由 effect 按会话自己排），ok 就收尾。 */
@@ -4812,12 +4927,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 const seq = oauthCurrent(name);
                 let body;
                 try {
-                    body = await apiOauth("oauthPoll", { account: name });
+                    body = await apiOauth("oauthPoll", { account: name, ...(oauth[name]?.purpose ? {purpose:oauth[name].purpose} : {}) });
                 }
                 catch (e) {
                     if (seq !== oauthCurrent(name))
                         return;
-                    setOauthOf(name, { state: "error", message: emailError(e) });
+                    setOauthOf(name, { state: "error", purpose: oauth[name]?.purpose, message: emailError(e) });
                     return;
                 }
                 if (seq !== oauthCurrent(name))
@@ -4828,9 +4943,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     await finishOauth(name, String(body.user === undefined || body.user === null ? "" : body.user));
                     return;
                 }
+                if (body.ok && body.status === "pending" && typeof body.interval === "number" && isFinite(body.interval) && body.interval > 0) {
+                    setOauthOf(name, Object.assign({}, oauth[name], { interval: body.interval }));
+                }
                 if (!body.ok) {
                     bumpOauth(name);
-                    setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                    setOauthOf(name, { state: "error", purpose: oauth[name]?.purpose, message: oauthErrorMessage(body, t("oauth.loginFailed")) });
                 }
             };
             /**
@@ -5191,7 +5309,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     const busyHere = busy === name;
                     const view = oauthViewOf(draft, cards);
                     const oauthCard = view.isOauth;
-                    const oauthSession = oauthCard ? (oauth[name] || null) : null;
+                    const activeOauthSession = oauthCard ? (oauth[name] || null) : null;
+                    const graphSession = activeOauthSession?.purpose === 'graph' ? activeOauthSession : null;
+                    const oauthSession = activeOauthSession?.purpose === 'graph' ? null : activeOauthSession;
                     const oauthLive = oauthLoginState(draft, oauthSession, view);
                     /** 卡片的登录态显示：服务端字段说了算，进行中的会话盖过它。 */
                     const oauthLabel = oauthLive === "pending"
@@ -5199,7 +5319,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                         : (view.oauthState === "logged-in"
                             ? t("card.loggedInAs", { user: view.oauthUser || draft.user || t("oauth.unknownUser") })
                             : t("card.notLoggedIn"));
-                    const oauthBusy = oauthSession !== null && oauthSession.state === "starting";
+                    const oauthBusy = activeOauthSession !== null && activeOauthSession.state === "starting";
                     return h("div", { key: id, className: "dshe-acc-card", "data-dsh-card": "" }, [
                         h("div", { className: "dshe-acc-head" }, [
                             h("span", { className: "dshe-acc-name" }, draft.name || t("card.unnamed")),
@@ -5399,6 +5519,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                 disabled: busy !== "",
                                                 onChange: (e) => patchDraft(name, {
                                                     authKindSetting: e.target.value,
+                                                    ...(e.target.value === 'password' && draft.sendTransport === 'graph' ? {sendTransport:'smtp',sendTransportDirty:true} : {}),
                                                     // 「自动」= 不钉住：把裁决交回派生，isOauthDraft 会按
                                                     // provider 立刻切回对应的凭证区。
                                                     authKind: e.target.value === "" ? undefined : e.target.value,
@@ -5460,8 +5581,22 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                             )),
                                         ]),
                                     ]),
+                                    oauthCard && draft.provider === 'outlook' && draft.oauthProvider !== 'google' && h('div', {className:'dshe-field',style:{gridColumn:'1 / -1'}}, [
+                                        h('label',null,dt('Outlook 发信通道','Outlook sending channel')),
+                                        h(W.SettingsChoice,null,h('select',{'aria-label':dt('Outlook 发信通道','Outlook sending channel'),value:draft.sendTransport || 'smtp',disabled:busy!=='' || oauthBusy,onChange:e=>{if(graphSession) cancelOauth(name);patchDraft(name,{sendTransport:e.target.value,sendTransportDirty:true});}},[
+                                            h('option',{value:'smtp'},'SMTP'),h('option',{value:'graph'},'Microsoft Graph')
+                                        ])),
+                                        draft.sendTransport==='graph' && h('p',{className:'dshe-hint'},dt('收信仍用 IMAP。请为自己的应用添加 Microsoft Graph 的 User.Read 和 Mail.Send 委托权限，再单独授权发信。附件单个小于 3 MiB，整封编码后小于约 4 MiB。','Receiving still uses IMAP. Add delegated Microsoft Graph User.Read and Mail.Send to your app, then authorize sending separately. Each attachment must be under 3 MiB; the encoded request must be under about 4 MiB.')),
+                                        draft.sendTransport==='graph' && h('label',null,dt('微软登录邮箱（可选）','Microsoft sign-in email (optional)')),
+                                        draft.sendTransport==='graph' && h('input',{type:'email','aria-label':dt('微软登录邮箱（可选）','Microsoft sign-in email (optional)'),value:draft.graphLoginUser || '',disabled:busy!=='' || oauthBusy,placeholder:draft.user,onChange:e=>{if(graphSession) cancelOauth(name);patchDraft(name,{graphLoginUser:e.target.value,graphLoginUserDirty:true});}}),
+                                        draft.sendTransport==='graph' && h('p',{className:'dshe-hint'},dt('用 QQ、Gmail 等地址注册微软账号时，在这里填写微软登录地址；上方邮箱仍填写 Outlook 收发地址。留空表示两者相同。修改后请重新授权 Graph。','If your Microsoft account uses QQ, Gmail or another address to sign in, enter that address here. Keep your Outlook mailbox above. Leave blank when both addresses are the same. Reauthorize Graph after changing it.')),
+                                        draft.sendTransport==='graph' && h('p',{className:'dshe-hint'},view.graphState==='logged-in'?dt('Graph 发信已授权；202 仅代表已受理。','Graph sending is authorized; 202 confirms acceptance only.'):dt('Graph 发信尚未授权。','Graph sending needs authorization.')),
+                                        draft.sendTransport==='graph' && h('button',{type:'button',disabled:busy!=='' || oauthBusy,onClick:()=>startOauth(name,'graph')},dt('授权 Graph 发信','Authorize Graph sending'))
+                                    ]),
+                                    oauthCard && draft.provider !== 'gmail' && draft.oauthProvider !== 'google' && h('div',{className:'dshe-hint',style:{gridColumn:'1 / -1'}},dt('IMAP / SMTP 登录（与 Graph 授权独立）','IMAP / SMTP sign-in (independent of Graph)')),
                                     // OAuth2 的服务商没有密码可填：登录面板占满整行。
                                     oauthCard && h(OauthLoginPanel, {
+                                        purpose: 'mail',
                                         draft: draft,
                                         view: view,
                                         session: oauthSession,
@@ -5475,10 +5610,50 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onSubmitCallback: (text) => submitOauthCallback(name, text),
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),
+                                    oauthCard && draft.sendTransport === 'graph' && graphSession && h('div', {className:'dshe-field',style:{gridColumn:'1 / -1'}}, [
+                                        h('label',null,dt('Graph 发信授权','Graph sending authorization')),
+                                        h(OauthLoginPanel, {
+                                            purpose:'graph', draft,
+                                            view:{...view,oauthState:view.graphState,oauthUser:draft.user,oauthFlow:'device',defaultClientId:''},
+                                            session:graphSession,providerLabel:'Microsoft Graph',
+                                            disabled:busy !== '' || oauthBusy,starting:oauthBusy,restarting:oauthBusy,
+                                            onStart:()=>startOauth(name,'graph'),onCancel:()=>cancelOauth(name),
+                                            onClientId:v=>patchDraft(name,{clientId:v}),
+                                        }),
+                                    ]),
+                                    draft.provider?.startsWith("agentmail") ? accountNetworkFields(name, draft) : null,
+                                    h('div', { className: 'dshe-field' }, h('label', null, dt('邮箱模式', 'Mail mode')),
+                                        h(W.SettingsChoice, null, h('select', { 'aria-label': dt('邮箱模式', 'Mail mode'), value: draft.mailMode || '', disabled: busy !== '' || oauthBusy,
+                                            onChange: e => patchDraft(name, { mailMode: e.target.value, mailModeDirty: true }) },
+                                            h('option', {value:'', disabled:true}, dt('沿用当前设置','Inherit current setting')),
+                                            h('option', {value:'send-receive'}, dt('收发邮件','Send and receive')),
+                                            h('option', {value:'receive-only'}, dt('只收邮件','Receive only'))))),
+                                    view.capability ? (() => {
+                                        const capability = rowStatus[name]?.capability || view.capability;
+                                        const label = state => ({ ready: dt('已验证','Verified'), unknown: dt('未验证','Not checked'), unavailable: dt('当前不可用','Unavailable'), 'receive-only': dt('仅收信','Receive only'), supported: dt('支持','Supported'), unsupported: dt('暂不支持','Unsupported') })[state] || state;
+                                        return h('div', {className:'dshe-hint',role:'status'},
+                                            dt('收信：','Receive: ') + label(capability.receive.state) + ' · ' + dt('发信：','Send: ') + label(capability.send.state) + ' · Bcc: ' + label(capability.bcc),
+                                            capability.send.reason ? h('p',null,capability.send.reason) : null,
+                                            capability.send.checkedAt ? h('p',null,dt('最近检测：','Last checked: ') + capability.send.checkedAt) : null,
+                                            view.networkStatus?.actualRoute ? h('p',null,dt('最近连接：','Last connection: ') + view.networkStatus.actualRoute) : null,
+                                            h('button',{type:'button',className:'dshe-btn',disabled:busy !== '',onClick:async()=>{
+                                                setBusy(name);
+                                                try { const next=await api('resetCapability',{account:view.name}); const current=next.accountsDetail.list.find(card=>card.name===view.name); setRowStatus(rows=>({...rows,[name]:{kind:'success',text:dt('实测记录已清除，下次操作重新验证。','Observed status cleared; the next operation will check again.'),capability:current?.capability}})); }
+                                                catch(error) { setRowStatus(rows=>({...rows,[name]:{kind:'error',text:emailError(error)}})); }
+                                                finally { setBusy(''); }
+                                            }},dt('解除实测锁定','Clear observed lock')));
+                                    })() : null,
+                                    agentPolicyFields({
+                                        policy: draft.agentSendPolicy, addressesText: draft.agentAddressesText || "", account: true,
+                                        globalPolicy: props.globalPolicy, legacySendApproval: props.legacySendApproval, disabled: busy !== "" || oauthBusy,
+                                        onMode: mode => patchDraft(name, current => ({ agentSendPolicy: { ...current.agentSendPolicy, mode }, agentPolicyDirty: true })),
+                                        onAddresses: text => patchDraft(name, current => ({ agentAddressesText: text, agentSendPolicy: { ...current.agentSendPolicy, addresses: settingsLines(text) }, agentPolicyDirty: true })),
+                                    }),
                                     // Row 4 (折叠高级区)：收信协议、代理、发信别名与收件文件夹。
                                     !draft.provider?.startsWith("agentmail") && (() => {
                                         const hasAdv = draft.receiveProtocol === "pop3"
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
+                                            || Boolean(draft.network?.mode || draft.network?.proxyUrl)
                                             || Boolean(draft.authUser)
                                             || view.hasAuthPassword
                                             || draft.saveSent
@@ -5500,15 +5675,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                         h('option',{value:'imap'},'IMAP'),h('option',{value:'pop3',disabled:oauthCard},'POP3')])),
                                                     draft.receiveProtocol === 'pop3' && h('p',{className:'dshe-hint',role:'note'},dt('POP3 只读取收件箱，发送使用 SMTP。无服务器已读、星标或已发送文件夹；搜索会说明扫描范围。','POP3 reads the inbox and uses SMTP for sending. Server read/star flags and a Sent folder are unavailable; search shows its scan coverage.')),
                                                 ]),
-                                                h('div', { className: 'dshe-field' }, [
-                                                    h('label', null, dt('连接方式', 'Connection routing')),
-                                                    h(W.SettingsChoice, null, h('select', { value: draft.proxyMode || 'inherit', 'aria-label': dt('连接方式', 'Connection routing'), disabled: busy !== '', onChange: e => patchDraft(name, { proxyMode: e.target.value, proxyDirty: true }) },
-                                                        h('option', { value: 'inherit' }, dt('跟随全局或环境设置', 'Follow global or environment settings')),
-                                                        h('option', { value: 'direct' }, dt('直接连接（不使用代理）', 'Connect directly (ignore proxies)')),
-                                                        h('option', { value: 'custom' }, dt('自定义代理', 'Custom proxy')))),
-                                                    draft.proxyMode === 'custom' && h('input', { type: 'password', autoComplete: 'new-password', value: draft.proxy || '', 'aria-label': dt('自定义代理地址', 'Custom proxy URL'), placeholder: draft.hasProxy ? dt('已保存，留空保持不变', 'Saved; leave blank to retain') : 'http://127.0.0.1:7897', disabled: busy !== '', onChange: e => patchDraft(name, { proxy: e.target.value, proxyDirty: true }) }),
-                                                    h('div', { className: 'dshe-hint' }, dt('用于 IMAP、SMTP 与 OAuth 登录，支持 HTTP CONNECT / HTTPS / SOCKS。代理地址可能含密码，保存后不会回显。POP3 收信仍直接连接。', 'Applies to IMAP, SMTP and OAuth sign-in. Supports HTTP CONNECT, HTTPS and SOCKS. Saved URLs may contain passwords and are not displayed. POP3 receiving still connects directly.')),
-                                                ]),
+                                                accountNetworkFields(name, draft),
                                                 !oauthCard && h("div", { className: "dshe-field" }, [
                                                     h("label", null, t("card.authUserLabel")),
                                                     fieldInput("text", draft.authUser, (v) => patchDraft(name, { authUser: v }), t("card.authUserPlaceholder")),
@@ -5998,6 +6165,10 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
              * 密码）。编辑期的卡片状态由卡片自己持有，要按 YAML 重建就点那个按钮。
              */
             const [cardsDetail, setCardsDetail] = useState(undefined);
+            const [networkProxyText, setNetworkProxyText] = useState("");
+            const networkProxySavedRef = useRef(undefined);
+            const [policyAddressesText, setPolicyAddressesText] = useState(null);
+            const [directoryText, setDirectoryText] = useState(null);
             /**
              * 服务器预设的初始快照（同样只在 load 时取一次）。预设编辑器的卡片列表由它派生：
              * 自动保存的往返若让列表跟着快照重建，用户正在填的那张卡会被收起、未提交的字段
@@ -6039,6 +6210,10 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     };
                     applyUiLocale(value.uiLocale);
                     setDraft(next);
+                    setNetworkProxyText("");
+                    networkProxySavedRef.current = next.network?.proxyUrl;
+                    setPolicyAddressesText(null);
+                    setDirectoryText(null);
                     // 新快照 = 新的 accountsYaml 基线：卡片产物作废，签名对齐，免得回存一次。
                     savedYamlRef.current = next.accountsYaml || "";
                     accountsYamlRef.current = next.accountsYaml || "";
@@ -6060,7 +6235,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             useEffect(() => { load(); }, [load]);
             const update = (patch) => {
                 if (Object.prototype.hasOwnProperty.call(patch, 'uiLocale')) applyUiLocale(patch.uiLocale);
-                setDraft((cur) => Object.assign({}, cur, patch));
+                setDraft((cur) => Object.assign({}, cur, typeof patch === "function" ? patch(cur) : patch));
             };
             /**
              * 防抖排期。immediate = 明确动作（确认删除 / 登录前落盘），立刻落盘、不等那 800ms。
@@ -6113,6 +6288,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         const rebased = fresh && fresh.settings ? fresh.settings.revision : rev;
                         snap = await api("save", { value, expectedRevision: rebased });
                     }
+                    networkProxySavedRef.current = snap?.settings?.value?.network?.proxyUrl;
                     savedYamlRef.current = value.accountsYaml;
                     savedSignatureRef.current = signatureOf(cur, value.accountsYaml);
                     pendingSignatureRef.current = savedSignatureRef.current;
@@ -6357,6 +6533,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     : h(AccountCardsEditor, {
                         setupRequest,
                         detail: cardsDetail,
+                        globalPolicy: draft.agentSendPolicy,
+                        legacySendApproval: draft.sendApproval,
                         presets: presetsMerged,
                         extraNotice: cardsNotice,
                         onAutoSave: onCardsAutoSave,
@@ -6407,6 +6585,24 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         h('label',{className:'dshe-check'},h('input',{type:'checkbox',checked:draft.allowTrustedReply===true,disabled:snapshot?.writable===false,onChange:e=>update({allowTrustedReply:e.target.checked})}),dt('允许可信回复免审（默认关闭）','Allow trusted replies without confirmation (off by default)')),
                         h('p',{className:'dshe-hint'},dt('开启后，仅当回复、回复全部或转发的所有实际 To/Cc 都匹配该账号可信规则时免审；禁止规则和宿主权限继续生效。','When enabled, every actual To/Cc in a reply, reply-all or forward must match that account’s trusted rules. Block rules and host permissions still apply.')),
                         h('label',{className:'dshe-field'},dt('引用日期时区（可选）','Quote date timezone (optional)'),h('input',{value:draft.replyTimeZone||'',placeholder:'Asia/Shanghai · Europe/Paris',disabled:snapshot?.writable===false,onChange:e=>update({replyTimeZone:e.target.value})})),
+                        networkSettingsFields({
+                            network: draft.network, proxyText: networkProxyText, hasProxy: !!draft.network?.proxyUrl || !!draft.proxy,
+                            legacyMode: draft.proxy ? "custom" : "inherit", disabled: snapshot?.writable === false,
+                            onChange: patch => update(current => ({ network: patchedNetwork(current.network, patch) })),
+                            onProxy: text => { setNetworkProxyText(text); update(current => ({ network: editedProxy(current.network, text, networkProxySavedRef.current) })); },
+                            onClear: () => { setNetworkProxyText(""); networkProxySavedRef.current = ""; update(current => ({ network: patchedNetwork(current.network, { proxyUrl: "" }), ...(current.proxy !== undefined ? { proxy: "" } : {}) })); },
+                        }),
+                        agentPolicyFields({
+                            policy: draft.agentSendPolicy, addressesText: policyAddressesText === null ? (draft.agentSendPolicy?.addresses || []).join("\n") : policyAddressesText,
+                            legacySendApproval: draft.sendApproval, disabled: snapshot?.writable === false,
+                            onMode: mode => update(current => ({ agentSendPolicy: { ...current.agentSendPolicy, mode } })),
+                            onAddresses: text => { setPolicyAddressesText(text); update(current => ({ agentSendPolicy: { ...current.agentSendPolicy, addresses: settingsLines(text) } })); },
+                        }),
+                        h("label", { className: "dshe-field" }, dt("允许访问的文件夹（每行一个绝对路径）", "Allowed folders (one absolute path per line)"),
+                            h("textarea", { rows: 3, "aria-label": dt("允许访问的文件夹（每行一个绝对路径）", "Allowed folders (one absolute path per line)"),
+                                value: directoryText === null ? (draft.allowedDirectories || []).join("\n") : directoryText, disabled: snapshot?.writable === false,
+                                onChange: e => { setDirectoryText(e.target.value); update({ allowedDirectories: settingsLines(e.target.value) }); } })),
+                        h("div", { className: "dshe-hint" }, dt("仅使用已保存的绝对路径；输入不会改变工作目录。清空可移除已存目录列表。", "Use saved absolute paths. Editing does not change the working directory. Clear to remove the saved folder list.")),
                         h("div", { className: "dshe-field" }, [
                             h("label", null, t("global.downloadDirLabel")),
                             fieldInput("text", draft.downloadDir, (v) => update({ downloadDir: v }), t("global.downloadDirPlaceholder")),

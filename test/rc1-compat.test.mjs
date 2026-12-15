@@ -37,7 +37,7 @@ test('every user-facing requirement statement matches the manifest floor', async
   for (const file of requirementFiles) {
     const text = await readFile(join(root, file), 'utf8')
     assert.ok(text.includes('0.2.2-rc.1'), `${file} must state the rc.1 floor`)
-    assert.doesNotMatch(text, /(?:>=\s*|Requires DSH\s+|需要 DSH\s+)0\.2\.2-rc\.3/i, `${file} must not advertise the old rc.3 floor`)
+    assert.ok(!text.includes('0.2.2-rc.3'), `${file} must not advertise the old rc.3 floor`)
   }
 
   const workbench = await readFile(join(root, 'docs/WORKBENCH.md'), 'utf8')
@@ -46,6 +46,10 @@ test('every user-facing requirement statement matches the manifest floor', async
     'docs/WORKBENCH.md must not require rc.3; it may only mention which release introduced the optional host primitives',
   )
 
+  const changelog = await readFile(join(root, 'CHANGELOG.md'), 'utf8')
+  const unreleased = changelog.split(/^## /m)[1] ?? ''
+  assert.match(unreleased, /0\.2\.2-rc\.1/, 'the Unreleased entry must state the new floor')
+  assert.match(unreleased, /0\.2\.2-rc\.3/, 'the Unreleased entry must state that rc.3 keeps working')
 })
 
 test('the source headers do not claim a floor the manifest no longer declares', async () => {

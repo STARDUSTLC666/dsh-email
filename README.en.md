@@ -6,6 +6,8 @@
 
 Search messages in DeepSeek Harness and look up contacts by pinyin. When drafts share a subject, compare recipients, body previews and edit times to find the right one. Supports IMAP, POP3 and SMTP. Requires DSH `>=0.2.2-rc.1`.
 
+The development version also supports [Microsoft Graph](docs/GRAPH-1.3.0.md) for sending Outlook mail. SMTP remains the default.
+
 [![npm](https://img.shields.io/npm/v/dsh-email)](https://www.npmjs.com/package/dsh-email) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-downloads.svg)](https://www.npmjs.com/package/dsh-email) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-total-downloads.svg)](https://www.npmjs.com/package/dsh-email)
 
 **[Launch Film](#launch-film) · [Features](#features) · [Interface & Theme Previews](#interface--theme-previews) · [Install](#install) · [Workflow](#start-using-it) · [Full guide](https://github.com/STARDUSTLC666/dsh-email/blob/main/docs/REFERENCE.en.md)**

@@ -1,4 +1,5 @@
 import test from 'node:test'
+import { attachDraftOutgoing, authenticatedDraftClient } from './draft-auth-fixture.mjs'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm,writeFile,readFile} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -8,10 +9,11 @@ import {scheduledTime} from '../lib/scheduled-time.js'
 import {installScheduleApproval,scheduleTool} from '../lib/schedule-tool.js'
 async function fixture(t){
  const home=await mkdtemp(join(tmpdir(),'email-schedule-'));t.after(()=>rm(home,{recursive:true,force:true}))
- let now=Date.now();const sends=[],config={user:'sender@example.test',password:'synthetic-schedule-fixture',imap:{host:'127.0.0.1'},smtp:{host:'127.0.0.1'}},value={trustedRecipientsYaml:''}
+ let now=Date.now();const sends=[],config={allowedDirectories:[home],user:'sender@example.test',password:'synthetic-schedule-fixture',imap:{host:'127.0.0.1'},smtp:{host:'127.0.0.1'}},value={trustedRecipientsYaml:''}
  const runtime={getEffectiveSettings:()=>resolveEmailSettings(config),getSettingsValue:()=>value,getPool:()=>({sendPrepared:async(...args)=>{sends.push(args);return{messageId:'fixture',accepted:['target@example.test'],rejected:[]}}})}
  const settings={snapshot:async()=>({accounts:['default'],settings:{value,revision:0},writable:true})},options={store:new DraftStore(home),now:()=>now}
- const backend=new EmailDraftBackend(runtime,settings,options);t.after(()=>backend.stopScheduler())
+ attachDraftOutgoing(runtime,options.store)
+ const backend=authenticatedDraftClient(new EmailDraftBackend(runtime,settings,options)).client;t.after(()=>backend.stopScheduler())
  async function queue(input={}){const d=await backend.create({account:'default',to:'target@example.test',subject:'Scheduled fixture',text:'Reviewed text',...input}),p=await backend.action({action:'preview',id:d.id,revision:d.revision});return (await backend.action({action:'schedule',id:d.id,preview:p.id,sendAt:new Date(now+60000).toISOString(),confirmed:true})).draft}
  return{home,backend,options,runtime,settings,config,value,sends,queue,tick:ms=>{now+=ms},now:()=>now}
 }
@@ -40,9 +42,9 @@ test('schedule tool requires a one-use approval tied to the exact draft preview'
  const f=await fixture(t),draft=await f.backend.create({to:'target@example.test',subject:'Tool fixture',text:'Body'})
  let gate,decision='rejected';installScheduleApproval({on(_name,fn){gate=fn},get(){return{request:async()=>decision}}},f.backend)
  const tool=scheduleTool(f.backend),args=Object.freeze({action:'schedule',id:draft.id,sendAt:new Date(Date.now()+120000).toISOString()}),exec={name:'email_schedule',arguments:args}
- assert.equal((await gate(exec,async()=>({kind:'allow'}))).kind,'deny');await assert.rejects(tool.execute(args,exec),/确认/)
+ assert.equal((await gate(exec,async()=>({kind:'allow'}))).kind,'deny');await assert.rejects(tool.execute(args,exec),{code:'AUTHORIZATION_REQUIRED'})
  decision='allowed-once';assert.equal((await gate(exec,async()=>({kind:'allow'}))).kind,'allow');assert.equal((await tool.execute(args,exec)).draft.state,'scheduled')
- await assert.rejects(tool.execute(args,exec),/确认/);assert.equal(f.sends.length,0)
+ await assert.rejects(tool.execute(args,exec),{code:'AUTHORIZATION_REQUIRED'});assert.equal(f.sends.length,0)
 })
 test('ambiguous, invalid and immediate schedule times are rejected',()=>{
  for(const value of ['2026-11-06T09:00','2026-02-31T09:00:00Z','tomorrow','2026-11-06T09:00:00+99:99'])assert.throws(()=>scheduledTime(value))

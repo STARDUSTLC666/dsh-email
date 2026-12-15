@@ -2,9 +2,21 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createEmailRuntime } from '../lib/runtime.js'
 import { buildEmailTools } from '../lib/tools.js'
-import { installSendApproval } from '../lib/approval.js'
+import { takeOutgoingSendPermit } from '../lib/approval.js'
 
 const account = { provider: 'qq', user: 'row@example.com', password: 'test-password' }
+
+test('network source changes close the old pool while unchanged settings reuse it', t => {
+  const { runtime, state } = fixture(t), first = runtime.getPool()
+  state.user = { network: { mode: 'auto', proxyUrl: 'http://proxy.fixture.test:8080' } }
+  const next = runtime.getPool()
+  assert.notEqual(next, first)
+  assert.equal(first.disposals, 1)
+  assert.deepEqual(next.settings.accounts.get('default').network.global, { mode: 'auto', proxyUrl: 'http://proxy.fixture.test:8080' })
+  assert.equal(runtime.getPool(), next)
+  state.user = { network: { mode: 'direct' } }
+  assert.notEqual(runtime.getPool(), next)
+})
 
 function fixture(t, row = account) {
   const state = { user: {}, rows: [], operations: [], warnings: [], pools: [], effects: [], registered: [] }
@@ -169,37 +181,38 @@ test('cancelled watch reads do not advance the next successful baseline', async 
 })
 
 test('approval controls tool execution and observes live changes to the send policy', async (t) => {
-  const { runtime, state, tools } = fixture(t)
-  let listener
+  const { runtime, state, tools, ctx } = fixture(t)
   let outcome = 'rejected'
   const requests = []
-  installSendApproval({
-    on(event, handler, options) {
-      assert.equal(event, 'tools/pre-execute')
-      assert.equal(options.prepend, true)
-      listener = handler
-    },
-    get: () => ({ request: async request => { requests.push(request); return outcome } }),
-  }, runtime)
-  const args = { to: ' recipient@example.com ', subject: ' test ', text: 'body' }
+  ctx.get = () => ({ request: async request => { requests.push(request); return outcome } })
+  runtime.getPool().dispatchOutgoing = async (account, dispatch, permit, signal) => {
+    const mail = await takeOutgoingSendPermit(permit, dispatch, signal)
+    state.operations.push({ method: 'send', mail })
+    return { state: 'submitted', accepted: mail.envelope.map(row => row.address), rejected: [], receipt: { messageId: 'runtime-fixture' } }
+  }
+  const args = Object.freeze({ to: ' recipient@example.com ', subject: ' test ', text: 'body' })
   const signal = new AbortController().signal
-  const agent = { session: { header: { cwd: 'E:/task-workspace' } } }
+  const agent = { session: { header: { cwd: process.cwd() } } }
   const exec = { name: 'email_send', arguments: args, signal, agent, callId: 'call-1' }
   const send = tools.find(tool => tool.name === 'email_send')
-  const next = async () => { await send.execute(args, exec); return { kind: 'allow' } }
-  assert.equal((await listener(exec, next)).kind, 'deny')
+  const next = async () => ({ kind: 'allow' })
+  assert.equal((await runtime.broker.run(exec, next)).kind, 'deny')
   assert.equal(state.operations.length, 0)
   outcome = 'allowed-once'
-  assert.deepEqual(await listener(exec, next), { kind: 'allow' })
+  assert.deepEqual(await runtime.broker.run(exec, next), { kind: 'allow' })
+  await send.execute(args, exec)
   assert.equal(state.operations[0].method, 'send')
-  assert.deepEqual(state.operations[0].args, [undefined, 'recipient@example.com', 'test', 'body', undefined, undefined, signal, undefined])
+  assert.deepEqual(state.operations[0].mail.envelope.map(row => row.address), ['recipient@example.com'])
+  assert.equal(state.operations[0].mail.subject, 'test')
+  assert.equal(state.operations[0].mail.text, 'body')
   assert.equal(requests[1].signal, signal)
   assert.equal(requests[1].agent, agent)
   assert.equal(requests[1].callId, 'call-1')
   state.user = { sendApproval: false }
-  assert.deepEqual(await listener(exec, next), { kind: 'allow' })
+  assert.deepEqual(await runtime.broker.run(exec, next), { kind: 'allow' })
   assert.equal(requests.length, 2)
 })
+
 
 // --- serverPresets as a provider lookup source ------------------------------
 //
