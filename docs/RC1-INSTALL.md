@@ -1,8 +1,16 @@
-# dsh-email 开发版安装与回滚
+# dsh-email 安装与回滚
 
 安装前停止目标 profile，并保留其 package.json、pnpm-lock.yaml、插件旧版本和邮件数据目录。数据备份含授权信息，应保留在本机受保护位置。
 
-## 构建与安装
+## 安装正式版
+
+将 `PROFILE` 换成目标配置名，例如 `web` 或 `desktop`。
+
+```bash
+dsh plugin --profile PROFILE add dsh-email@1.3.6
+```
+
+## 从源码构建与安装
 
 在仓库根目录执行：
 

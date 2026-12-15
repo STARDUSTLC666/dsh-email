@@ -1,14 +1,16 @@
 # 更新记录
 
-## 待发布 / Unreleased
+## 1.3.6 (2026-12-15)
 
 - 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及以上版本。
-- 统一立即发送、回复、草稿和定时任务的确认及请求去重。可为每个账号配置网络路线、收件人策略、只收信模式和文件访问范围。
+- 统一立即发送、回复、草稿和定时任务的确认及请求去重。可为每个账号配置网络路线、收件人策略、只收信模式和文件访问范围。感谢 [@zeki520](https://github.com/zeki520) 在 [#78](https://github.com/STARDUSTLC666/dsh-email/pull/78) 中的贡献。
 - Outlook 默认使用 SMTP，可选择 Microsoft Graph 发信。微软登录地址和实际发信邮箱可以分开填写。Graph 接收提交后可展开查看请求编号，提交成功不代表已送达。
-- 新增 `/send-email` 和 `/check-email` 技能。
+- 新增 `/send-email` 和 `/check-email` 技能。切换服务商时清除不适用的 Graph 设置，未填写地址的账号留在编辑器中。
+- 修复联系人提示消失时保存按钮移位、需要再次点击才能保存草稿的问题。同名草稿仍可按编号、收件人和摘要区分。
 - Share confirmation and duplicate prevention across sends, replies, drafts and scheduled jobs. Configure network routes, recipients, receive-only mode and file access per account.
 - Outlook keeps SMTP as the default. Optional Graph sending supports a separate Microsoft sign-in address and shows submission details without claiming delivery.
-- Add the `/send-email` and `/check-email` skills.
+- Add the `/send-email` and `/check-email` skills. Clear incompatible Graph settings when switching providers and keep incomplete accounts out of the saved configuration.
+- Keep the draft save button in place when recipient suggestions close. Matching subjects retain their distinct identifiers, recipients and previews.
 
 ## 1.2.1 (2026-12-13)
 
