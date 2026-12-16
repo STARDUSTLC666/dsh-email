@@ -2,6 +2,7 @@
 
 ## 1.3.7 (2026-12-16)
 
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
 - 修复 DSH 0.3.0 RC 中已批准的 `email_send` 和 `email_reply` 仍报 `AUTHORIZATION_REQUIRED` 的问题。宿主合并取消信号后，已批准的调用可继续执行。原始信号或当前信号被取消时，插件仍会阻止提交。感谢 [@hyndaniel](https://github.com/hyndaniel) 提交 [#79](https://github.com/STARDUSTLC666/dsh-email/pull/79)。
 - Fix approved `email_send` and `email_reply` calls failing with `AUTHORIZATION_REQUIRED` when DSH combines cancellation signals. Cancelling either the original or the current signal still blocks submission.
 
