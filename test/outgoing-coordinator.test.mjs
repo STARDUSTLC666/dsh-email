@@ -38,6 +38,27 @@ test('missing UUID is bound independently while host continuation keeps the exac
   assert.equal(Object.hasOwn(raw, 'requestId'), false)
 })
 
+test('a host-fused live signal keeps the approved invocation usable, while either aborted signal rejects it', async t => {
+  // DSH 0.3's tool pipeline replaces exec.signal with a new fused signal after tools/pre-execute and before the tool body runs.
+  const f = await fixture(t), approved = new AbortController()
+  const exec = { name: 'email_send', arguments: f.raw, signal: approved.signal, agent: { session: { header: { cwd: f.workspace } } } }
+  assert.equal((await f.broker.run(exec, async () => ({ kind: 'allow' }))).kind, 'allow')
+  exec.signal = new AbortController().signal
+  const context = f.broker.take(f.raw), mail = await f.coordinator.prepare(f.raw, context, exec.signal)
+  const permit = await f.coordinator.authorize(mail, context), result = await f.coordinator.submit(mail, permit, exec.signal)
+  assert.equal(result.state, 'submitted'); assert.equal(f.sent.length, 1)
+
+  for (const aborted of ['approved', 'dispatch']) {
+    const other = await fixture(t), original = new AbortController(), current = new AbortController()
+    const pending = { name: 'email_send', arguments: other.raw, signal: original.signal }
+    await other.broker.run(pending, async () => ({ kind: 'allow' }))
+    if (aborted === 'approved') original.abort(); else current.abort()
+    pending.signal = current.signal
+    assert.throws(() => other.broker.take(other.raw), { code: 'AUTHORIZATION_REQUIRED' })
+    assert.equal(other.sent.length, 0)
+  }
+})
+
 test('autonomous exact and self modes skip only plugin approval and obey host deny or ask', async t => {
   for (const [to, policy] of [['Alice@example.test', { mode: 'exact-address', addresses: ['Alice@example.test'] }], ['Self@example.test', { mode: 'self-only' }]]) {
     const f = await fixture(t, { to }, { config: { agentSendPolicy: policy }, approval: 'rejected' })
