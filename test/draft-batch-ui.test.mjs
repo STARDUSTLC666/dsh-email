@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { buildReplyMessage } from '../lib/mail-client.js'
 
-function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, cached = null } = {}) {
+function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, cached = null, language = 'en' } = {}) {
   const source = readFileSync(new URL('../templates/panels/drafts.js', import.meta.url), 'utf8')
     .replace('let draftUiCache = null;', `let draftUiCache = ${cached ? JSON.stringify(cached) : 'null'};`)
     .replace('async function draftApi(', 'async function _unusedDraftApi(') + '\nthis.DraftWorkbench = DraftWorkbench;'
@@ -63,8 +64,8 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, ca
     emailUi: { richEmailBody: () => ({ nodes: [], images: [] }) },
     renderMailNodes: () => null,
     RecipientField: 'RecipientField',
-    dt: (_zh, en) => en,
-    uiLanguage: () => "en",
+    dt: (zh, en) => language === 'zh' ? zh : en,
+    uiLanguage: () => language,
     t: key => key,
     emailError: err => err instanceof Error ? err.message : String(err),
     clsx: (...values) => values.filter(Boolean).join(' '),
@@ -606,6 +607,36 @@ test('draft summaries handle translated quote headers, forwards, HTML-only conte
   assert.doesNotMatch(rows.join(' '), /机密原文|Ancien texte|someone|markup|Invalid Date/)
 })
 
+
+test('markup-only HTML replies use localized summaries without exposing automatic quotes', async () => {
+  const original = {
+    from: [{ name: 'Pat', address: 'pat@example.test' }], to: [{ address: 'me@example.test' }], cc: [],
+    subject: 'Update', date: '2026-12-15T10:00:00.000Z', text: 'PRIVATE ORIGINAL QUOTE',
+    messageId: 'original@example.test', references: '',
+  }
+  const htmlDrafts = ['en', 'fr', 'zh'].flatMap(locale => ['reply', 'reply-all', 'forward'].map(mode => {
+    const built = buildReplyMessage(original, mode, 'me@example.test', '', 'target@example.test', { html: '<hr>', locale, timeZone: 'UTC' })
+    return { ...built, reply: { uid: 42, folder: 'INBOX', mode } }
+  }))
+  const quoteOnly = buildReplyMessage(original, 'reply', 'me@example.test', '', '', { locale: 'en', timeZone: 'UTC' })
+  const written = buildReplyMessage(original, 'reply', 'me@example.test', '', '', { html: '<b>Thanks Pat</b>', locale: 'en', timeZone: 'UTC' })
+  const drafts = [
+    ...htmlDrafts.map((draft, i) => makeDraft(i + 1, draft)),
+    makeDraft(20, { text: '', html: '<b>private html reply</b>', reply: { uid: 42 } }),
+    makeDraft(21, { ...quoteOnly, reply: { uid: 42 } }),
+    makeDraft(22, { ...written, reply: { uid: 42 } }),
+  ]
+  for (const language of ['en', 'zh']) {
+    const ui = mountDraftWorkbench({ initialDrafts: drafts, language })
+    await ui.flush()
+    const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '').map(ui.textOf)
+    for (const row of rows.slice(0, 10)) assert.ok(row.includes(language === 'zh' ? 'HTML 排版' : 'Formatted HTML'), row)
+    assert.ok(rows[10].includes(language === 'zh' ? '还没写回复' : 'No reply written yet'))
+    assert.match(rows[11], /Thanks Pat/)
+    assert.doesNotMatch(rows.join(' '), /PRIVATE ORIGINAL QUOTE|private html reply|本邮件为 HTML 正文|<hr>|<b>/)
+    assert.equal(ui.calls.some(call => ['send', 'confirm', 'schedule'].includes(call.action)), false)
+  }
+})
 
 test('matching subjects keep distinct submission labels and recipient details', async () => {
   const same = { subject: 'Weekly update', state: 'sent' }
