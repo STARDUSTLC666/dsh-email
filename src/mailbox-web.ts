@@ -133,6 +133,7 @@ export class EmailMailboxBackend {
           api: c.transport === 'agentmail',
           incoming: c.transport ?? 'imap',
           trashSupported: !c.transport,
+          inboxFolder: c.inboxFolder,
         })),
         defaultAccount: settings.defaultAccount,
       }

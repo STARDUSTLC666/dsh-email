@@ -6638,6 +6638,58 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
         let toggleWhaleWidget = null;
         let openEmailInbox = null;
         let openEmailWorkbench = null;
+        // ---- Locate and open one message on behalf of another plugin (dsh-email:jump event) ----
+        const EMAIL_JUMP_EVENT = "dsh-email:jump";
+        let pendingJump = null;
+        let jumpSeq = 0;
+        const jumpListeners = new Set();
+        function normalizeJumpTarget(detail) {
+            if (!detail || typeof detail !== "object") return null;
+            const uid = detail.uid;
+            const okNum = typeof uid === "number" && Number.isSafeInteger(uid) && uid > 0;
+            const okStr = typeof uid === "string" && uid.length >= 1 && uid.length <= 998 && !/[\r\n\0]/.test(uid);
+            if (!okNum && !okStr) return null;
+            if (detail.account !== undefined && (typeof detail.account !== "string" || detail.account === "")) return null;
+            if (detail.folder !== undefined && (typeof detail.folder !== "string" || detail.folder === "" || detail.folder.length > 1024 || /[\r\n\0]/.test(detail.folder))) return null;
+            if (detail.subject !== undefined && typeof detail.subject !== "string") return null;
+            const target = { uid };
+            if (detail.account !== undefined) target.account = detail.account;
+            if (detail.folder !== undefined) target.folder = detail.folder;
+            if (detail.subject !== undefined && detail.subject !== "") target.subject = detail.subject.slice(0, 200);
+            return target;
+        }
+        function normalizeUidForAccount(uid, acc) {
+            if (typeof uid === "number") return Number.isSafeInteger(uid) && uid > 0 ? uid : null;
+            const s = String(uid ?? "");
+            if (s === "" || s.length > 998 || /[\r\n\0]/.test(s)) return null;
+            if (acc?.incoming === "imap") {
+                if (!/^[1-9]\d*$/.test(s)) return null;
+                const n = Number(s);
+                return Number.isSafeInteger(n) && n > 0 ? n : null;
+            }
+            return s;
+        }
+        function subjectMatchesHint(actual, hint) {
+            const norm = (s) => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+            const a = norm(actual), b = norm(hint);
+            if (b === "") return true;
+            return a === b || a.startsWith(b);
+        }
+        function requestMailJump(detail) {
+            const target = normalizeJumpTarget(detail);
+            if (!target) return false;
+            if (typeof openEmailWorkbench !== "function") return false;
+            pendingJump = { ...target, seq: ++jumpSeq };
+            emailActiveTab = "mailbox";
+            try { openEmailInbox?.(); } catch { /* ignore */ }
+            try { openEmailWorkbench(); } catch { pendingJump = null; return false; }
+            for (const fn of [...jumpListeners]) { try { fn(pendingJump); } catch { /* ignore */ } }
+            return true;
+        }
+        function subscribeMailJump(fn) {
+            jumpListeners.add(fn);
+            return () => { jumpListeners.delete(fn); };
+        }
         function startWhaleWidget() {
             if (document.querySelector("#dsh-email-whale-root"))
                 return () => { };
@@ -7131,6 +7183,14 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 openEmailWorkbench = () => layout.selectPanel(EMAIL_WORKBENCH_ID);
                 host.effect?.(() => () => { openEmailWorkbench = null; });
             });
+            ctx.effect(() => {
+                const onJump = (event) => {
+                    if (!requestMailJump(event.detail)) return;
+                    event.preventDefault();
+                };
+                window.addEventListener(EMAIL_JUMP_EVENT, onJump);
+                return () => window.removeEventListener(EMAIL_JUMP_EVENT, onJump);
+            }, "dsh-email: mail jump");
             W.register(ctx, { id: EMAIL_WORKBENCH_ID, label: () => dt("邮件", "Email"), icon: "mail", component: EmailSettingsSection, order: 54 });
 
             // 语言要在任何 t() 之前定下来：槽位的 label thunk 和鲸鱼娘都在挂载时就取文案。
@@ -7155,6 +7215,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 inject: () => ({}),
             }, EmailSettingsSection));
         }
+        exports._test = { normalizeJumpTarget, normalizeUidForAccount, subjectMatchesHint };
         exports.apply = apply;
         exports.inject = inject;
         return module.exports;

@@ -70,6 +70,23 @@ Requires DSH 0.2.2-rc.1 or newer. Update controls sit at the bottom of the exist
 
 Older releases need one manual update in native plugin management to acquire these controls. Publishing to npm does not replace an existing user installation.
 
+## Opening a message from another plugin
+
+Another plugin can ask the workbench to switch to the Email tab, select the target account and folder, and open a message by dispatching a cancelable `dsh-email:jump` event on `window`:
+
+```js
+window.dispatchEvent(new CustomEvent('dsh-email:jump', {
+  cancelable: true,
+  detail: { account: 'Ansel', folder: 'INBOX', uid: 2002, subject: '...', source: 'my-plugin' },
+}))
+```
+
+- `uid` (required): the IMAP uid (positive integer or numeric string), or a POP3 / AgentMail string id.
+- `account` (optional): account name; defaults to the default account.
+- `folder` (optional): folder path; defaults to the account's inbox.
+- `subject` (optional, up to 200 chars): a hint; when the opened message's subject differs, the workbench warns that the message may have moved or been deleted.
+- The event is accepted when `dispatchEvent` returns `false` (a listener called `preventDefault()`); when dsh-email is not enabled or too old, it returns `true` and the caller can show its own prompt.
+
 ## License
 
 [MIT](../LICENSE)

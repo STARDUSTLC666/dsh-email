@@ -1122,6 +1122,11 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
   const [error, setError] = useState("");
   const [readError, setReadError] = useState("");
   const [readToken, setReadToken] = useState(0);
+  const [defaultAccount, setDefaultAccount] = useState("");
+  const [jump, setJump] = useState(() => pendingJump);
+  const [jumpSubject, setJumpSubject] = useState("");
+  const foldersDoneRef = useRef("");
+  const jumpNoticeRef = useRef("");
   const busyRef = useRef(false);
   const context = useRef(0);
   const readerBack = useRef(null);
@@ -1142,6 +1147,7 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
 
   __stardustUpdatesGuard(React, 'dsh-email.mailbox', { busy: !!trash || foldersOpen });
   __stardustUpdatesGuard(React, 'dsh-email.mailbox-operation', { busy });
+  useEffect(() => subscribeMailJump(target => { setError(""); jumpNoticeRef.current = ""; setJump(target); }), []);
   useEffect(() => () => { if (flyTimerRef.current) clearTimeout(flyTimerRef.current); }, []);
   useEffect(() => { setFoldersOpen(false); setMoved(null); setEnvelopeCache({}); }, [active, account]);
   useEffect(() => { onAccountChange?.(account); }, [account, onAccountChange]);
@@ -1190,6 +1196,7 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
       if (ctrl.signal.aborted) return;
       if (!Array.isArray(value?.accounts)) throw new Error(dt("邮箱账号列表无效", "Invalid mailbox list"));
       setAccounts(value.accounts);
+      setDefaultAccount(typeof value.defaultAccount === "string" ? value.defaultAccount : "");
       setAccount(old => value.accounts.some(row => row.name === old) ? old : value.defaultAccount || "");
     }).catch(error => {
       if (ctrl.signal.aborted) return;
@@ -1217,6 +1224,7 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     if (!active || accountsLoading || !account) { setFoldersLoading(false); return; }
     const ctrl = new AbortController();
     setFoldersLoading(true);
+    foldersDoneRef.current = "";
     mailboxApi("folders", { account, refresh: true }, ctrl.signal).then(value => {
       if (ctrl.signal.aborted) return;
       setFolders(value.folders);
@@ -1226,7 +1234,7 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     }).catch(error => {
       if (!ctrl.signal.aborted) setError(emailError(error));
     }).finally(() => {
-      if (!ctrl.signal.aborted) setFoldersLoading(false);
+      if (!ctrl.signal.aborted) { setFoldersLoading(false); foldersDoneRef.current = account; }
     });
     return () => ctrl.abort();
   }, [active, accountsLoading, account, folderReload]);
@@ -1239,7 +1247,7 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     if (!active || !account || !folder) { setLoading(false); return; }
     const ctrl = new AbortController();
     setLoading(true);
-    setError("");
+    setError(old => (old && old === jumpNoticeRef.current) ? old : "");
     mailboxApi("list", { account, folder, query, offset, unreadOnly: unread, headerScanOffset: scanOffset }, ctrl.signal)
       .then(value => {
         if (ctrl.signal.aborted) return;
@@ -1263,6 +1271,9 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
       .then(value => {
         if (ctrl.signal.aborted) return;
         setDetail(value);
+        if (jumpSubject !== "" && !subjectMatchesHint(value?.subject, jumpSubject)) {
+          setError(dt("这封邮件可能已移动或被删除：打开的邮件与待办记录不一致。", "This message may have been moved or deleted: the opened message does not match the to-do record."));
+        }
         setEnvelopeCache(old => ({ ...old, [account + '\0' + folder + '\0' + selected]: value }));
         // 打开即已读：后端确实改了服务器状态才把这一行的未读点点掉，否则列表会
         // 一直说这封还没读，而邮箱里已经读过了。
@@ -1283,10 +1294,75 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     return () => ctrl.abort();
   }, [active, account, folder, selected, readToken]);
 
+  // Consume a pending "open this message" request: account -> folder -> list -> select.
+  useEffect(() => {
+    if (!jump || !active || accountsLoading) return;
+    const finish = () => {
+      setJump(null);
+      if (pendingJump && pendingJump.seq === jump.seq) pendingJump = null;
+    };
+    if (accounts.length === 0) {
+      if (!error) jumpError(dt("还没有可用的邮箱账号，请先在「设置 → 邮件」添加邮箱账号。", "No email account is available. Add one in Settings → Email first."));
+      finish();
+      return;
+    }
+    const want = jump.account || defaultAccount;
+    if (!want) {
+      jumpError(dt("待办没有记录邮箱账号，且没有设置默认邮箱账号。", "This to-do has no email account and no default account is set."));
+      finish();
+      return;
+    }
+    if (!accounts.some(row => row.name === want)) {
+      jumpError(dt("找不到邮箱账号「" + want + "」，可能已改名或删除。", "Email account “" + want + "” was not found; it may have been renamed or removed."));
+      finish();
+      return;
+    }
+    if (account !== want) changeAccount(want);
+  }, [jump, active, accountsLoading, accounts, account, defaultAccount]);
+
+  useEffect(() => {
+    if (!jump || !active || accountsLoading || foldersLoading || !account) return;
+    const want = jump.account || defaultAccount;
+    if (account !== want) return;
+    const finish = () => {
+      setJump(null);
+      if (pendingJump && pendingJump.seq === jump.seq) pendingJump = null;
+    };
+    if (folders.length === 0) {
+      if (foldersDoneRef.current !== account) return;
+      if (!error) jumpError(dt("这个邮箱账号没有可用的文件夹。", "This email account has no usable folder."));
+      finish();
+      return;
+    }
+    const acc = accounts.find(row => row.name === account);
+    const target = jump.folder && folders.some(row => row.path === jump.folder)
+      ? jump.folder
+      : acc && acc.inboxFolder && folders.some(row => row.path === acc.inboxFolder)
+        ? acc.inboxFolder
+        : folders.find(row => row.specialUse === "\\Inbox")?.path ||
+          folders.find(row => row.path === "INBOX")?.path ||
+          folders[0].path;
+    if (folder !== target) { changeFolder(target); return; }
+    if (loading) return;
+    if (viewMode !== "list") { setViewMode("list"); return; }
+    const uid = normalizeUidForAccount(jump.uid, acc);
+    if (uid === null) {
+      jumpError(dt("邮件标识无效，无法打开这封邮件。", "The message identifier is invalid; this message cannot be opened."));
+      finish();
+      return;
+    }
+    jumpNoticeRef.current = "";
+    setError("");
+    setSelected(uid);
+    setJumpSubject(jump.subject || "");
+    finish();
+  }, [jump, active, accountsLoading, foldersLoading, account, folders, folder, loading, viewMode, defaultAccount, accounts, error]);
+
   async function run(task) {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(true);
+    jumpNoticeRef.current = "";
     setError("");
     const generation = context.current;
     const valid = () => generation === context.current;
@@ -1312,18 +1388,41 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     setFolderReload(n => n + 1);
     setRefresh(n => n + 1);
   }
+  useEffect(() => { clearJumpNotice(); }, [offset, scanOffset]);
+  function clearJumpNotice() {
+    if (!jumpNoticeRef.current) return;
+    const notice = jumpNoticeRef.current;
+    jumpNoticeRef.current = "";
+    setError(old => old === notice ? "" : old);
+  }
   function reset() {
+    clearJumpNotice();
     setChecked([]);
     setOffset(0);
     setScanOffset(0);
     setSelected(null);
     setDetail(null);
     setReadError("");
+    setJumpSubject("");
     setDeckIndex(0);
     setFlipped(false);
     setSheetOpen(false);
   }
+  function jumpError(message) {
+    jumpNoticeRef.current = message;
+    setError(message);
+  }
+  function searchJumpSubject() {
+    if (!jumpSubject) return;
+    jumpNoticeRef.current = "";
+    setSelected(null);
+    reset();
+    setInput(jumpSubject);
+    setQuery(jumpSubject);
+    setRefresh(n => n + 1);
+  }
   function changeAccount(value) {
+    jumpNoticeRef.current = "";
     reset();
     setFolder("");
     setFolders([]);
@@ -1334,6 +1433,7 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     setAccount(value);
   }
   function changeFolder(value) {
+    jumpNoticeRef.current = "";
     if (folder === value) {
       if (viewMode === 'list' && selected !== null) backToList();
       return;
@@ -1347,6 +1447,8 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
     openedRow.current = button;
     setDetail(null);
     setReadError("");
+    setJumpSubject("");
+    jumpNoticeRef.current = "";
     setReading(true);
     setSelected(uid);
   }
@@ -1888,7 +1990,9 @@ function MailboxWorkbench({ active, onConfigure, onSetup, onContacts, hasDraft, 
         h(W.Skeleton, { variant: 'card' }),
         h(W.Skeleton, { variant: 'text', lines: 5 })) :
         readError && selected !== null ? h(W.Empty, { title:dt('这封邮件没有读出来','This message could not be loaded'),
-          action: h(W.Button, { icon: 'refresh', disabled: busy, onClick: () => setReadToken(n => n + 1) }, dt('重试','Retry')),
+          action: h(React.Fragment, null,
+            h(W.Button, { icon: 'refresh', disabled: busy, onClick: () => setReadToken(n => n + 1) }, dt('重试','Retry')),
+            jumpSubject ? h(W.Button, { variant: 'outline', icon: 'search', disabled: busy, onClick: searchJumpSubject }, dt('按主题搜索','Search by subject')) : null),
         }, readError) : detail ? h(MailMessage, {
           key: JSON.stringify([account, folder, selected, detail.rich?.images?.[0]?.id]),
           detail, currentRow, account, folder, selected, busy, run, who, date: formatDate, onDraft, canTrash, onTrash: requestTrash,

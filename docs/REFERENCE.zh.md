@@ -70,6 +70,23 @@ dsh plugin --profile desktop add dsh-email
 
 旧版用户先在官方插件管理中手动更新一次，之后才会获得此入口。发布到 npm 不会直接替换用户已经安装的版本。
 
+## 其他插件打开一封邮件
+
+其他插件可以在 `window` 上派发可取消的 `dsh-email:jump` 事件，让邮件工作台切到邮件标签、定位到指定账号的文件夹并打开一封邮件：
+
+```js
+window.dispatchEvent(new CustomEvent('dsh-email:jump', {
+  cancelable: true,
+  detail: { account: 'Ansel', folder: 'INBOX', uid: 2002, subject: '...', source: 'my-plugin' },
+}))
+```
+
+- `uid`（必填）：IMAP 的 uid（正整数或纯数字字符串）或 POP3 / AgentMail 的字符串 id。
+- `account`（可选）：账号名；省略时用默认账号。
+- `folder`（可选）：文件夹路径；省略时用该账号的收件箱。
+- `subject`（可选，最多 200 字）：主题提示；打开的邮件主题与它不一致时，工作台会提示可能已移动或被删除。
+- 事件被接受时 `dispatchEvent` 返回 `false`（监听器调用了 `preventDefault()`）；dsh-email 未启用或太旧时返回 `true`，调用方可自行提示。
+
 ## License
 
 [MIT](../LICENSE)
