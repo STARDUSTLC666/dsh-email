@@ -133,6 +133,7 @@ export class EmailMailboxBackend {
           api: c.transport === 'agentmail',
           incoming: c.transport ?? 'imap',
           trashSupported: !c.transport,
+          inboxFolder: c.inboxFolder,
         })),
         defaultAccount: settings.defaultAccount,
       }
@@ -257,6 +258,15 @@ export class EmailMailboxBackend {
       )
     )
       throw new Error('请从邮件列表重新选择邮件')
+    if (body.action === 'jumpRead') {
+      // A cross-plugin hint may be stale. Never change the seen flag or
+      // harvest contacts while the workbench is verifying this message.
+      const message = await pool.read(account, uid, folder, signal, { markRead: false })
+      if (message.account !== account || message.folder !== folder || message.uid !== uid) {
+        throw new Error('邮件标识不匹配 / Message identity mismatch')
+      }
+      return this.present(message, accountFingerprint)
+    }
     if (body.action === 'read') {
       const message = await pool.read(account, uid, folder, signal)
       // Learn every party of the conversation, then let the caller render names.

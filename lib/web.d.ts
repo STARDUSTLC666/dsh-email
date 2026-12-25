@@ -252,6 +252,8 @@ export declare class EmailSettingsBackend {
     /** Effective config for the stored value (row + user-set fields only). */
     private effectiveStored;
     private configurationManagedAccounts;
+    /** Keep polling independent of the editor, policy audit and global settings tree. */
+    private notificationState;
     snapshot(): Promise<{
         writable: boolean;
         configurationManagedAccounts: string[];

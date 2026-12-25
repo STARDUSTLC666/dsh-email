@@ -70,6 +70,23 @@ Requires DSH 0.2.2-rc.1 or newer. Update controls sit at the bottom of the exist
 
 Older releases need one manual update in native plugin management to acquire these controls. Publishing to npm does not replace an existing user installation.
 
+## Preview a message from another plugin
+
+When the user chooses to open a message, dispatch a cancelable `dsh-email:jump` event on `window`. The user must confirm the account, folder and identifier before the workbench opens. Previewing the body leaves the message's read status unchanged and skips learning recipients from its details. Normal mailbox lists still learn sender names.
+
+```js
+window.dispatchEvent(new CustomEvent('dsh-email:jump', {
+  cancelable: true,
+  detail: { account: 'work', folder: 'INBOX', uid: 2002, uidValidity: 42, subject: 'Project update' },
+}))
+```
+
+- Supply `uid` as a positive integer or decimal string for IMAP. For POP3 and AgentMail, use the string ID returned by the list.
+- Omitting `account` selects the default account. Omitting `folder` selects its configured inbox. The request stops if the account or folder is unavailable.
+- For IMAP, include the original positive integer `uidValidity` whenever possible. An optional `subject` hint is checked using up to 200 characters. A detected UID validity or subject mismatch prevents the body from being shown. A UID alone can refer to another message after a mailbox reset.
+- A `source` field cannot authenticate the sender. Other scripts on the same window can see event details. Omit credentials, tokens, bodies and sensitive subjects. The event returns no mail data.
+- A `false` return from `dispatchEvent` means the request was handled, including cancellation. If it returns `true`, suggest opening the mail manually. Hosts without a confirmation dialog cannot open the preview automatically.
+
 ## License
 
 [MIT](../LICENSE)

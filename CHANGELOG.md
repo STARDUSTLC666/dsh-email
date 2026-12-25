@@ -1,5 +1,15 @@
 # 更新记录
 
+## 1.4.0 (2026-12-26)
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- 新邮件通知改用独立的状态请求。轮询和切回前台时无需加载全局设置，隐藏页面暂停轮询，其他标签页保存的开关仍会生效。感谢 [@2bitbit](https://github.com/2bitbit) 在 [#81](https://github.com/STARDUSTLC666/dsh-email/issues/81) 提供采样记录。
+- 修复纯 HTML 回复和转发草稿的摘要，按界面语言显示「HTML 排版」。感谢 [@zeki520](https://github.com/zeki520) 提交 [#80](https://github.com/STARDUSTLC666/dsh-email/pull/80)。
+- 原生风格的深色模式跟随宿主配色。其他插件可通过 `dsh-email:jump` 请求预览邮件，用户确认后才打开，预览不会自动标为已读。请参阅[事件说明](docs/REFERENCE.zh.md)。感谢 [@ansellchen-boop](https://github.com/ansellchen-boop) 提交 [#82](https://github.com/STARDUSTLC666/dsh-email/pull/82) 和 [#83](https://github.com/STARDUSTLC666/dsh-email/pull/83)。
+- Notification polling and foreground refresh now read only the notification state. Hidden tabs pause polling and changes saved in other tabs take effect on refresh.
+- HTML-only draft summaries follow the UI language. The native dark theme inherits the host palette.
+- Other plugins can request a [message preview](docs/REFERENCE.en.md). The user confirms the target first. Previewing a message leaves its read status unchanged.
+
 ## 1.3.7 (2026-12-16)
 
 - 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。

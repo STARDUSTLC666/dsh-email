@@ -6133,6 +6133,19 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
                 };
             }, []);
             const [tab, setTab] = useState(workbench ? emailActiveTab : emailSettingsActiveTab);
+            const [jumpRequest, setJumpRequest] = useState(null);
+            useEffect(() => {
+                if (!workbench) return;
+                const receive = () => {
+                    if (!pendingJump) return;
+                    setJumpRequest(pendingJump);
+                    pendingJump = null;
+                    setTab("mailbox");
+                };
+                openJumpInWorkbench = receive;
+                receive();
+                return () => { if (openJumpInWorkbench === receive) openJumpInWorkbench = null; };
+            }, [workbench]);
             const openMailboxDraft = draftId => setComposeRequest({ id: ++requestId.current, draftId });
             const finishCompose = useCallback(() => setComposeRequest(null), []);
             useEffect(() => { if(workbench) emailActiveTab=tab;else emailSettingsActiveTab=tab; }, [tab]);
@@ -6513,7 +6526,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 ],
             },
                 h("div", panel("mailbox"), h(MailboxWorkbench, {
-                    active: tab === "mailbox", onConfigure: () => setTab("accounts"),
+                    active: tab === "mailbox", jumpRequest, onJumpHandled: setJumpRequest, onConfigure: () => setTab("accounts"),
                     onSetup: snapshot?.writable === false || cardsDetail?.error || snapshot?.configurationManagedAccounts?.length
                         ? undefined : () => { setTab("accounts"); setSetupRequest(n => n + 1); },
                     hasDraft: incompleteDrafts.accounts, onContacts: () => setTab("contacts"),
@@ -6638,6 +6651,60 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
         let toggleWhaleWidget = null;
         let openEmailInbox = null;
         let openEmailWorkbench = null;
+        // ---- Locate and open one message on behalf of another plugin (dsh-email:jump event) ----
+        const EMAIL_JUMP_EVENT = "dsh-email:jump";
+        let pendingJump = null;
+        // Window events are untrusted hints. Never use a caller-supplied source
+        // name for authorization or return message data through the event.
+        let openJumpInWorkbench = null;
+        function normalizeJumpTarget(detail) {
+            if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+            const { uid, account, folder, subject, uidValidity } = detail;
+            const validText = (value, limit) => typeof value === "string" && !!value.trim() &&
+                value.length <= limit && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value);
+            const uint32 = value => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+            if (!uint32(uid) && !validText(uid, 998)) return null;
+            if (account !== undefined && !validText(account, 256)) return null;
+            if (folder !== undefined && !validText(folder, 1024)) return null;
+            if (uidValidity !== undefined && !uint32(uidValidity)) return null;
+            if (subject !== undefined && typeof subject !== "string") return null;
+            const target = { uid };
+            if (account !== undefined) target.account = account;
+            if (folder !== undefined) target.folder = folder;
+            if (uidValidity !== undefined) target.uidValidity = uidValidity;
+            if (subject?.trim()) target.subject = subject.trim().slice(0, 200);
+            return target;
+        }
+        function normalizeUidForAccount(uid, acc) {
+            if (acc?.incoming === "imap") {
+                if (!/^[1-9]\d{0,9}$/.test(String(uid)) || Number(uid) > 0xffffffff) return null;
+                return Number(uid);
+            }
+            if (acc?.incoming !== "pop3" && acc?.incoming !== "agentmail") return null;
+            return typeof uid === "string" && uid.trim() && uid.length <= 998 && !/[\r\n\0]/.test(uid) ? uid : null;
+        }
+        function subjectMatchesHint(actual, hint) {
+            const norm = s => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+            const a = norm(actual), b = norm(hint);
+            return !b || a === b || (hint.length === 200 && a.startsWith(b));
+        }
+        function requestMailJump(detail) {
+            const target = normalizeJumpTarget(detail);
+            if (!target || typeof openEmailWorkbench !== "function" || typeof window.confirm !== "function") return false;
+            const prompt = [
+                dt("有插件请求在邮件工作台预览邮件，是否继续？", "A plugin wants to preview a message in the Email workbench. Continue?"),
+                dt("账号：", "Account: ") + (target.account || dt("默认账号", "Default account")),
+                dt("文件夹：", "Folder: ") + (target.folder || dt("账号收件箱", "Account inbox")),
+                "UID: " + target.uid,
+                dt("旧编号可能对应另一封邮件，请核对来源。", "Old identifiers can refer to another message. Check the request before continuing."),
+            ].join("\n");
+            if (!window.confirm(prompt)) return true; // Handled, including a user cancellation.
+            pendingJump = target;
+            emailActiveTab = "mailbox";
+            try { openEmailWorkbench(); } catch { pendingJump = null; return false; }
+            openJumpInWorkbench?.();
+            return true;
+        }
         function startWhaleWidget() {
             if (document.querySelector("#dsh-email-whale-root"))
                 return () => { };
@@ -6662,6 +6729,15 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             let generation = 0;
             let seedBaseline = true;
             let watchAbort = null;
+            const notificationState = async () => {
+                const state = await api("notificationState");
+                if (!disposed && state?.whale) {
+                    whaleUrl = (state.whale.url || "").replace(/^\/+/, "");
+                    whaleCredit = state.whale.credit || "";
+                    whaleSkin = Boolean(state.whale.skin);
+                }
+                return state;
+            };
             let patCount = 0;
             let patIndex = 0;
             let activeMood = "deliver";
@@ -6926,14 +7002,9 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     setMood("check");
                     armDismiss();
                     try {
-                        const snap = await api();
+                        const snap = await notificationState();
                         if (disposed) return;
-                        if (snap?.whale) {
-                            whaleUrl = (snap.whale.url || "").replace(/^\/+/, "");
-                            whaleCredit = snap.whale.credit || "";
-                            whaleSkin = Boolean(snap.whale.skin);
-                        }
-                        if (!snap?.accounts?.length) {
+                        if (!snap?.hasAccounts) {
                             setBubble(t("whale.checkNoAccount"));
                             moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                             return;
@@ -6996,20 +7067,14 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 }
                 if (!whaleUrl) {
                     try {
-                        const snap = await api();
-                        if (disposed) return;
-                        if (snap?.whale) {
-                            whaleUrl = (snap.whale.url || "").replace(/^\/+/, "");
-                            whaleCredit = snap.whale.credit || "";
-                            whaleSkin = Boolean(snap.whale.skin);
-                        }
+                        await notificationState();
                     } catch { /* fallback to card without image if offline */ }
                 }
                 if (disposed) return;
                 showPopup({ newCount: 0, messages: [], manual: true }, { force: true });
             };
             // 轮询策略：页面不可见时完全不打扰邮箱服务器；失败指数退避（上限 10 分钟），
-            // 成功立刻回到 30s；本地设置快照同样刷新，以便跨页面的通知开关生效。
+            // 成功立刻回到 30s；只刷新通知状态，以便跨页面的通知开关生效。
             const POLL_MS = 30000;
             const MAX_BACKOFF_MS = 600000;
             let failures = 0;
@@ -7033,18 +7098,13 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     return;
                 running = true;
                 try {
-                    // Refresh the small local snapshot even when disabled so another tab's
+                    // Refresh the live notification state even when disabled so another tab's
                     // saved preference takes effect. This does not contact the mail server.
-                    const snap = await api();
+                    const snap = await notificationState();
                     if (disposed)
                         return;
-                    setEnabled(localPreference ?? (snap?.settings?.value?.newMailPopup !== false));
-                    if (snap && snap.whale) {
-                        whaleUrl = (snap.whale.url || "").replace(/^\/+/, "");
-                        whaleCredit = snap.whale.credit || "";
-                        whaleSkin = Boolean(snap.whale.skin);
-                    }
-                    if (!enabled || !snap?.accounts?.length || document.hidden) {
+                    setEnabled(localPreference ?? (snap?.newMailPopup !== false));
+                    if (!enabled || !snap?.hasAccounts || document.hidden) {
                         failures = 0;
                         return;
                     }
@@ -7131,6 +7191,17 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 openEmailWorkbench = () => layout.selectPanel(EMAIL_WORKBENCH_ID);
                 host.effect?.(() => () => { openEmailWorkbench = null; });
             });
+            ctx.effect(() => {
+                const onJump = (event) => {
+                    if (event.target !== window || !event.cancelable || event.defaultPrevented) return;
+                    if (requestMailJump(event.detail)) event.preventDefault();
+                };
+                window.addEventListener?.(EMAIL_JUMP_EVENT, onJump);
+                return () => {
+                    window.removeEventListener?.(EMAIL_JUMP_EVENT, onJump);
+                    pendingJump = null;
+                };
+            }, "dsh-email: mail jump");
             W.register(ctx, { id: EMAIL_WORKBENCH_ID, label: () => dt("邮件", "Email"), icon: "mail", component: EmailSettingsSection, order: 54 });
 
             // 语言要在任何 t() 之前定下来：槽位的 label thunk 和鲸鱼娘都在挂载时就取文案。

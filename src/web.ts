@@ -1186,6 +1186,13 @@ function findWhaleAsset(mood: WhaleMood = 'deliver'): WhaleAsset | null {
   return asset
 }
 
+function whaleInfo() {
+  const whale = findWhaleAsset()
+  return whale === null
+    ? { url: '', skin: false, credit: '' }
+    : { url: WHALE_API_ROUTE, skin: whale.skin, credit: whale.credit }
+}
+
 /**
  * The account names a settings value carries, or `undefined` when the document
  * could not be read.
@@ -1194,7 +1201,7 @@ function findWhaleAsset(mood: WhaleMood = 'deliver'): WhaleAsset | null {
  * unparseable one means "no idea" — and a caller that confused the two would
  * treat every account as deleted and wipe their stored OAuth2 tokens.
  */
-function accountNamesOf(value: EmailSettingsValue | undefined): Set<string> | undefined {
+function accountNamesOf(value: Pick<EmailSettingsValue, 'accountsYaml'> | undefined): Set<string> | undefined {
   const text = typeof value?.accountsYaml === 'string' ? value.accountsYaml : ''
   if (text.trim() === '') return new Set()
   try {
@@ -1453,11 +1460,27 @@ export class EmailSettingsBackend {
     return accounts && typeof accounts === 'object' && !Array.isArray(accounts) ? Object.keys(accounts) : []
   }
 
+  /** Keep polling independent of the editor, policy audit and global settings tree. */
+  private notificationState() {
+    const config = this.scope.config as EmailConfig | undefined
+    if (config) {
+      // Native configuration is live. Only this plugin's accounts are resolved.
+      return { newMailPopup: config.newMailPopup !== false, hasAccounts: this.effectiveAccounts().size > 0, whale: whaleInfo() }
+    }
+    // On register-based hosts effectiveStored() needs a global descriptor to
+    // distinguish form defaults. Check presence here and let watch validate.
+    const value = this.scope.get() as EmailSettingsValue
+    const yaml = value.accountsYaml || this.rowConfig.accountsYaml
+    const hasAccounts = yaml?.trim()
+      ? Boolean(accountNamesOf({ accountsYaml: yaml })?.size)
+      : Object.keys(this.rowConfig.accounts ?? {}).length > 0 || Boolean((value.user ?? this.rowConfig.user)?.trim())
+    return { newMailPopup: (value.newMailPopup ?? this.rowConfig.newMailPopup) !== false, hasAccounts, whale: whaleInfo() }
+  }
+
   async snapshot() {
     const unresolved = this.injectedAudit ? 0 : await this.serializedSave(() => pendingAudit(this.auditFile))
     const descriptor = (this.ctx.settings.describe?.() ?? []).find((row: any) => row.ns === this.namespace)
     const value = this.scope.get() as EmailSettingsValue
-    const whale = findWhaleAsset()
     const presets = presetsSnapshot(value.serverPresets)
     // Cards describe the effective YAML; the browser only retains an opaque
     // reference to that document as its serialization/save baseline.
@@ -1485,9 +1508,7 @@ export class EmailSettingsBackend {
         ...(draft.error !== undefined ? { error: draft.error } : {}),
       },
       presets,
-      whale: whale === null
-        ? { url: '', skin: false, credit: '' }
-        : { url: WHALE_API_ROUTE, skin: whale.skin, credit: whale.credit },
+      whale: whaleInfo(),
     }
   }
 
@@ -1919,6 +1940,8 @@ export class EmailSettingsBackend {
           : (typeof body.email === 'string' ? body.email : '')
         const allowOnlineLookup = body.allowOnlineLookup !== false
         this.responseJson(res, 200, { ok: true, value: await this.autodiscover(rawTarget, allowOnlineLookup, signal) })
+      } else if (body?.action === 'notificationState') {
+        this.responseJson(res, 200, { ok: true, value: this.notificationState() })
       } else if (body?.action === 'watch') {
         if (typeof this.watchImpl !== 'function') throw new Error('email_watch 未就绪')
         const account = typeof body.account === 'string' ? body.account : ''

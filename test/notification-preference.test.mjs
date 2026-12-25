@@ -8,7 +8,7 @@ import { EmailSettingsBackend, WHALE_API_ROUTE } from '../lib/web.js'
 
 const settle = async () => { for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve)) }
 function widgetFixture(enabled = true, whale = {}) {
-  const timers = new Map(), roots = [], events = new Map()
+  const timers = new Map(), roots = [], events = new Map(), actions = []
   let serial = 0, client, pendingWatch, hold = false, watches = 0
   const element = tag => ({ tag, attributes: new Map(), children: [],
     setAttribute(name, value) { this.attributes.set(name, String(value)) },
@@ -25,6 +25,7 @@ function widgetFixture(enabled = true, whale = {}) {
     setTimeout(fn, delay) { const id = ++serial; timers.set(id, { fn, delay }); return id }, clearTimeout(id) { timers.delete(id) },
     async fetch(_url, options) {
       const action = options.body && JSON.parse(options.body).action
+      actions.push(action)
       if (action === 'watch') {
         watches++
         if (hold) await new Promise(resolve => { pendingWatch = resolve }) // Deliberately ignore abort.
@@ -35,11 +36,11 @@ function widgetFixture(enabled = true, whale = {}) {
           { subject: 'New message 2', from: [{ name: 'Alice', address: 'alice@example.test' }] },
           { subject: 'New message 3', from: [{ address: 'sender3@example.test' }] },
         ] }
-        : { settings: { value: { newMailPopup: enabled } }, accounts: ['default'], whale } }) }
+        : { newMailPopup: enabled, hasAccounts: true, whale } }) }
     },
   })
   const dispose = client.probe.startWhaleWidget()
-  return { dispose, roots, timers, events, probe: client.probe, get watches() { return watches },
+  return { dispose, roots, timers, events, actions, document, probe: client.probe, get watches() { return watches },
     setSaved(value) { enabled = value }, setWhale(value) { whale = value },
     hold() { hold = true }, release() { hold = false; pendingWatch?.() },
     async poll() { const item = [...timers.entries()].find(([, timer]) => timer.delay >= 30000); assert.ok(item); timers.delete(item[0]); item[1].fn(); await settle() } }
@@ -65,6 +66,31 @@ test('popup preference defaults on and persists without replacing credentials or
   assert.equal(runtime.getPool(), pool)
   assert.equal(created, 1)
   assert.equal((await new EmailSettingsBackend(ctx, runtime.settingsScope, refs).snapshot()).settings.value.newMailPopup, false)
+})
+
+test('polling and restoring visibility read only notification state, even when disabled (#81)', async t => {
+  const f = widgetFixture(false); t.after(f.dispose)
+  await settle()
+  await f.poll()
+  assert.deepEqual(f.actions, ['notificationState', 'notificationState'])
+  f.document.hidden = true
+  f.events.get('visibilitychange')()
+  f.setSaved(true)
+  await settle()
+  assert.equal(f.timers.size, 0)
+  assert.equal(f.actions.length, 2)
+  f.document.hidden = false
+  f.events.get('visibilitychange')()
+  await settle()
+  assert.deepEqual(f.actions.slice(2), ['notificationState', 'watch'])
+  assert.equal(f.roots[0].childElementCount, 0)
+  await f.poll()
+  assert.equal(f.roots[0].childElementCount, 1)
+  f.setSaved(false)
+  await f.poll()
+  assert.equal(f.roots[0].childElementCount, 0)
+  assert.equal(f.watches, 2)
+  assert.equal(f.actions.at(-1), 'notificationState')
 })
 
 test('disabled startup never checks mail; another tab can re-enable with a silent fresh baseline', async t => {

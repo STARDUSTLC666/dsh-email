@@ -7,7 +7,7 @@
 将 `PROFILE` 换成目标配置名，例如 `web` 或 `desktop`。
 
 ```bash
-dsh plugin --profile PROFILE add dsh-email@1.3.7
+dsh plugin --profile PROFILE add dsh-email@1.4.0
 ```
 
 ## 从源码构建与安装
