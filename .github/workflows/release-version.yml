@@ -1,0 +1,67 @@
+name: Release dsh-email 1.4.1
+on:
+  push:
+    branches: ['release/v1.4.1']
+permissions: {}
+concurrency: release-dsh-email-1.4.1
+env:
+  EXPECTED: '1b75f281a23f0a3e6a847c821290004f192e6cf6'
+  RELEASE_VERSION: '1.4.1'
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+jobs:
+  dispatch:
+    if: github.event.created && github.repository == 'STARDUSTLC666/dsh-email' && github.actor == github.repository_owner
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - name: Dispatch existing trusted workflow on the tested commit and wait for success
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="$GITHUB_REPOSITORY"
+          test "$(gh api "repos/$repo/git/ref/heads/main" --jq .object.sha)" = "$EXPECTED"
+          test "$(gh api "repos/$repo/commits/$GITHUB_SHA" --jq '.parents[0].sha')" = "$EXPECTED"
+          runs() { gh api "repos/$repo/actions/workflows/publish.yml/runs?event=workflow_dispatch&head_sha=$EXPECTED&branch=main"; }
+          last=$(runs | jq '.workflow_runs[0].id // 0')
+          gh workflow run publish.yml --repo "$repo" --ref main -f version="$RELEASE_VERSION" -f publish=true
+          for i in {1..100}; do
+            run=$(runs | jq -r --argjson last "$last" '.workflow_runs[] | select(.id > $last) | [.id, .status, .conclusion] | @tsv' | tail -1)
+            if [[ -n "$run" ]]; then
+              read -r id status result <<< "$run"
+              echo "Publish npm run $id $status $result"
+              if [[ "$status" == completed ]]; then test "$result" = success; exit 0; fi
+            fi
+            sleep 10
+          done
+          exit 1
+  release:
+    needs: dispatch
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: '1b75f281a23f0a3e6a847c821290004f192e6cf6'
+          persist-credentials: false
+      - name: Verify published bytes against local acceptance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          digest=$(curl -fsSL --retry 4 "https://registry.npmjs.org/dsh-email/-/dsh-email-1.4.1.tgz" | openssl dgst -sha512 -binary | openssl base64 -A)
+          test "sha512-$digest" = 'sha512-SxTj1kuZm3h5p2QA7CChN+sUIBDagtv84JSyloY6TJfLRa3NJ82OD93WJPVPiBhTh1PfAu7kqY+Ij9tZIsmW1Q=='
+      - name: Create tag and GitHub Release for the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { publishGitHubRelease } from './.github/scripts/github-release.mjs'
+          await publishGitHubRelease({ name: 'dsh-email', version: '1.4.1' }, process.env.GITHUB_REPOSITORY, process.env.EXPECTED)
+          NODE
