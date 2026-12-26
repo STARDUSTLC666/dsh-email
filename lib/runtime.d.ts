@@ -49,6 +49,7 @@ export interface EmailRuntime {
     };
     policyRevision(account: string): string;
     capability(account: string): AccountCapability;
+    capabilities?(): ReadonlyMap<string, AccountCapability>;
     observeCapability(account: string, identityRevision: string, direction: 'send' | 'receive', state: 'ready' | 'unavailable', reason?: string): void;
     resetCapability(account: string): void;
     networkFacts(account?: string): readonly NetworkRecord[];

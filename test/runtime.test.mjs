@@ -59,7 +59,7 @@ function fixture(t, row = account) {
         return { account: name || settings.defaultAccount, folder: folder || 'INBOX', count: uids.length, uidValidity: state.uidValidity ?? 0, uids }
       },
       async fetchByUids(name, folder, uids, ...args) {
-        args.at(-1)?.throwIfAborted()
+        args[0]?.throwIfAborted()
         state.operations.push({ method: 'fetchByUids', args: [name, folder, uids, ...args] })
         const byUid = new Map(state.rows.map(row => [row.uid, row]))
         return uids.map(uid => byUid.get(uid)).filter(Boolean)

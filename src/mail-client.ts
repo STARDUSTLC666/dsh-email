@@ -1083,12 +1083,15 @@ export class EmailPool {
   }
 
   /** Fetch the envelopes for one uid batch: the rows email_watch will report. */
-  async fetchByUids(accountName: string | undefined, folder: string, uids: number[], signal?: AbortSignal): Promise<ListedMessage[]> {
+  async fetchByUids(accountName: string | undefined, folder: string, uids: number[], signal?: AbortSignal, expectedValidity?: number): Promise<ListedMessage[]> {
     if (uids.length === 0) return []
     const name = this.resolveName(accountName)
     const cfg = this.account(name)
     const folderName = folder || cfg.inboxFolder
-    return this.withImap(name, folderName, (client) => this.fetchListed(client, uids, signal), true, signal)
+    return this.withImap(name, folderName, (client) => {
+      if (expectedValidity && expectedValidity !== this.uidValidityOf(client)) throw new MailError('UIDVALIDITY 已改变，请重新检查新邮件')
+      return this.fetchListed(client, uids, signal)
+    }, true, signal)
   }
 
   async search(accountName: string | undefined, query: string, folder: string, limit: number, offset: number, since?: Date, until?: Date, signal?: AbortSignal, options: EmailSearchOptions = {}): Promise<EmailSearchResult> {

@@ -43,6 +43,7 @@ export interface EmailRuntime {
   identity(account: string): { accountIdentity: string; identityRevision: string }
   policyRevision(account: string): string
   capability(account: string): AccountCapability
+  capabilities?(): ReadonlyMap<string, AccountCapability>
   observeCapability(account: string, identityRevision: string, direction: 'send' | 'receive', state: 'ready' | 'unavailable', reason?: string): void
   resetCapability(account: string): void
   networkFacts(account?: string): readonly NetworkRecord[]
@@ -152,18 +153,41 @@ export function createEmailRuntime(
   let poolSettings: ResolvedEmailSettings | null = null
   let poolFingerprint = ''
   let disposed = false
+  // Credential rotation can preserve a cursor, reassigning the alias cannot.
+  const watchCursors = new Map<string, { account: string; uid: number; uidValidity: number }>()
+  const watchQueues = new Map<string, Promise<EmailWatchResult>>()
+  const mailboxIdentity = (settings: ResolvedEmailSettings | null, account: string) => {
+    const cfg = settings?.accounts.get(account)
+    return cfg && JSON.stringify([cfg.transport, cfg.user, cfg.authUser, cfg.imap.host, cfg.imap.port, cfg.imap.secure])
+  }
   const getPool = (): EmailClient => {
     if (disposed) throw new Error('dsh-email 已卸载，不能继续使用邮箱连接池。')
     const effective = getEffectiveSettings()
     const fingerprint = fingerprintSettings(effective)
     if (pool === null || fingerprint !== poolFingerprint) {
-      pool?.dispose()
-      pool = createPool(effective)
-      const revisions=new Map([...effective.accounts.keys()].map(account=>[account,identity(account).identityRevision]))
-      pool.bindOutgoing?.(outgoing, (account, direction, state, reason) => {const revision=revisions.get(account);if(revision) observeCapability(account, revision, direction, state, reason)})
+      // Reuse this snapshot instead of reparsing the entire profile per account.
+      const revisions = new Map([...effective.accounts.keys()].map(account =>
+        [account, identityFor(account, effective).identityRevision]))
+      const next = createPool(effective)
+      try {
+        next.bindOutgoing?.(outgoing, (account, direction, state, reason) => {
+          const revision = revisions.get(account)
+          if (revision && pool === next) observeCapability(account, revision, direction, state, reason)
+        })
+        next.startIdleSweep()
+      } catch (error) {
+        next.dispose()
+        throw error
+      }
+      for (const [key, { account }] of watchCursors) {
+        if (mailboxIdentity(poolSettings, account) !== mailboxIdentity(effective, account)) watchCursors.delete(key)
+      }
+      watchQueues.clear()
+      const previous = pool
+      pool = next
       poolSettings = effective
-      pool.startIdleSweep()
       poolFingerprint = fingerprint
+      previous?.dispose()
     }
     // Rules change without disrupting an IMAP connection or watch cursor. The
     // pool reads this shared settings object at its SMTP submission boundary.
@@ -179,28 +203,36 @@ export function createEmailRuntime(
   const store = options.store ?? new DraftStore()
   const observed = new Map<string, AccountCapability>()
   const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
-  const identity = (account: string) => {
-    const cfg = getEffectiveSettings().accounts.get(account)
+  const identityFor = (account: string, settings: ResolvedEmailSettings) => {
+    const cfg = settings.accounts.get(account)
     if (!cfg) throw new Error('Unknown email account')
     const principal = { account, transport: cfg.transport ?? 'imap', user: cfg.user, authUser: cfg.authUser, authKind: cfg.authKind,
       imap: cfg.imap, smtp: cfg.smtp, sendTransport: cfg.sendTransport ?? 'smtp', graphLoginUser: cfg.graphLoginUser?.trim().toLowerCase() || undefined, apiBase: cfg.apiBase, clientId: cfg.clientId, oauthProvider: cfg.oauthProvider }
     return { accountIdentity: digest(principal), identityRevision: digest({ principal, password: cfg.password, authPassword: cfg.authPassword, clientSecret: cfg.clientSecret, network: cfg.network }) }
   }
+  const identity = (account: string) => identityFor(account, getEffectiveSettings())
   const policyRevision = (account: string, settings = getEffectiveSettings()) => digest({ account, config: settings.accounts.get(account)?.agentSendPolicy,
     mailMode: settings.accounts.get(account)?.mailMode, policy: settings.recipientPolicies?.get(account), sendApproval: settings.sendApproval,
     allowTrustedReply: settings.allowTrustedReply, roots: settings.allowedDirectories, max: settings.maxAttachmentBytes,
     self: [...settings.accounts].map(([name,cfg]) => [name,cfg.user]) })
-  const capability = (account: string): AccountCapability => {
-    const current = identity(account), cfg = getEffectiveSettings().accounts.get(account)!, previous = observed.get(account)
+  const capabilityFor = (account: string, settings: ResolvedEmailSettings): AccountCapability => {
+    const current = identityFor(account, settings), cfg = settings.accounts.get(account)!, previous = observed.get(account)
     const value: AccountCapability = previous?.identityRevision === current.identityRevision ? previous : {
       identityRevision: current.identityRevision, receive: {state:'unknown'},
       send: { state: cfg.mailMode === 'receive-only' || !cfg.smtp.host && cfg.transport !== 'agentmail' ? 'receive-only' : 'unknown', source:'config' },
       bcc: cfg.transport === 'agentmail' ? 'unknown' : 'supported' }
     return { ...value, receive:{...value.receive}, send:{...value.send} }
   }
+  const capability = (account: string) => capabilityFor(account, getEffectiveSettings())
+  const capabilities = () => {
+    const settings = getEffectiveSettings()
+    return new Map([...settings.accounts.keys()].map(name => [name, capabilityFor(name, settings)]))
+  }
   const observeCapability: EmailRuntime['observeCapability'] = (account, revision, direction, state, reason) => {
-    if (revision !== identity(account).identityRevision) return
-    const value = capability(account), checkedAt = new Date().toISOString()
+    const settings = getEffectiveSettings()
+    if (!settings.accounts.has(account)) return
+    const value = capabilityFor(account, settings), checkedAt = new Date().toISOString()
+    if (revision !== value.identityRevision) return
     if (direction === 'send') value.send = {state, source:'observed', checkedAt, ...(reason ? {reason} : {})}
     else value.receive = {state, checkedAt, ...(reason ? {reason} : {})}
     observed.set(account,value)
@@ -248,47 +280,75 @@ export function createEmailRuntime(
 
   // Tool and browser watches share the implementation but never consume each
   // other's cursor. The first call per scope/account/folder seeds a baseline.
-  const watchCursors = new Map<string, { uid: number; uidValidity: number }>()
   const watch = async (account: string, folder: string, limit: number, scope: string, signal?: AbortSignal): Promise<EmailWatchResult> => {
+    signal?.throwIfAborted()
     const capped = clampInt(limit, 20, 1, 100)
-    const pool = getPool()
-    // 先只 SEARCH UNSEEN 拿 uid 列表与 totalUnread，再只为本轮要报告的最旧
-    // limit 封取信封：网页弹窗每 30 秒轮询一次，不能因为未读多就整批 FETCH。
-    const apiWatch = await pool.watchApi?.(account, folder, capped, scope, signal)
+    const client = getPool()
+    const checkCurrent = (delivering = false) => {
+      signal?.throwIfAborted()
+      // Settings can change without another caller having used getPool yet.
+      // Revalidate before disclosing new messages, not on empty polls.
+      if (disposed || client !== pool || (delivering && getPool() !== client)) throw new Error('邮箱配置已改变或关闭，请重试 / Mailbox changed or closed')
+    }
+    const apiWatch = await client.watchApi?.(account, folder, capped, scope, signal)
+    checkCurrent(!!apiWatch?.newCount)
     if (apiWatch) return apiWatch
-    const index = await pool.unseenUids(account, folder, signal)
-    const key = scope + '\u0000' + index.account + '\u0000' + index.folder
-    const stored = watchCursors.get(key)
-    const uidValidity = typeof index.uidValidity === 'number' ? index.uidValidity : 0
-    // A UIDVALIDITY change renumbers every message in the mailbox: keeping the
-    // old cursor would either report the whole folder as new or miss everything
-    // that renumbered below it. Re-seed the baseline instead and say so.
-    const reset = stored !== undefined && stored.uidValidity !== 0 && uidValidity !== 0 && stored.uidValidity !== uidValidity
-    const isFirst = stored === undefined || reset
-    const cursor = stored === undefined || reset ? 0 : stored.uid
-    const fresh = isFirst ? [] : index.uids.filter(uid => uid > cursor)
-    // 后续每次只返回 fresh 中最旧的 limit 条，游标也只推进到这批的最大 uid：
-    // 窗口里更旧的新邮件留给下一轮，不能因为本次只返回 limit 条就被永久跳过。
-    const batch = fresh.slice(Math.max(0, fresh.length - capped))
-    const messages = batch.length > 0 ? await pool.fetchByUids(account, folder, batch, signal) : []
-    if (isFirst) {
-      // 首次调用（或 UIDVALIDITY 重建）只落基线：游标取窗口最新一封，旧邮件不算新邮件。
-      watchCursors.set(key, {
-        uid: index.uids.length > 0 ? index.uids[0] : 0,
-        uidValidity,
-      })
-    } else if (batch.length > 0) {
-      watchCursors.set(key, { uid: Math.max(...batch), uidValidity })
+
+    const settings = poolSettings!
+    const name = account?.trim() || settings.defaultAccount
+    const path = folder || settings.accounts.get(name)?.inboxFolder || 'INBOX'
+    const key = JSON.stringify([scope, name, path.toUpperCase() === 'INBOX' ? 'INBOX' : path])
+    // Serialize the whole SEARCH → FETCH → commit. Individual IMAP commands
+    // are already serialized, but can interleave between tabs.
+    const poll = async (): Promise<EmailWatchResult> => {
+      checkCurrent()
+      const index = await client.unseenUids(account, folder, signal)
+      checkCurrent()
+      const stored = watchCursors.get(key)
+      const uidValidity = index.uidValidity || 0
+      const reset = !!stored?.uidValidity && !!uidValidity && stored.uidValidity !== uidValidity
+      const isFirst = !stored || reset
+      let batch: number[] = []
+      if (!isFirst) {
+        // The index is newest first. Find the oldest fresh UID without
+        // allocating another full unread list, then take at most 'capped'.
+        let lo = 0, hi = index.uids.length
+        while (lo < hi) {
+          const mid = Math.floor((lo + hi) / 2)
+          if (index.uids[mid] > stored.uid) lo = mid + 1
+          else hi = mid
+        }
+        batch = index.uids.slice(Math.max(0, lo - capped), lo)
+      }
+      const messages = batch.length
+        ? await client.fetchByUids(account, folder, batch, signal, uidValidity)
+        : []
+      checkCurrent(messages.length > 0)
+      if (isFirst || batch.length) {
+        watchCursors.set(key, { account: name, uid: isFirst ? (index.uids[0] ?? 0) : batch[0], uidValidity })
+      }
+      return {
+        account: index.account, folder: index.folder, firstRun: !stored,
+        ...(reset ? { reset: true } : {}),
+        newCount: messages.length, messages, totalUnread: index.count,
+      }
     }
-    return {
-      account: index.account,
-      folder: index.folder,
-      firstRun: stored === undefined,
-      ...(reset ? { reset: true } : {}),
-      newCount: messages.length,
-      messages,
-      totalUnread: index.count,
-    }
+    const previous = watchQueues.get(key)
+    const task = previous ? previous.then(poll, poll) : poll()
+    watchQueues.set(key, task)
+    const cleanup = () => { if (watchQueues.get(key) === task) watchQueues.delete(key) }
+    void task.then(cleanup, cleanup)
+    if (!signal) return task
+    // Reject a cancelled caller immediately while preserving FIFO order.
+    return new Promise((resolve, reject) => {
+      const abort = () => reject(signal.reason)
+      signal.addEventListener('abort', abort, { once: true })
+      task.then(
+        result => { signal.removeEventListener('abort', abort); resolve(result) },
+        error => { signal.removeEventListener('abort', abort); reject(error) },
+      )
+      if (signal.aborted) abort()
+    })
   }
   const dispose = (): void => {
     if (disposed) return
@@ -296,7 +356,10 @@ export function createEmailRuntime(
     pool?.dispose()
     pool = null
     poolFingerprint = ''
+    poolSettings = null
     watchCursors.clear()
+    watchQueues.clear()
+    observed.clear()
   }
 
   // Missing credentials never prevent plugin registration. Account tools and
@@ -307,5 +370,5 @@ export function createEmailRuntime(
     ctx.logger?.warn?.('[dsh-email] ' + messageOf(error, '未配置邮箱账号'))
   }
   ctx.effect(() => dispose)
-  return { store, outgoing, broker, identity, policyRevision, capability, observeCapability, resetCapability:account => { observed.delete(account) }, networkFacts:recentNetworkRecords, settingsScope, getSettingsValue, getEffectiveSettings, getMailboxSettings, getPool, watch, dispose }
+  return { store, outgoing, broker, identity, policyRevision, capability, capabilities, observeCapability, resetCapability:account => { observed.delete(account) }, networkFacts:recentNetworkRecords, settingsScope, getSettingsValue, getEffectiveSettings, getMailboxSettings, getPool, watch, dispose }
 }

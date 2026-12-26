@@ -18,6 +18,8 @@ export declare class EmailDraftBackend {
     private scheduleWork?;
     private scheduleGeneration;
     private scheduleActive;
+    private startupCutoff?;
+    private readonly missedAtStartup;
     private scheduleError;
     private readonly scheduleGrants;
     private readonly webBroker;
@@ -45,7 +47,9 @@ export declare class EmailDraftBackend {
     executeSchedule(args: object, exec: any): Promise<unknown>;
     private sendPlan;
     runScheduled(signal?: AbortSignal): Promise<void>;
+    private returnDueToDraft;
     private armSchedule;
+    private schedulerPass;
     startScheduler(): Promise<void>;
     stopScheduler(): Promise<void>;
     private writeUpload;

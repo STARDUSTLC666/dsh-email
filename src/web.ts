@@ -52,8 +52,8 @@ import {
   type AutodiscoverResult,
 } from './autodiscover.js'
 import type { ResolvedEmailConfig } from './config.js'
-import type { AgentSendPolicy, EmailWatchResult } from './types.js'
-import type { NetworkPreference } from './network.js'
+import type { AccountCapability, AgentSendPolicy, EmailWatchResult } from './types.js'
+import type { NetworkPreference, NetworkRecord } from './network.js'
 import { parseAgentSendPolicy, parseRecipientPolicies } from './recipient-policy.js'
 
 /** Same-origin route the browser settings section talks to. */
@@ -126,6 +126,8 @@ export function parseWhaleMood(rawUrl?: unknown): WhaleMood {
  * boundary — the card only needs to know if the field is filled.
  */
 export interface AccountCardData {
+  capability?: AccountCapability
+  networkStatus?: NetworkRecord
   graphLoginUser?: string
   network?: NetworkPreference
   agentSendPolicy?: AgentSendPolicy
@@ -1427,8 +1429,8 @@ export class EmailSettingsBackend {
 
 
   /** Wired by apply(): the email_watch core; 'web' keeps its own cursor scope. */
-  runtime?: Pick<EmailRuntime, 'capability' | 'resetCapability' | 'networkFacts'>
-  watchImpl?: (account: string, folder: string, limit: number, scope: string) => Promise<EmailWatchResult>
+  runtime?: Pick<EmailRuntime, 'capabilities' | 'capability' | 'resetCapability' | 'networkFacts'>
+  watchImpl?: (account: string, folder: string, limit: number, scope: string, signal?: AbortSignal) => Promise<EmailWatchResult>
 
   /** Test/embedder seam for deterministic autodiscover fixtures; never settable by HTTP callers. */
   autodiscoverDeps?: AutodiscoverDependencies
@@ -1443,19 +1445,18 @@ export class EmailSettingsBackend {
   }
 
   /** Effective config for the stored value (row + user-set fields only). */
-  private effectiveStored(): EmailConfig {
+  private effectiveStored(snapshot?: { value: EmailSettingsValue; user?: Partial<EmailSettingsValue> }): EmailConfig {
     if (this.scope.config) return { ...this.currentConfig }
-    const stored = this.scope.get() as EmailSettingsValue
-    const merged = { ...this.rowConfig, ...toEmailConfig(stored, this.userSection()) }
+    const stored = snapshot ? snapshot.value : this.scope.get() as EmailSettingsValue
+    const merged = { ...this.rowConfig, ...toEmailConfig(stored, snapshot ? snapshot.user : this.userSection()) }
     // toEmailConfig drops serverPresets — it must never enter the fingerprint —
     // but resolution needs it as a provider lookup source. The scope value
     // already resolves row-vs-user precedence for it, so it is re-added as-is.
     return { ...merged, ...(typeof stored?.serverPresets === 'string' ? { serverPresets: stored.serverPresets } : {}) }
   }
 
-  private configurationManagedAccounts(): string[] {
-    const config = this.effectiveStored()
-    if (config.accountsYaml?.trim() || (this.scope.get() as EmailSettingsValue | undefined)?.accountsYaml?.trim()) return []
+  private configurationManagedAccounts(config = this.effectiveStored(), value?: EmailSettingsValue): string[] {
+    if (config.accountsYaml?.trim() || (value ?? this.scope.get() as EmailSettingsValue | undefined)?.accountsYaml?.trim()) return []
     const accounts = config.accounts
     return accounts && typeof accounts === 'object' && !Array.isArray(accounts) ? Object.keys(accounts) : []
   }
@@ -1484,9 +1485,16 @@ export class EmailSettingsBackend {
     const presets = presetsSnapshot(value.serverPresets)
     // Cards describe the effective YAML; the browser only retains an opaque
     // reference to that document as its serialization/save baseline.
-    const effective = this.effectiveStored()
+    const effective = this.effectiveStored({ value, user: descriptor?.user })
     const draft = readAccountsDraft(this.scope.config ? value.accountsYaml : effective.accountsYaml ?? '', presets.custom, effective.defaultAccount, tokenLookup(), effective)
-    const configurationManagedAccounts = this.configurationManagedAccounts()
+    const configurationManagedAccounts = this.configurationManagedAccounts(effective, value)
+    // A live snapshot is shared only for this response. Never cache account
+    // capabilities across revisions or resolve the entire profile per card.
+    const runtime = this.runtime
+    let capabilities: ReadonlyMap<string, AccountCapability> | undefined
+    if (draft.list.length && runtime?.capabilities) {
+      try { capabilities = runtime.capabilities() } catch { /* Incomplete settings remain editable. */ }
+    }
     return {
       settings: {
         // Native hosts may project a map into YAML for the old card editor.
@@ -1498,12 +1506,15 @@ export class EmailSettingsBackend {
       ...(unresolved ? { policyAudit: { pending: unresolved, observedRevision: Number.isSafeInteger(descriptor?.revision) && descriptor.revision >= 0 ? descriptor.revision : null } } : {}),
       writable: this.ctx.settings.writable !== false,
       configurationManagedAccounts,
-      accounts: [...(this.effectiveAccounts().keys())],
+      accounts: [...this.effectiveAccounts(effective).keys()],
       accountsDetail: {
         ...(draft.defaultAccount !== undefined ? { defaultAccount: draft.defaultAccount } : {}),
-        list: draft.list.map(card => {
-          try { return { ...card, ...(this.runtime ? { capability: this.runtime.capability(card.name), networkStatus: this.runtime.networkFacts(card.name).at(-1) } : {}) } }
-          catch { return card }
+        list: draft.list.map<AccountCardData>(card => {
+          if (!runtime) return card
+          try {
+            const capability = runtime.capabilities ? capabilities?.get(card.name) : runtime.capability(card.name)
+            return capability ? { ...card, capability, networkStatus: runtime.networkFacts(card.name).at(-1) } : card
+          } catch { return card }
         }),
         ...(draft.error !== undefined ? { error: draft.error } : {}),
       },
@@ -1512,9 +1523,9 @@ export class EmailSettingsBackend {
     }
   }
 
-  private effectiveAccounts(): Map<string, unknown> {
+  private effectiveAccounts(config?: EmailConfig): Map<string, unknown> {
     try {
-      return resolveEmailSettings(this.effectiveStored()).accounts
+      return resolveEmailSettings(config ?? this.effectiveStored()).accounts
     } catch {
       return new Map()
     }
@@ -1947,7 +1958,7 @@ export class EmailSettingsBackend {
         const account = typeof body.account === 'string' ? body.account : ''
         const folder = typeof body.folder === 'string' ? body.folder : ''
         const limit = Number.isSafeInteger(body.limit) ? (body.limit as number) : 5
-        this.responseJson(res, 200, { ok: true, value: await this.watchImpl(account, folder, limit, 'web') })
+        this.responseJson(res, 200, { ok: true, value: await this.watchImpl(account, folder, limit, 'web', signal) })
       } else if (body?.action === 'parseAccounts') {
         // Pure and always 200: the editor calls this on every keystroke, so a
         // half-typed document is the normal case, not an HTTP failure.

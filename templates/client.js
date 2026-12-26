@@ -103,8 +103,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const body = await res.json();
             if (!res.ok || !body.ok) {
                 const error = new Error((body && body.error && body.error.message) || ("request failed " + res.status));
-                // Callers branch on these: a revision conflict is retryable after a rebase,
-                // anything else is not, and the message alone cannot tell them apart.
+                // Keep the machine-readable reason so stale snapshots never retry as ordinary failures.
                 error.code = body && body.error ? body.error.code : undefined;
                 error.status = res.status;
                 error.message = emailError(error);
@@ -285,6 +284,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "status.saving": "保存中…",
                 "status.draft": "还有未保存的内容，请补全下方标记的字段。",
                 "status.saveFailed": "保存失败：{message}（点击重试）",
+                "status.conflict": "设置已变更，自动保存已暂停。当前输入仍保留在页面上，请先记下要保留的修改。", "status.reload": "放弃修改并重新加载", "status.confirmReload": "放弃未保存的邮箱设置并加载最新版本？",
                 // 账号卡片
                 "card.add": "+ 添加账号",
                 "card.empty": "还没有账号。点「+ 添加账号」新增一个。",
@@ -491,6 +491,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "status.saving": "Saving…",
                 "status.draft": "Some edits are not saved yet. Complete the highlighted fields below.",
                 "status.saveFailed": "Save failed: {message} (click to retry)",
+                "status.conflict": "Settings changed. Autosave is paused and your edits are still here. Note any changes you want to keep.", "status.reload": "Discard edits and reload", "status.confirmReload": "Discard unsaved email settings and load the latest version?",
                 // 账号卡片
                 "card.add": "+ Add account",
                 "card.empty": "No accounts yet. Click “+ Add account” to create one.",
@@ -657,6 +658,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Cancelar", "common.retry": "Reintentar", "common.delete": "Eliminar", "common.edit": "Editar", "common.collapse": "Contraer", "common.loading": "Cargando…",
                 "nav.title": "Correo (dsh-email)", "section.title": "Correo", "section.intro": "Añade un buzón para que tu asistente pueda leer, buscar y responder correos. Elige un proveedor e introduce tu dirección y contraseña de aplicación. Los cambios se guardan automáticamente.",
                 "global.sendApproval": "Confirmar envíos iniciados por el modelo", "global.downloadDirLabel": "Directorio de descargas de adjuntos", "status.saved": "Guardado", "status.saving": "Guardando…", "status.draft": "Hay cambios sin guardar.", "status.saveFailed": "No se pudo guardar: {message}",
+                "status.conflict": "La configuración ha cambiado. El guardado automático está en pausa. Anota los cambios que quieras conservar.", "status.reload": "Descartar cambios y recargar", "status.confirmReload": "¿Descartar los ajustes de correo sin guardar y cargar la última versión?",
                 "card.add": "+ Añadir cuenta", "card.empty": "Todavía no hay cuentas.", "card.defaultBadge": "Predeterminada", "card.defaultAccount": "Cuenta predeterminada", "card.setDefault": "Establecer como predeterminada", "card.incomplete": "Incompleta", "card.notLoggedIn": "No has iniciado sesión", "card.loggedInAs": "Sesión iniciada como {user}", "card.testConnect": "Probar conexión", "card.testing": "Probando…", "card.testOk": "Conectado ({ms} ms) · {host}:{port}", "card.testFailed": "Error de conexión: {message}", "card.providerLabel": "Proveedor", "card.addressLabel": "Dirección de correo", "card.passwordLabel": "Código de autorización / contraseña de aplicación", "card.passwordPlaceholder": "Déjalo vacío para conservarlo",
                 "oauth.signIn.outlook": "Iniciar sesión con Microsoft", "oauth.signIn.generic": "Iniciar sesión en {provider}", "oauth.requestingCode": "Solicitando código…", "oauth.signingIn": "Iniciando sesión…", "oauth.reLogin": "Iniciar sesión de nuevo", "oauth.pendingHint": "Abre la dirección en el navegador e introduce el código:", "oauth.loggedInAs": "Sesión iniciada: {user}", "oauth.loginOk": "Sesión iniciada.", "oauth.loginFailed": "Error al iniciar sesión",
                 "preset.sectionTitle": "Preajustes de servidor", "preset.add": "+ Añadir preajuste", "preset.empty": "Todavía no hay preajustes personalizados.", "preset.nameLabel": "Nombre del preajuste", "preset.imapHostLabel": "Servidor IMAP", "preset.imapPortLabel": "Puerto IMAP", "preset.smtpHostLabel": "Servidor SMTP", "preset.smtpPortLabel": "Puerto SMTP", "preset.imapSsl": "SSL de IMAP", "preset.smtpSsl": "SSL de SMTP", "preset.yamlParseFailed": "No se pudo analizar serverPresets: {error}",
@@ -674,6 +676,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Annuler", "common.retry": "Réessayer", "common.delete": "Supprimer", "common.edit": "Modifier", "common.collapse": "Réduire", "common.loading": "Chargement…",
                 "nav.title": "E-mail (dsh-email)", "section.title": "E-mail", "section.intro": "Ajoutez une boîte aux lettres pour que votre assistant puisse lire, rechercher et répondre aux messages. Choisissez un fournisseur et saisissez votre adresse ainsi que votre mot de passe d’application. Les changements sont enregistrés automatiquement.",
                 "global.sendApproval": "Confirmer les envois lancés par le modèle", "global.downloadDirLabel": "Dossier de téléchargement des pièces jointes", "status.saved": "Enregistré", "status.saving": "Enregistrement…", "status.draft": "Certains changements ne sont pas enregistrés.", "status.saveFailed": "Échec de l’enregistrement : {message}",
+                "status.conflict": "Les paramètres ont changé. La sauvegarde automatique est en pause. Notez les modifications à conserver.", "status.reload": "Ignorer les modifications et recharger", "status.confirmReload": "Abandonner les modifications non enregistrées et charger les derniers paramètres de messagerie ?",
                 "card.add": "+ Ajouter un compte", "card.empty": "Aucun compte pour le moment.", "card.defaultBadge": "Par défaut", "card.defaultAccount": "Compte par défaut", "card.setDefault": "Définir par défaut", "card.incomplete": "Incomplet", "card.notLoggedIn": "Non connecté", "card.loggedInAs": "Connecté en tant que {user}", "card.testConnect": "Tester la connexion", "card.testing": "Test en cours…", "card.testOk": "Connecté ({ms} ms) · {host}:{port}", "card.testFailed": "Échec de la connexion : {message}", "card.providerLabel": "Fournisseur", "card.addressLabel": "Adresse e-mail", "card.passwordLabel": "Code d’autorisation / mot de passe d’application", "card.passwordPlaceholder": "Laisser vide pour conserver",
                 "oauth.signIn.outlook": "Se connecter avec Microsoft", "oauth.signIn.generic": "Se connecter à {provider}", "oauth.requestingCode": "Demande de code…", "oauth.signingIn": "Connexion…", "oauth.reLogin": "Se reconnecter", "oauth.pendingHint": "Ouvrez l’adresse dans votre navigateur et saisissez le code :", "oauth.loggedInAs": "Connecté : {user}", "oauth.loginOk": "Connecté.", "oauth.loginFailed": "Échec de la connexion",
                 "preset.sectionTitle": "Préréglages serveur", "preset.add": "+ Ajouter un préréglage", "preset.empty": "Aucun préréglage personnalisé.", "preset.nameLabel": "Nom du préréglage", "preset.imapHostLabel": "Serveur IMAP", "preset.imapPortLabel": "Port IMAP", "preset.smtpHostLabel": "Serveur SMTP", "preset.smtpPortLabel": "Port SMTP", "preset.imapSsl": "SSL IMAP", "preset.smtpSsl": "SSL SMTP", "preset.yamlParseFailed": "Échec de l’analyse de serverPresets : {error}",
@@ -691,6 +694,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Abbrechen", "common.retry": "Erneut versuchen", "common.delete": "Löschen", "common.edit": "Bearbeiten", "common.collapse": "Einklappen", "common.loading": "Wird geladen…",
                 "nav.title": "E-Mail (dsh-email)", "section.title": "E-Mail", "section.intro": "Füge ein Postfach hinzu, damit dein Assistent E-Mails lesen, suchen und beantworten kann. Wähle einen Anbieter und gib deine E-Mail-Adresse sowie das App-Passwort ein. Änderungen werden automatisch gespeichert.",
                 "global.sendApproval": "Vom Modell gestartete Sendungen bestätigen", "global.downloadDirLabel": "Downloadordner für Anhänge", "status.saved": "Gespeichert", "status.saving": "Wird gespeichert…", "status.draft": "Einige Änderungen sind noch nicht gespeichert.", "status.saveFailed": "Speichern fehlgeschlagen: {message}",
+                "status.conflict": "Die Einstellungen wurden geändert. Automatisches Speichern ist pausiert. Notieren Sie die Änderungen, die Sie behalten möchten.", "status.reload": "Änderungen verwerfen und neu laden", "status.confirmReload": "Ungespeicherte Einstellungen verwerfen und die aktuellen E-Mail-Einstellungen laden?",
                 "card.add": "+ Konto hinzufügen", "card.empty": "Noch keine Konten vorhanden.", "card.defaultBadge": "Standard", "card.defaultAccount": "Standardkonto", "card.setDefault": "Als Standard festlegen", "card.incomplete": "Unvollständig", "card.notLoggedIn": "Nicht angemeldet", "card.loggedInAs": "Angemeldet als {user}", "card.testConnect": "Verbindung testen", "card.testing": "Wird getestet…", "card.testOk": "Verbunden ({ms} ms) · {host}:{port}", "card.testFailed": "Verbindung fehlgeschlagen: {message}", "card.providerLabel": "Anbieter", "card.addressLabel": "E-Mail-Adresse", "card.passwordLabel": "Autorisierungscode / App-Passwort", "card.passwordPlaceholder": "Leer lassen, um es zu behalten",
                 "oauth.signIn.outlook": "Mit Microsoft anmelden", "oauth.signIn.generic": "Bei {provider} anmelden", "oauth.requestingCode": "Code wird angefordert…", "oauth.signingIn": "Anmeldung…", "oauth.reLogin": "Erneut anmelden", "oauth.pendingHint": "Öffne die Adresse im Browser und gib den Code ein:", "oauth.loggedInAs": "Angemeldet: {user}", "oauth.loginOk": "Angemeldet.", "oauth.loginFailed": "Anmeldung fehlgeschlagen",
                 "preset.sectionTitle": "Servervoreinstellungen", "preset.add": "+ Voreinstellung hinzufügen", "preset.empty": "Noch keine benutzerdefinierten Servervoreinstellungen.", "preset.nameLabel": "Name der Voreinstellung", "preset.imapHostLabel": "IMAP-Server", "preset.imapPortLabel": "IMAP-Port", "preset.smtpHostLabel": "SMTP-Server", "preset.smtpPortLabel": "SMTP-Port", "preset.imapSsl": "IMAP-SSL", "preset.smtpSsl": "SMTP-SSL", "preset.yamlParseFailed": "serverPresets konnte nicht gelesen werden: {error}",
@@ -708,6 +712,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "キャンセル", "common.retry": "再試行", "common.delete": "削除", "common.edit": "編集", "common.collapse": "折りたたむ", "common.loading": "読み込み中…",
                 "nav.title": "メール (dsh-email)", "section.title": "メール", "section.intro": "メールボックスを追加すると、アシスタントがメールの読み取り、検索、返信を行えます。プロバイダーを選び、メールアドレスとアプリパスワードを入力してください。変更は自動保存されます。",
                 "global.sendApproval": "モデルによる送信を確認する", "global.downloadDirLabel": "添付ファイルのダウンロード先", "status.saved": "保存済み", "status.saving": "保存中…", "status.draft": "未保存の変更があります。", "status.saveFailed": "保存に失敗しました: {message}",
+                "status.conflict": "設定が変更されたため自動保存を一時停止しました。残したい変更内容を控えてください。", "status.reload": "変更を破棄して再読み込み", "status.confirmReload": "未保存のメール設定を破棄して最新の設定を読み込みますか？",
                 "card.add": "+ アカウントを追加", "card.empty": "アカウントはまだありません。", "card.defaultBadge": "既定", "card.defaultAccount": "既定のアカウント", "card.setDefault": "既定に設定", "card.incomplete": "未完了", "card.notLoggedIn": "未ログイン", "card.loggedInAs": "{user} としてログイン中", "card.testConnect": "接続をテスト", "card.testing": "テスト中…", "card.testOk": "接続済み ({ms} ms) · {host}:{port}", "card.testFailed": "接続に失敗しました: {message}", "card.providerLabel": "プロバイダー", "card.addressLabel": "メールアドレス", "card.passwordLabel": "認証コード / アプリパスワード", "card.passwordPlaceholder": "保持する場合は空欄",
                 "oauth.signIn.outlook": "Microsoft でログイン", "oauth.signIn.generic": "{provider} にログイン", "oauth.requestingCode": "コードを取得中…", "oauth.signingIn": "ログイン中…", "oauth.reLogin": "再ログイン", "oauth.pendingHint": "ブラウザーでアドレスを開き、コードを入力してください:", "oauth.loggedInAs": "ログイン済み: {user}", "oauth.loginOk": "ログインしました。", "oauth.loginFailed": "ログインに失敗しました",
                 "preset.sectionTitle": "サーバープリセット", "preset.add": "+ プリセットを追加", "preset.empty": "カスタムプリセットはまだありません。", "preset.nameLabel": "プリセット名", "preset.imapHostLabel": "IMAP ホスト", "preset.imapPortLabel": "IMAP ポート", "preset.smtpHostLabel": "SMTP ホスト", "preset.smtpPortLabel": "SMTP ポート", "preset.imapSsl": "IMAP SSL", "preset.smtpSsl": "SMTP SSL", "preset.yamlParseFailed": "serverPresets の解析に失敗しました: {error}",
@@ -725,6 +730,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Cancelar", "common.retry": "Tentar novamente", "common.delete": "Excluir", "common.edit": "Editar", "common.collapse": "Recolher", "common.loading": "Carregando…",
                 "nav.title": "E-mail (dsh-email)", "section.title": "E-mail", "section.intro": "Adicione uma caixa de correio para que o assistente possa ler, pesquisar e responder mensagens. Escolha um provedor e informe seu endereço e senha de aplicativo. As alterações são salvas automaticamente.",
                 "global.sendApproval": "Confirmar envios iniciados pelo modelo", "global.downloadDirLabel": "Pasta de download de anexos", "status.saved": "Salvo", "status.saving": "Salvando…", "status.draft": "Há alterações não salvas.", "status.saveFailed": "Falha ao salvar: {message}",
+                "status.conflict": "As configurações mudaram. O salvamento automático foi pausado. Anote as alterações que deseja manter.", "status.reload": "Descartar alterações e recarregar", "status.confirmReload": "Descartar alterações não salvas e carregar as configurações de e-mail mais recentes?",
                 "card.add": "+ Adicionar conta", "card.empty": "Ainda não há contas.", "card.defaultBadge": "Padrão", "card.defaultAccount": "Conta padrão", "card.setDefault": "Definir como padrão", "card.incomplete": "Incompleta", "card.notLoggedIn": "Não conectado", "card.loggedInAs": "Conectado como {user}", "card.testConnect": "Testar conexão", "card.testing": "Testando…", "card.testOk": "Conectado ({ms} ms) · {host}:{port}", "card.testFailed": "Falha na conexão: {message}", "card.providerLabel": "Provedor", "card.addressLabel": "Endereço de e-mail", "card.passwordLabel": "Código de autorização / senha de aplicativo", "card.passwordPlaceholder": "Deixe vazio para manter",
                 "oauth.signIn.outlook": "Entrar com a Microsoft", "oauth.signIn.generic": "Entrar em {provider}", "oauth.requestingCode": "Solicitando código…", "oauth.signingIn": "Entrando…", "oauth.reLogin": "Entrar novamente", "oauth.pendingHint": "Abra o endereço no navegador e informe o código:", "oauth.loggedInAs": "Conectado: {user}", "oauth.loginOk": "Conectado.", "oauth.loginFailed": "Falha ao entrar",
                 "preset.sectionTitle": "Predefinições de servidor", "preset.add": "+ Adicionar predefinição", "preset.empty": "Ainda não há predefinições personalizadas.", "preset.nameLabel": "Nome da predefinição", "preset.imapHostLabel": "Servidor IMAP", "preset.imapPortLabel": "Porta IMAP", "preset.smtpHostLabel": "Servidor SMTP", "preset.smtpPortLabel": "Porta SMTP", "preset.imapSsl": "SSL do IMAP", "preset.smtpSsl": "SSL do SMTP", "preset.yamlParseFailed": "Falha ao analisar serverPresets: {error}",
@@ -742,6 +748,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Отмена", "common.retry": "Повторить", "common.delete": "Удалить", "common.edit": "Изменить", "common.collapse": "Свернуть", "common.loading": "Загрузка…",
                 "nav.title": "Почта (dsh-email)", "section.title": "Почта", "section.intro": "Добавьте почтовый ящик, чтобы помощник мог читать, искать и отвечать на письма. Выберите провайдера и укажите адрес и пароль приложения. Изменения сохраняются автоматически.",
                 "global.sendApproval": "Подтверждать отправку по запросу модели", "global.downloadDirLabel": "Папка загрузки вложений", "status.saved": "Сохранено", "status.saving": "Сохранение…", "status.draft": "Есть несохранённые изменения.", "status.saveFailed": "Не удалось сохранить: {message}",
+                "status.conflict": "Настройки изменились. Автосохранение приостановлено. Запишите изменения, которые хотите сохранить.", "status.reload": "Отменить изменения и перезагрузить", "status.confirmReload": "Отменить несохранённые изменения и загрузить актуальные настройки почты?",
                 "card.add": "+ Добавить аккаунт", "card.empty": "Аккаунтов пока нет.", "card.defaultBadge": "По умолчанию", "card.defaultAccount": "Аккаунт по умолчанию", "card.setDefault": "Сделать основным", "card.incomplete": "Не заполнено", "card.notLoggedIn": "Не выполнен вход", "card.loggedInAs": "Выполнен вход: {user}", "card.testConnect": "Проверить соединение", "card.testing": "Проверка…", "card.testOk": "Подключено ({ms} мс) · {host}:{port}", "card.testFailed": "Ошибка соединения: {message}", "card.providerLabel": "Провайдер", "card.addressLabel": "Адрес электронной почты", "card.passwordLabel": "Код авторизации / пароль приложения", "card.passwordPlaceholder": "Оставьте пустым, чтобы сохранить",
                 "oauth.signIn.outlook": "Войти через Microsoft", "oauth.signIn.generic": "Войти в {provider}", "oauth.requestingCode": "Запрос кода…", "oauth.signingIn": "Выполняется вход…", "oauth.reLogin": "Войти снова", "oauth.pendingHint": "Откройте адрес в браузере и введите код:", "oauth.loggedInAs": "Выполнен вход: {user}", "oauth.loginOk": "Вход выполнен.", "oauth.loginFailed": "Не удалось войти",
                 "preset.sectionTitle": "Предустановки сервера", "preset.add": "+ Добавить предустановку", "preset.empty": "Пользовательских предустановок пока нет.", "preset.nameLabel": "Название предустановки", "preset.imapHostLabel": "Сервер IMAP", "preset.imapPortLabel": "Порт IMAP", "preset.smtpHostLabel": "Сервер SMTP", "preset.smtpPortLabel": "Порт SMTP", "preset.imapSsl": "SSL IMAP", "preset.smtpSsl": "SSL SMTP", "preset.yamlParseFailed": "Не удалось разобрать serverPresets: {error}",
@@ -4870,12 +4877,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
              */
             const ensureSaved = async () => {
                 const pending = autoSave(draftsRef.current, orderRef.current, defaultAccount, true);
-                if (pending && typeof pending.then === "function") {
-                    try {
-                        await pending;
-                    }
-                    catch (e) { /* 保存失败由父级的状态条报，这里不重复说 */ }
-                }
+                if (pending === null) return false;
+                try { return (await pending)?.ok !== false; }
+                catch { return false; }
             };
             const startOauth = async (name, purpose) => {
                 const draft = draftsRef.current[name];
@@ -4884,9 +4888,14 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 const seq = bumpOauth(name);
                 setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", oauth: true, text: t("oauth.requestingCode") } }));
                 setOauthOf(name, { state: "starting", purpose });
-                await ensureSaved();
+                const saved = await ensureSaved();
                 if (seq !== oauthCurrent(name))
                     return;
+                if (!saved) {
+                    setOauthOf(name, null);
+                    setRowStatus(cur => { const next = { ...cur }; delete next[name]; return next; });
+                    return;
+                }
                 try {
                     const body = await apiOauth("oauthLogin", { account: name, force: draft.oauthState === 'logged-in', ...(purpose ? {purpose} : {}) });
                     if (seq !== oauthCurrent(name))
@@ -5998,7 +6007,7 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
                 event.returnValue = "";
             } }; window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [dirty]);
             const policy = () => ({ skipApproval: form.skipApproval, ...Object.fromEntries(['addresses', 'domains', 'denyAddresses', 'denyDomains'].map(key => [key, (form[key] || '').split(/\r?\n/).map(row => row.trim()).filter(Boolean)])) });
-            const save = async () => { const next = await draftApi("saveRules", { account, policy: policy(), revision: data.revision }); setData(next); choose(next, account); onSaved(next.revision); setNotice(dt("此账号规则已保存。", "Rules saved for this account.")); return next; };
+            const save = async () => { const next = await draftApi("saveRules", { account, policy: policy(), revision: data.revision }); setData(next); choose(next, account); onSaved(next.revision, data.revision); setNotice(dt("此账号规则已保存。", "Rules saved for this account.")); return next; };
             const change = patch => { setForm(current => ({ ...current, ...patch })); setMatch(null); setNotice(""); };
             const request = target => { if (dirty)
                 setPending(target);
@@ -6150,17 +6159,22 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
             const finishCompose = useCallback(() => setComposeRequest(null), []);
             useEffect(() => { if(workbench) emailActiveTab=tab;else emailSettingsActiveTab=tab; }, [tab]);
             useEffect(() => {
-                openEmailInbox = () => setTab("mailbox");
-                return () => { if (openEmailInbox) openEmailInbox = null; };
-            }, []);
+                if (!workbench && openEmailWorkbench) return;
+                const open = () => setTab("mailbox");
+                openEmailInbox = open;
+                return () => { if (openEmailInbox === open) openEmailInbox = null; };
+            }, [workbench]);
             const [draft, setDraft] = useState(null);
-            useEffect(() => {
-                if (draft === null)
-                    return undefined;
-                updateWhalePreference?.(draft.newMailPopup !== false);
-                return () => updateWhalePreference?.(null);
-            }, [draft?.newMailPopup]);
             const [snapshot, setSnapshot] = useState(undefined);
+            // A clean, mounted workbench must not pin a stale copy of another tab's preference.
+            const savedPopup = snapshot?.settings?.value?.newMailPopup !== false;
+            useEffect(() => {
+                if (!draft)
+                    return undefined;
+                const selected = draft.newMailPopup !== false;
+                updateWhalePreference?.(selected, selected !== savedPopup);
+                if (selected !== savedPopup) return () => updateWhalePreference?.(null);
+            }, [draft?.newMailPopup, savedPopup]);
             const [busy, setBusy] = useState(false);
             const [error, setError] = useState("");
             /** 自动保存的可见状态：null 视同「已保存」（刚加载完、什么都没改）。 */
@@ -6168,7 +6182,7 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
             const [incompleteDrafts, setIncompleteDrafts] = useState({ accounts: false, presets: false });
             const hasIncompleteDraft = incompleteDrafts.accounts || incompleteDrafts.presets;
 // Update protection: dsh-email.settings
-__stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraft || !!saveState && saveState.kind !== "saved", busy: saveState?.kind === "saving" });
+__stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraft || !!saveState && saveState.kind !== "saved", busy: saveState?.kind === "busy" });
 
             /** 卡片级提示（注释丢失、序列化失败…）：走卡片自己的 notice 位，不打断顶部状态。 */
             const [cardsNotice, setCardsNotice] = useState(null);
@@ -6202,17 +6216,32 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             /** 已排队/正在飞的签名：防止「刚 flush 完，effect 又排一次同样的值」。 */
             const pendingSignatureRef = useRef(null);
             const saveTimerRef = useRef(0);
+            const saveQueue = useRef(null);
+            const needsReload = useRef(false);
+            const [editorEpoch, setEditorEpoch] = useState(0);
+            const cardsSeqRef = useRef(0);
             /** 每次「改动 / 开始保存」都 +1：结果回来时对不上就说明用户又改过了。 */
             const seqRef = useRef(0);
             const draftRef = useRef(null);
             const snapshotRef = useRef(undefined);
             draftRef.current = draft;
             snapshotRef.current = snapshot;
-            const load = useCallback(async () => {
+            const load = useCallback(async (discard = false) => {
+                if (needsReload.current && discard !== true) return;
+                const version = seqRef.current;
                 setBusy(true);
                 setError("");
                 try {
                     const snap = await api();
+                    if (version !== seqRef.current || (needsReload.current && discard !== true)) return;
+                    if (discard === true) {
+                        // Account names can stay the same while fields change. A deliberate
+                        // reload must also reset the card editors' private input buffers.
+                        setEditorEpoch(n => n + 1);
+                        needsReload.current = false;
+                    }
+                    cardsSeqRef.current++;
+                    pendingSignatureRef.current = null;
                     setSnapshot(snap);
                     const value = (snap && snap.settings && snap.settings.value) || EMPTY;
                     const next = {
@@ -6256,6 +6285,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
              * 防抖那条路交不出 promise（定时器还没到点），返回 null。
              */
             const scheduleSave = (immediate) => {
+                if (needsReload.current) return immediate ? Promise.resolve(false) : null;
                 setSaveState({ kind: "busy" });
                 // 用户又改了：还在飞的那次保存结果就作废，别拿旧结果盖住新状态。
                 seqRef.current += 1;
@@ -6274,59 +6304,59 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             /**
              * 落盘。读到的是 ref 里的最新值，所以「最后一次防抖周期」写的一定是用户最新的字。
              */
-            const flushSave = async () => {
+            const flushSave = () => {
                 const cur = draftRef.current;
-                if (cur === null)
-                    return;
-                if (snapshotRef.current && snapshotRef.current.writable === false)
-                    return;
+                if (cur === null || needsReload.current || snapshotRef.current?.writable === false)
+                    return Promise.resolve(false);
                 const seq = ++seqRef.current;
-                const value = settingsValueOf(cur, accountsYamlRef.current === null ? (cur.accountsYaml || "") : accountsYamlRef.current);
-                pendingSignatureRef.current = signatureOf(cur, value.accountsYaml);
+                const value = settingsValueOf(cur, accountsYamlRef.current ?? cur.accountsYaml ?? "");
+                const signature = signatureOf(cur, value.accountsYaml);
+                pendingSignatureRef.current = signature;
                 setSaveState({ kind: "busy" });
-                try {
-                    const rev = snapshotRef.current && snapshotRef.current.settings ? snapshotRef.current.settings.revision : 0;
-                    let snap;
+                // Serialize writes from this editor. A queued edit can use the previous
+                // save's revision, but never a revision fetched over another writer's edit.
+                const run = async () => {
+                    if (seq !== seqRef.current || needsReload.current) return false;
                     try {
-                        snap = await api("save", { value, expectedRevision: rev });
+                        const rev = snapshotRef.current?.settings?.revision ?? 0;
+                        const snap = await api("save", { value, expectedRevision: rev });
+                        networkProxySavedRef.current = snap?.settings?.value?.network?.proxyUrl;
+                        savedYamlRef.current = value.accountsYaml;
+                        savedSignatureRef.current = signature;
+                        snapshotRef.current = { ...snapshotRef.current, settings: snap.settings, writable: snap.writable };
+                        if (seq !== seqRef.current) {
+                            // A newer edit owns the form and status. Only advance the revision.
+                            setSnapshot(snapshotRef.current);
+                            return false;
+                        }
+                        setSnapshot(snap);
+                        setSaveState({ kind: "saved" });
+                        const nextNames = presetNamesOf(value.serverPresets);
+                        setCustomNames(old => old.join("|") === nextNames.join("|") ? old : nextNames);
+                        return true;
                     }
                     catch (e) {
-                        // Another writer moved the revision. Re-read it — and only it: the
-                        // snapshot's draft fields are somebody else's truth, while the keystrokes
-                        // in `value` are the user's. Retrying with the stale revision, which is
-                        // what a bare retry button does, would conflict forever.
-                        if (!e || e.code !== "settings-conflict")
-                            throw e;
-                        const fresh = await api();
-                        const rebased = fresh && fresh.settings ? fresh.settings.revision : rev;
-                        snap = await api("save", { value, expectedRevision: rebased });
+                        if (e?.code === "settings-conflict" || e?.code === "settings-reload-required") {
+                            // This is a full settings document, including opaque account and
+                            // proxy references. Replaying it over a fresh revision loses edits.
+                            needsReload.current = true;
+                            cardsSeqRef.current++;
+                            clearTimeout(saveTimerRef.current);
+                            saveTimerRef.current = 0;
+                            pendingSignatureRef.current = null;
+                            setSaveState({ kind: "conflict" });
+                        } else if (seq === seqRef.current) {
+                            setSaveState({ kind: "error", text: emailError(e) });
+                        }
+                        return false;
                     }
-                    networkProxySavedRef.current = snap?.settings?.value?.network?.proxyUrl;
-                    savedYamlRef.current = value.accountsYaml;
-                    savedSignatureRef.current = signatureOf(cur, value.accountsYaml);
-                    pendingSignatureRef.current = savedSignatureRef.current;
-                    if (seq !== seqRef.current) {
-                        // 保存期间又改过：只吸收新 revision（否则下一次保存会拿旧 revision 撞车），
-                        // 其余一律不动 —— 快照里的 accountsDetail / presets 是「上一次的值」，
-                        // 用它重建会把用户正在打的字盖掉。状态指示交给新一轮防抖周期。
-                        setSnapshot((old) => Object.assign({}, old, {
-                            settings: snap.settings,
-                            writable: snap.writable,
-                        }));
-                        return;
+                    finally {
+                        if (pendingSignatureRef.current === signature)
+                            pendingSignatureRef.current = null;
                     }
-                    setSnapshot(snap);
-                    setSaveState({ kind: "saved" });
-                    const nextNames = presetNamesOf(value.serverPresets);
-                    setCustomNames((old) => (old.join("|") === nextNames.join("|") ? old : nextNames));
-                }
-                catch (e) {
-                    if (seq !== seqRef.current)
-                        return;
-                    // 失败时清掉「正在飞」的签名，否则同一个值再也不会被重排（点重试即可再存）。
-                    pendingSignatureRef.current = null;
-                    setSaveState({ kind: "error", text: emailError(e) });
-                }
+                };
+                saveQueue.current = (saveQueue.current ?? Promise.resolve()).then(run, run);
+                return saveQueue.current;
             };
             // 唯一的自动保存触发点：draft 变了就排一次防抖（不含 revision，不会自激）。
             useEffect(() => {
@@ -6337,8 +6367,14 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 const text = accountsYamlRef.current === null ? (draft.accountsYaml || "") : accountsYamlRef.current;
                 const signature = signatureOf(draft, text);
                 // 已落盘、或正在飞的就是这份值 → 不重复提交。
-                if (signature === savedSignatureRef.current)
+                if (signature === savedSignatureRef.current && pendingSignatureRef.current === null) {
+                    if (saveTimerRef.current) {
+                        clearTimeout(saveTimerRef.current);
+                        saveTimerRef.current = 0;
+                        setSaveState({ kind: "saved" });
+                    }
                     return undefined;
+                }
                 if (signature === pendingSignatureRef.current)
                     return undefined;
                 scheduleSave(false);
@@ -6346,6 +6382,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 // eslint-disable-next-line
             }, [draft]);
             useEffect(() => () => {
+                seqRef.current++;
+                cardsSeqRef.current++;
                 if (saveTimerRef.current)
                     clearTimeout(saveTimerRef.current);
             }, []);
@@ -6361,8 +6399,6 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 window.addEventListener("beforeunload", guard);
                 return () => window.removeEventListener("beforeunload", guard);
             }, [saveState, hasIncompleteDraft]);
-            /** 卡片序列化的往返序号：打字快时多个 serializeAccounts 会并发，只认最后一个。 */
-            const cardsSeqRef = useRef(0);
             /**
              * 卡片快照 -> YAML 文本。种子用最近一次落盘的原文，注释能保就保。
              *
@@ -6391,6 +6427,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
              * 而又没有任何地方需要为一个后台保存失败去 catch（失败由状态条 / 卡片提示说）。
              */
             const onCardsAutoSave = async (cards, defaultAccount, immediate) => {
+                if (needsReload.current) return { ok: false, reason: "settings-conflict" };
                 const seq = ++cardsSeqRef.current;
                 setSaveState({ kind: "busy" });
                 try {
@@ -6410,8 +6447,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         : null);
                     // immediate 时 scheduleSave 把落盘的 promise 交出来，等它才算「写完了」。
                     const flushed = scheduleSave(immediate === true);
-                    if (flushed && typeof flushed.then === "function")
-                        await flushed;
+                    if (flushed && !(await flushed))
+                        return { ok: false, reason: "save-failed" };
                     return { ok: true };
                 }
                 catch (e) {
@@ -6440,7 +6477,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             }
             const accounts = snapshot && snapshot.accounts ? snapshot.accounts : [];
             const presetsMerged = presetsWithNames((snapshot && snapshot.presets) || undefined, customNames);
-            const statusText = incompleteDrafts.accounts && !accounts.length
+            const statusText = saveState?.kind === "conflict" ? t("status.conflict")
+                : incompleteDrafts.accounts && !accounts.length
                 ? dt("填写邮箱地址并选择服务商，设置完成后可测试连接。", "Enter your email and choose a provider, then test the connection.")
                 : hasIncompleteDraft ? t("status.draft") : saveState === null
                 ? t("status.saved")
@@ -6452,7 +6490,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             const status = h("span", {
                 role: "status",
                 "aria-live": "polite",
-                className: "dshe-auto-status" + (hasIncompleteDraft ? " is-draft" : saveState === null ? "" : " is-" + saveState.kind),
+                className: "dshe-auto-status" + (saveState?.kind === "conflict" ? " is-error" : hasIncompleteDraft ? " is-draft" : saveState === null ? "" : " is-" + saveState.kind),
             }, statusText);
             const defaultAccount = snapshot?.accountsDetail?.defaultAccount || (accounts.length === 1 ? accounts[0] : "");
             const tabs = [
@@ -6534,12 +6572,19 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 })),
                 h("div", panel("drafts"), h(DraftWorkbench, { active: tab === "drafts", defaultAccount, composeRequest, onComposeFinished: finishCompose })),
                 h("div", panel("contacts"), h("div", { className: settingsCss.content }, h(ContactWorkbench, { active: tab === "contacts" }))),
-                h("div", panel("rules"), h("div", { className: settingsCss.content }, h(RecipientRules, { active: tab === "rules", onSaved: revision => { setSnapshot(old => ({ ...old, settings: { ...old.settings, revision } })); } }))),
+                h("div", panel("rules"), h("div", { className: settingsCss.content }, h(RecipientRules, { active: tab === "rules", onSaved: (revision, previous) => {
+                    // Rules only advance the revision of the snapshot they actually edited.
+                    setSnapshot(old => old?.settings?.revision === previous ? { ...old, settings: { ...old.settings, revision } } : old);
+                } }))),
                 h("div", panel("tasks"), h("div", { className: settingsCss.content }, h(MailTaskWorkbench, { active: tab === "tasks", accounts }))),
                 h("div", panel("accounts"), h("div", { className: settingsCss.content },
                     saveState !== null || hasIncompleteDraft ? h("div", { className: settingsCss.accountStatus }, status,
+                        saveState?.kind === "conflict" ? h(W.Button, {
+                            disabled: busy,
+                            onClick: () => { if (window.confirm?.(t("status.confirmReload"))) return load(true); },
+                        }, t("status.reload")) :
                         !hasIncompleteDraft && saveState?.kind === "error" ? h(W.Button, { onClick: () => flushSave() }, dt("重试保存", "Retry save")) : null) : null,
-                    h("section", { className: "dshe-panel" },
+                    h("section", { className: "dshe-panel", key: editorEpoch, inert: busy && saveState?.kind === "conflict" ? true : undefined },
                     snapshot?.configurationManagedAccounts?.length ? h('div', { className: 'dshe-alert info', role: 'status' },
                         h('p', null, dt('以下账号由配置文件管理：', 'These accounts are managed in the configuration file: '), snapshot.configurationManagedAccounts.join('、')),
                         h('p', null, dt('可以在这里保存通用设置。账号及其授权码保持原样；如需新增或编辑账号，请修改配置文件中的 accounts。', 'You can save general settings here. Accounts and credentials are preserved; add or edit accounts in the configuration accounts map.')))
@@ -6725,13 +6770,16 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             let enabled = true;
             let localPreference = null;
             let disposed = false;
-            let running = false;
-            let generation = 0;
             let seedBaseline = true;
-            let watchAbort = null;
-            const notificationState = async () => {
-                const state = await api("notificationState");
-                if (!disposed && state?.whale) {
+            let poll = null;
+            let manual = null;
+            const cancelPoll = () => {
+                poll?.controller.abort();
+                poll = null;
+            };
+            const notificationState = async (signal) => {
+                const state = await api("notificationState", undefined, signal);
+                if (!signal.aborted && state?.whale) {
                     whaleUrl = (state.whale.url || "").replace(/^\/+/, "");
                     whaleCredit = state.whale.credit || "";
                     whaleSkin = Boolean(state.whale.skin);
@@ -6757,6 +6805,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 particleTimers.clear();
             };
             const closePopup = () => {
+                manual?.abort();
+                manual = null;
                 if (hideTimer) {
                     clearTimeout(hideTimer);
                     hideTimer = 0;
@@ -6780,7 +6830,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 const keepBubble = opts.preserveInteraction ? lastBubbleText : "";
                 const keepMood = opts.preserveInteraction ? activeMood : "deliver";
                 closePopup();
-                if (disposed || (!enabled && !opts.force))
+                if (disposed || document.hidden || (!enabled && !opts.force))
                     return;
                 current = value;
                 activeMood = keepMood;
@@ -6802,6 +6852,13 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 card.setAttribute("data-window-drag-exclude", "");
                 card.setAttribute("role", "region");
                 card.setAttribute("aria-labelledby", "dsh-email-whale-title");
+                card.onkeydown = e => {
+                    if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation?.();
+                        closePopup();
+                    }
+                };
 
                 let imgEl = null;
                 if (whaleUrl) {
@@ -6838,6 +6895,14 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     row.className = settingsCss.whaleItem;
                     row.setAttribute("data-whale", "item");
                     row.setAttribute("data-whale-clickable", "true");
+                    row.setAttribute("role", "button");
+                    row.setAttribute("tabindex", "0");
+                    row.onkeydown = e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            jumpToMailbox();
+                        }
+                    };
                     const who = (m.from || []).map((a) => a.name || a.address).filter(Boolean).join(", ") || t("whale.unknownSender");
                     row.textContent = t("whale.row", { who, subject: m.subject || t("whale.noSubject") });
                     row.onclick = () => jumpToMailbox();
@@ -6995,22 +7060,31 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     armDismiss();
                 };
                 const triggerCheckMail = async () => {
-                    if (disposed || checkBtn.disabled) return;
+                    if (disposed || document.hidden || checkBtn.disabled || root.children[0] !== card) return;
+                    // A watch advances the Web cursor. Hand its result to the button
+                    // instead of starting a second check that could report an empty inbox.
+                    const shared = poll?.watch ? poll : null;
+                    if (poll) {
+                        if (shared) poll = null;
+                        else cancelPoll();
+                        schedule();
+                    }
+                    const request = manual = shared?.controller ?? new AbortController();
                     if (moodTimer) { clearTimeout(moodTimer); moodTimer = 0; }
                     checkBtn.disabled = true;
                     checkBtn.textContent = t("whale.checking");
                     setMood("check");
                     armDismiss();
                     try {
-                        const snap = await notificationState();
-                        if (disposed) return;
-                        if (!snap?.hasAccounts) {
+                        const snap = shared ? null : await notificationState(request.signal);
+                        if (request.signal.aborted) return;
+                        if (!shared && !snap?.hasAccounts) {
                             setBubble(t("whale.checkNoAccount"));
                             moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                             return;
                         }
-                        const res = await api("watch", { limit: 5 });
-                        if (disposed) return;
+                        const res = await (shared?.watch ?? api("watch", { limit: 5 }, request.signal));
+                        if (request.signal.aborted) return;
                         if (res && res.newCount > 0) {
                             const foundText = t("whale.checkFound", { count: res.newCount });
                             lastBubbleText = foundText;
@@ -7021,12 +7095,13 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         setBubble(t("whale.checkEmpty"));
                         moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                     } catch (err) {
-                        if (!disposed) {
+                        if (!request.signal.aborted) {
                             setBubble(t("whale.checkError", { message: err?.message || String(err || "unknown") }));
                             moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                         }
                     } finally {
-                        if (!disposed) {
+                        if (manual === request) {
+                            manual = null;
                             checkBtn.disabled = false;
                             checkBtn.textContent = "\uD83D\uDD0D " + t("whale.check");
                         }
@@ -7060,17 +7135,19 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 armDismiss();
             };
             toggleWhaleWidget = async () => {
-                if (disposed) return;
-                if (root.childElementCount > 0) {
+                if (disposed || document.hidden) return;
+                if (root.childElementCount > 0 || manual) {
                     closePopup();
                     return;
                 }
                 if (!whaleUrl) {
+                    const request = manual = new AbortController();
                     try {
-                        await notificationState();
+                        await notificationState(request.signal);
                     } catch { /* fallback to card without image if offline */ }
+                    if (request.signal.aborted) return;
+                    manual = null;
                 }
-                if (disposed) return;
                 showPopup({ newCount: 0, messages: [], manual: true }, { force: true });
             };
             // 轮询策略：页面不可见时完全不打扰邮箱服务器；失败指数退避（上限 10 分钟），
@@ -7082,36 +7159,41 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 if (value === enabled)
                     return;
                 enabled = value;
-                generation++;
                 seedBaseline = true;
-                watchAbort?.abort();
                 if (!enabled)
                     closePopup();
             };
-            updateWhalePreference = value => {
-                localPreference = value;
-                if (value !== null)
+            updateWhalePreference = (value, preview = true) => {
+                localPreference = preview ? value : null;
+                if (value !== null && value !== enabled) {
+                    cancelPoll();
                     setEnabled(value);
+                    failures = 0;
+                    schedule();
+                }
             };
             const tick = async () => {
-                if (disposed || document.hidden || running)
+                if (disposed || document.hidden || poll)
                     return;
-                running = true;
+                const request = poll = { controller: new AbortController(), watch: null };
                 try {
                     // Refresh the live notification state even when disabled so another tab's
                     // saved preference takes effect. This does not contact the mail server.
-                    const snap = await notificationState();
-                    if (disposed)
+                    const snap = await notificationState(request.controller.signal);
+                    if (poll !== request)
                         return;
                     setEnabled(localPreference ?? (snap?.newMailPopup !== false));
-                    if (!enabled || !snap?.hasAccounts || document.hidden) {
+                    if (!snap?.hasAccounts) {
+                        seedBaseline = true;
+                        if (current && !current.manual) closePopup();
+                    }
+                    if (!enabled || !snap?.hasAccounts || document.hidden || manual) {
                         failures = 0;
                         return;
                     }
-                    const version = generation;
-                    watchAbort = new AbortController();
-                    const value = await api("watch", { limit: 5 }, watchAbort.signal);
-                    if (disposed || !enabled || version !== generation || document.hidden)
+                    request.watch = api("watch", { limit: 5 }, request.controller.signal);
+                    const value = await request.watch;
+                    if (poll !== request || document.hidden)
                         return;
                     if (!seedBaseline && value && value.newCount > 0)
                         showPopup(value);
@@ -7120,11 +7202,16 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 }
                 catch (e) {
                     // Not configured or transient error: stay silent and back off.
-                    failures = Math.min(failures + 1, 8);
+                    if (poll === request)
+                        failures = Math.min(failures + 1, 8);
                 }
                 finally {
-                    running = false;
-                    watchAbort = null;
+                    // An earlier visibility epoch may finish after a new one started.
+                    // Only the owner can clear the current request and arm a timer.
+                    if (poll === request) {
+                        poll = null;
+                        schedule();
+                    }
                 }
             };
             const schedule = () => {
@@ -7132,17 +7219,17 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 if (disposed || document.hidden)
                     return;
                 const delay = failures === 0 ? POLL_MS : Math.min(POLL_MS * Math.pow(2, failures - 1), MAX_BACKOFF_MS);
-                pollTimer = setTimeout(() => { void tick().then(schedule); }, delay);
+                pollTimer = setTimeout(() => { void tick(); }, delay);
             };
             const onVisibility = () => {
                 clearTimeout(pollTimer);
                 if (disposed || document.hidden) {
-                    watchAbort?.abort();
+                    cancelPoll();
                     closePopup();
                     return;
                 }
                 failures = 0;
-                void tick().then(schedule);
+                void tick();
             };
             document.addEventListener("visibilitychange", onVisibility);
             const offStyle = W.subscribeStyle((next) => {
@@ -7153,21 +7240,18 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 const openCard = root.children && root.children[0];
                 if (openCard) openCard.setAttribute("data-dsh-font", next);
             });
-            void tick().then(schedule);
+            void tick();
             // 弹窗是命令式 DOM，没有 React 那层重渲染：语言切换后自己重画一次（开着的才重画）。
             relocalize = () => { if (current !== null && root.childElementCount > 0)
                 showPopup(current, { force: Boolean(current?.manual), preserveInteraction: true }); };
             return () => {
                 disposed = true;
-                generation++;
-                watchAbort?.abort();
+                cancelPoll();
+                closePopup();
                 clearTimeout(pollTimer);
                 document.removeEventListener("visibilitychange", onVisibility);
                 offStyle();
                 offFont();
-                if (hideTimer)
-                    clearTimeout(hideTimer);
-                clearInteractiveTimers();
                 relocalize = null;
                 updateWhalePreference = null;
                 toggleWhaleWidget = null;

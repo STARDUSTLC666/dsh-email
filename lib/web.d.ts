@@ -4,8 +4,8 @@ import { type OAuthFlow, type EmailConfig, type ProviderPreset, type ServerPrese
 import { type OAuth2State } from './oauth2.js';
 import type { EmailRuntime } from './runtime.js';
 import { type AutodiscoverDependencies, type AutodiscoverResult } from './autodiscover.js';
-import type { AgentSendPolicy, EmailWatchResult } from './types.js';
-import type { NetworkPreference } from './network.js';
+import type { AccountCapability, AgentSendPolicy, EmailWatchResult } from './types.js';
+import type { NetworkPreference, NetworkRecord } from './network.js';
 /** Same-origin route the browser settings section talks to. */
 export declare const SETTINGS_ROUTE = "/_dsh/dsh-email/settings";
 export declare const SETTINGS_API_ROUTE = "/api/dsh-email/settings";
@@ -20,6 +20,8 @@ export declare function parseWhaleMood(rawUrl?: unknown): WhaleMood;
  * boundary — the card only needs to know if the field is filled.
  */
 export interface AccountCardData {
+    capability?: AccountCapability;
+    networkStatus?: NetworkRecord;
     graphLoginUser?: string;
     network?: NetworkPreference;
     agentSendPolicy?: AgentSendPolicy;
@@ -242,8 +244,8 @@ export declare class EmailSettingsBackend {
     private serializedSave;
     private publishSettings;
     /** Wired by apply(): the email_watch core; 'web' keeps its own cursor scope. */
-    runtime?: Pick<EmailRuntime, 'capability' | 'resetCapability' | 'networkFacts'>;
-    watchImpl?: (account: string, folder: string, limit: number, scope: string) => Promise<EmailWatchResult>;
+    runtime?: Pick<EmailRuntime, 'capabilities' | 'capability' | 'resetCapability' | 'networkFacts'>;
+    watchImpl?: (account: string, folder: string, limit: number, scope: string, signal?: AbortSignal) => Promise<EmailWatchResult>;
     /** Test/embedder seam for deterministic autodiscover fixtures; never settable by HTTP callers. */
     autodiscoverDeps?: AutodiscoverDependencies;
     private get namespace();

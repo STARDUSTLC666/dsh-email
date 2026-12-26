@@ -192,7 +192,7 @@ export declare class EmailPool {
         uids: number[];
     }>;
     /** Fetch the envelopes for one uid batch: the rows email_watch will report. */
-    fetchByUids(accountName: string | undefined, folder: string, uids: number[], signal?: AbortSignal): Promise<ListedMessage[]>;
+    fetchByUids(accountName: string | undefined, folder: string, uids: number[], signal?: AbortSignal, expectedValidity?: number): Promise<ListedMessage[]>;
     search(accountName: string | undefined, query: string, folder: string, limit: number, offset: number, since?: Date, until?: Date, signal?: AbortSignal, options?: EmailSearchOptions): Promise<EmailSearchResult>;
     private searchHeaders;
     /** Confirm the page and one lookahead match. Buffer only one candidate batch at a time. */

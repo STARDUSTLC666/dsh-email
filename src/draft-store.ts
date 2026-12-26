@@ -58,6 +58,8 @@ const terminalOutgoing = (state: string): boolean => ['blocked', 'failed', 'subm
 const plainObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 const outgoingCode = (value: unknown): value is string => typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value)
 const outgoingTime = (value: unknown): value is string => typeof value === 'string' && Number.isFinite(Date.parse(value)) && new Date(value).toISOString() === value
+// A clock correction must not make a new ledger entry fail validation on the next load.
+const outgoingUpdateTime = (record: OutgoingRecord): string => new Date(Math.max(Date.now(), Date.parse(record.updatedAt))).toISOString()
 
 function outgoingKey(input: OutgoingKey): OutgoingKey {
   if (!input || typeof input.accountIdentity !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:@+-]{0,255}$/.test(input.accountIdentity)
@@ -241,7 +243,7 @@ export class DraftStore {
       try {
         return await this.withLock(this.outgoingLock(record), async current => {
           current.throwIfAborted()
-          const recovered: OutgoingRecord = { ...record, state: 'uncertain', updatedAt: new Date().toISOString(), reason: 'OUTGOING_RECOVERED_UNCERTAIN' }
+          const recovered: OutgoingRecord = { ...record, state: 'uncertain', updatedAt: outgoingUpdateTime(record), reason: 'OUTGOING_RECOVERED_UNCERTAIN' }
           doc.outgoing![doc.outgoing!.indexOf(record)] = recovered
           await this.write(doc); current.throwIfAborted()
           return copyOutgoing(recovered)
@@ -292,7 +294,7 @@ export class DraftStore {
       let completion: OutgoingResult
       try { lock.signal.throwIfAborted(); completion = outgoingResult(await submit(lock.signal)) }
       catch { completion = { state: 'uncertain', accepted: [], rejected: [], reason: 'OUTGOING_RESULT_UNKNOWN' } }
-      const now = new Date().toISOString()
+      const now = outgoingUpdateTime(reservation)
       const settled: OutgoingRecord = { ...reservation, ...completion, updatedAt: now, ...(terminalOutgoing(completion.state) ? { terminalAt: now } : {}) }
       try {
         // Settlement must survive caller cancellation after the possible external commit point.

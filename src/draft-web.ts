@@ -19,9 +19,18 @@ import type { OutgoingInput } from './outgoing-coordinator.js'
 const authenticatedMail = new AsyncLocalStorage<MailCarrier>()
 const authorizationRequired = () => Object.assign(new Error('A current authenticated mail carrier is required'), { code: 'AUTHORIZATION_REQUIRED' })
 function requestIdFor(draft: EmailDraft): string {
-  if (draft.requestId) return draft.requestId
+  // The last precommit failure stays visible for diagnostics. A fresh review of an
+  // editable revision gets its own ID, while a queued job keeps its approved ID.
+  if (draft.state !== 'draft' && draft.requestId) return draft.requestId
   const hex = createHash('sha256').update(draft.id + ':' + draft.revision).digest('hex')
   return hex.slice(0,8)+'-'+hex.slice(8,12)+'-4'+hex.slice(13,16)+'-8'+hex.slice(17,20)+'-'+hex.slice(20,32)
+}
+
+const SCHEDULE_GRACE_MS = 5 * 60 * 1000
+function assertDue(draft: EmailDraft, now: number): void {
+  const due = Date.parse(draft.sendAt || '')
+  if (draft.state !== 'scheduled' || !Number.isFinite(due) || due > now) throw new DraftError('定时已取消、改变或尚未到达', 'draft-conflict')
+  if (now - due > SCHEDULE_GRACE_MS) throw new DraftError('定时延迟超过 5 分钟，未自动补发；请重新确认时间 / Missed schedule; confirm a new time')
 }
 
 export const EMAIL_DRAFT_ROUTE = '/api/dsh-email/drafts'
@@ -69,6 +78,8 @@ export class EmailDraftBackend {
   private scheduleWork?: Promise<void>
   private scheduleGeneration = 0
   private scheduleActive = false
+  private startupCutoff?: number
+  private readonly missedAtStartup = new Map<string, number>()
   private scheduleError = ''
   private readonly scheduleGrants = new WeakMap<object,{plan:Plan;sendAt:string;exec:any;agent:unknown;callId:unknown;signal:unknown;expires:number}>()
   private readonly webBroker = createWebMailInvocationBroker(exec => this.coordinator().plan(exec.arguments as object, this.store.root), () => authenticatedMail.getStore())
@@ -149,8 +160,18 @@ export class EmailDraftBackend {
     }
     return this.store.create(fields, files, signal, reply)
   }
-  private async recover(signal?: AbortSignal): Promise<void> {
-    for (const draft of await this.store.list()) if (draft.state === 'sending') {
+  private async recover(signal?: AbortSignal, startupCutoff?: number): Promise<void> {
+    const drafts = await this.store.list()
+    signal?.throwIfAborted()
+    if (startupCutoff !== undefined) {
+      // Keep the missed revisions across retries and lock contention. Newly
+      // confirmed jobs remain valid even if the system clock is set back.
+      this.missedAtStartup.clear()
+      for (const draft of drafts) {
+        if (draft.state === 'scheduled' && Date.parse(draft.sendAt!) <= startupCutoff) this.missedAtStartup.set(draft.id, draft.revision)
+      }
+    }
+    for (const draft of drafts) if (draft.state === 'sending') {
       try { await this.store.sendLock(draft.id, async current => { await this.store.change(draft.id, draft.revision, value => { if (value.state === 'sending') { value.state = 'uncertain'; value.error = '上次提交未留下完整回执；请先去邮箱核对，不会自动重发' } }, current) }, signal) }
       catch (error) { if (!(error instanceof DraftError) || !['draft-busy', 'draft-conflict', 'draft-missing'].includes(error.code)) throw error }
     }
@@ -319,7 +340,7 @@ export class EmailDraftBackend {
   }
   private async sendPlan(plan:Plan,signal?:AbortSignal,scheduled=false):Promise<{draft:unknown}>{
     const id=plan.draft.id
-    const canSend=(draft:EmailDraft)=>{if(scheduled){if(draft.state!=='scheduled'||Date.parse(draft.sendAt||'')>this.now())throw new DraftError('定时已取消、改变或尚未到达','draft-conflict')}else editable(draft)}
+    const canSend = (draft: EmailDraft) => scheduled ? assertDue(draft, this.now()) : editable(draft)
     return this.store.sendLock(id,async current=>{
       const before=await this.store.get(id);canSend(before)
       if(before.revision!==plan.draft.revision||plan.key!==this.connection(before.account).key)throw new DraftError('草稿、账号或规则已改变，请重新预览','draft-conflict')
@@ -328,12 +349,20 @@ export class EmailDraftBackend {
       if(scheduled){
         const raw=this.raw(before),prepared=await this.prepared(raw,'tool',current,async()=>{
           const latest=await this.store.get(id)
-          return (latest.state==='scheduled'&&latest.revision===before.revision||latest.state==='sending'&&latest.revision===before.revision+1)&&latest.requestId===raw.requestId&&latest.scheduleKey===this.connection(latest.account).key
+          const elapsed = this.now() - Date.parse(before.sendAt!)
+          return elapsed >= 0 && elapsed <= SCHEDULE_GRACE_MS
+            && (latest.state === 'scheduled' && latest.revision === before.revision || latest.state === 'sending' && latest.revision === before.revision + 1)
+            && latest.requestId === raw.requestId && latest.scheduleKey === this.connection(latest.account).key
         })
         if(prepared.attachments.length!==before.attachments.length||prepared.attachments.some((file,index)=>createHash('sha256').update(file.content).digest('hex')!==before.scheduledAttachments?.[before.attachments[index].id]))throw new DraftError('定时附件已改变，邮件未提交')
         Object.assign(plan,{raw,...prepared})
       }
-      const pending=await this.store.change(id,before.revision,value=>{canSend(value);value.state='sending';value.attemptAt=new Date(this.now()).toISOString()},current)
+      const pending = await this.store.change(id, before.revision, value => {
+        canSend(value)
+        value.state = 'sending'
+        value.requestId = plan.raw?.requestId
+        value.attemptAt = new Date(this.now()).toISOString()
+      }, current)
       this.invalidate(id)
       let unchanged=false;try{unchanged=plan.key===this.connection(before.account).key}catch{}
       if(!unchanged){await this.store.change(id,pending.revision,value=>{value.state='draft';delete value.attemptAt});throw new DraftError('账号或规则已改变，邮件未提交；请重新预览','draft-conflict')}
@@ -363,43 +392,99 @@ export class EmailDraftBackend {
   async runScheduled(signal?:AbortSignal):Promise<void>{
     for(const draft of await this.store.list()){
       signal?.throwIfAborted()
-      if(draft.state!=='scheduled'||Date.parse(draft.sendAt||'')>this.now())continue
+      if (draft.state !== 'scheduled') continue
+      const due = Date.parse(draft.sendAt!)
+      if (due > this.now()) continue
+      if (this.missedAtStartup.get(draft.id) === draft.revision) {
+        try {
+          await this.store.sendLock(draft.id, current => this.returnDueToDraft(draft,
+            'DSH 关闭期间错过发送时间，未自动补发；请重新确认 / DSH was closed; confirm a new send time', current), signal)
+        } catch (error) {
+          if (!(error instanceof DraftError) || error.code !== 'draft-busy') throw error
+        }
+        continue
+      }
       try{
         const attempt=AbortSignal.any([...(signal?[signal]:[]),AbortSignal.timeout(120000)])
-        if(this.now()-Date.parse(draft.sendAt!)>300000)throw new DraftError('定时延迟超过 5 分钟，未自动补发；请重新确认时间 / Missed schedule; confirm a new time')
+        assertDue(draft, this.now())
         if(draft.scheduleKey!==this.connection(draft.account).key)throw new DraftError('账号或收件人规则已改变，定时已停止；请重新预览 / Account or policy changed; review again')
         await this.sendPlan({id:randomUUID(),created:this.now(),key:draft.scheduleKey!,draft,attachments:[]},attempt,true)
       }catch(error){
         if(error instanceof DraftError&&error.code==='draft-busy')continue
-        const latest=await this.store.get(draft.id).catch(()=>null)
-        if(latest?.state==='scheduled')await this.store.change(latest.id,latest.revision,value=>{if(value.state==='scheduled'){value.state='draft';value.error=this.safe(error);delete value.scheduleKey;delete value.scheduledAttachments}}).catch(()=>{})
+        await this.returnDueToDraft(draft, this.safe(error))
       }
     }
   }
-  private async armSchedule():Promise<void>{
-    if(!this.scheduleActive)return
-    const generation=++this.scheduleGeneration;if(this.scheduleTimer)clearTimeout(this.scheduleTimer)
-    try{
-      const times=(await this.store.list()).filter(d=>d.state==='scheduled').map(d=>Date.parse(d.sendAt!))
-      if(!this.scheduleActive||generation!==this.scheduleGeneration)return
-      const delay=times.length?Math.max(500,Math.min(60000,Math.min(...times)-this.now())):60000
-      this.scheduleTimer=setTimeout(()=>{this.scheduleWork=this.runScheduled(this.scheduleController?.signal).catch(error=>{if(!this.scheduleController?.signal.aborted)this.scheduleError=this.safe(error)}).finally(()=>{this.scheduleWork=undefined;void this.armSchedule()})},delay);this.scheduleTimer.unref?.()
-    }catch(error){this.scheduleError=this.safe(error)}
+  private async returnDueToDraft(draft: EmailDraft, message: string, signal?: AbortSignal): Promise<void> {
+    // Only the revision observed by this scheduler can be retired. A second host
+    // can cancel and re-queue the same draft while the old worker is waiting.
+    try {
+      await this.store.change(draft.id, draft.revision, value => {
+        if (value.state !== 'scheduled' || Date.parse(value.sendAt!) > this.now()) throw new DraftError('定时已改变或尚未到达', 'draft-conflict')
+        value.state = 'draft'
+        value.error = message
+        delete value.scheduleKey
+        delete value.scheduledAttachments
+      }, signal)
+    } catch (error) {
+      if (!(error instanceof DraftError) || !['draft-conflict', 'draft-missing', 'draft-busy'].includes(error.code)) throw error
+    }
   }
-  async startScheduler():Promise<void>{
-    if(this.scheduleActive)return
-    this.scheduleActive=true;this.scheduleController=new AbortController()
-    try{
-      await this.recover()
-      // A closed app cannot deliver at the chosen time. Reopening asks for review.
-      for(const draft of await this.store.list())if(draft.state==='scheduled'&&Date.parse(draft.sendAt!)<=this.now())await this.store.sendLock(draft.id,async current=>{
-        const latest=await this.store.get(draft.id)
-        if(latest.state==='scheduled')await this.store.change(latest.id,latest.revision,value=>{value.state='draft';value.error='DSH 关闭期间错过发送时间，未自动补发；请重新确认 / DSH was closed; confirm a new send time';delete value.scheduleKey;delete value.scheduledAttachments},current)
-      }).catch(()=>{})
-      await this.armSchedule()
-    }catch(error){this.scheduleError=this.safe(error)}
+  private async armSchedule(): Promise<void> {
+    const signal = this.scheduleController?.signal
+    if (!signal || signal.aborted || this.scheduleWork) return
+    const generation = ++this.scheduleGeneration
+    if (this.scheduleTimer) clearTimeout(this.scheduleTimer)
+    // A transient read error must not leave an active scheduler without a timer.
+    let delay = 5000
+    if (!this.scheduleError) {
+      try {
+        const times = (await this.store.list()).filter(d => d.state === 'scheduled').map(d => Date.parse(d.sendAt!))
+        delay = times.length ? Math.max(500, Math.min(60000, Math.min(...times) - this.now())) : 60000
+      } catch (error) {
+        if (!signal.aborted && generation === this.scheduleGeneration) this.scheduleError = this.safe(error)
+      }
+    }
+    if (signal.aborted || generation !== this.scheduleGeneration) return
+    this.scheduleTimer = setTimeout(() => { void this.schedulerPass(signal) }, delay)
+    this.scheduleTimer.unref?.()
   }
-  async stopScheduler():Promise<void>{this.scheduleActive=false;this.scheduleGeneration++;if(this.scheduleTimer)clearTimeout(this.scheduleTimer);this.scheduleController?.abort();await this.scheduleWork}
+  private async schedulerPass(signal: AbortSignal): Promise<void> {
+    if (signal.aborted || this.scheduleWork) return
+    // Queue edits during this pass are picked up when it re-arms. Never replace
+    // the in-flight promise that stopScheduler must drain.
+    this.scheduleWork = (async () => {
+      try {
+        if (this.startupCutoff !== undefined) {
+          await this.recover(signal, this.startupCutoff)
+          signal.throwIfAborted()
+          this.startupCutoff = undefined
+        }
+        await this.runScheduled(signal)
+        if (!signal.aborted) this.scheduleError = ''
+      } catch (error) {
+        if (!signal.aborted) this.scheduleError = this.safe(error)
+      }
+    })()
+    await this.scheduleWork
+    this.scheduleWork = undefined
+    if (!signal.aborted) await this.armSchedule()
+  }
+  async startScheduler(): Promise<void> {
+    if (this.scheduleActive) return
+    this.scheduleActive = true
+    const controller = this.scheduleController = new AbortController()
+    this.startupCutoff = this.now()
+    if (this.scheduleWork) await this.scheduleWork
+    await this.schedulerPass(controller.signal)
+  }
+  async stopScheduler(): Promise<void> {
+    this.scheduleActive = false
+    this.scheduleGeneration++
+    if (this.scheduleTimer) clearTimeout(this.scheduleTimer)
+    this.scheduleController?.abort()
+    await this.scheduleWork
+  }
   private async writeUpload(path: string, content: Buffer | AsyncIterable<Uint8Array>, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted(); await mkdir(dirname(path), { recursive: true, mode: 0o700 })
     const file = await open(path, 'wx', 0o600)
