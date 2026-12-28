@@ -275,6 +275,8 @@ export interface EmailConfig extends AccountConfig {
   consumerPollSeconds?: number
   /** Per-attachment and total-attachment byte cap. Default 20 MiB. */
   maxAttachmentBytes?: number
+  /** Shared local draft capacity across accounts. Default 50. */
+  maxDrafts?: number
   /** Unused IMAP connections close after this many ms. Default 60000. */
   idleTimeoutMs?: number
 }
@@ -295,6 +297,12 @@ export interface EndpointPreset {
 // Built-in endpoints and names come from providers.ts.
 
 export const EMAIL_PASSWORD_ENV = 'DSH_EMAIL_PASSWORD'
+
+export const DEFAULT_MAX_DRAFTS = 50
+export const MAX_DRAFTS = 300
+export function normalizeDraftLimit(value: unknown): number {
+  return clampInt(value, DEFAULT_MAX_DRAFTS, 1, MAX_DRAFTS)
+}
 
 export const DEFAULT_MAX_ATTACHMENT_BYTES = 20 * 1024 * 1024
 export const MIN_ATTACHMENT_BYTES = 1024
@@ -388,6 +396,7 @@ export interface ResolvedEmailSettings {
   /** Whether downloadDir was set explicitly (vs. the default). */
   downloadDirExplicit: boolean
   maxAttachmentBytes: number
+  maxDrafts: number
   idleTimeoutMs: number
   bodySearchFallback: boolean
   bodySearchLimit: number
@@ -646,6 +655,7 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     downloadDir: raw.downloadDir?.trim() || defaultDownloadDir(),
     downloadDirExplicit: (raw.downloadDir?.trim() ?? '') !== '',
     maxAttachmentBytes: normalizeAttachmentLimit(raw.maxAttachmentBytes),
+    maxDrafts: normalizeDraftLimit(raw.maxDrafts),
     idleTimeoutMs: clampInt(raw.idleTimeoutMs, DEFAULT_IDLE_TIMEOUT_MS, 5000, 600000),
     bodySearchFallback: raw.bodySearchFallback !== false,
     bodySearchLimit: clampInt(raw.bodySearchLimit, 30, 5, 200),

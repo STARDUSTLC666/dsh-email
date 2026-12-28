@@ -4,6 +4,7 @@ import { homedir } from 'node:os'
 import { basename, dirname, isAbsolute, join, resolve, sep } from 'node:path'
 import lockfile from 'proper-lockfile'
 import type { EmailSendResult, GraphSubmissionReceipt } from './types.js'
+import { MAX_DRAFTS, normalizeDraftLimit } from './config.js'
 import { scheduledTime } from './scheduled-time.js'
 import { canonicalAddress } from './recipient-policy.js'
 
@@ -177,15 +178,17 @@ export function draftFields(input: unknown): DraftFields {
 export class DraftStore {
   readonly root: string
   private readonly file: string
-  constructor(home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh')) {
+  constructor(home = process.env.DSH_HOME?.trim() || join(homedir(), '.dsh'), private readonly getLimit: () => unknown = () => undefined) {
     this.root = resolve(home, 'data/dsh-email'); this.file = join(this.root, 'drafts-v1.json')
   }
+  get maxDrafts(): number { return normalizeDraftLimit(this.getLimit()) }
   async list(): Promise<EmailDraft[]> { return (await this.load()).drafts }
   private async load(): Promise<Document> {
     try {
       if ((await stat(this.file)).size > 16 * 1024 * 1024) throw new Error('too large')
       const doc = JSON.parse(await readFile(this.file, 'utf8')) as Document
-      if (doc.version !== 1 || !Array.isArray(doc.drafts) || doc.drafts.length > 50 || new Set(doc.drafts.map(d => d.id)).size !== doc.drafts.length) throw new Error('invalid document')
+      // A lower preference blocks creation only. Existing drafts must stay readable and editable.
+      if (doc.version !== 1 || !Array.isArray(doc.drafts) || doc.drafts.length > MAX_DRAFTS || new Set(doc.drafts.map(d => d.id)).size !== doc.drafts.length) throw new Error('invalid document')
       for (const draft of doc.drafts) {
         if (!isId(draft.id) || !Number.isSafeInteger(draft.revision) || draft.revision < 1 || !['draft', 'scheduled', 'sending', 'sent', 'uncertain'].includes(draft.state)) throw new Error('invalid draft')
         draftFields(draft)
@@ -324,7 +327,8 @@ export class DraftStore {
     if (attachments.length > 10 || attachments.some(file => !isId(file.id) || !isAbsolute(file.path) || typeof file.filename !== 'string' || typeof file.owned !== 'boolean')) throw new DraftError('草稿最多 10 个有效本地附件')
     if (reply && !validReplyReference(reply)) throw new DraftError('回复草稿的原邮件编号或文件夹无效')
     return this.mutate(doc => {
-      if (doc.drafts.length >= 50) throw new DraftError('已有 50 份草稿，请先删除不再需要的草稿')
+      const limit = this.maxDrafts
+      if (doc.drafts.length >= limit) throw new DraftError('已达到 ' + limit + ' 份草稿的上限，请提高上限或删除不再需要的草稿。 / Draft limit reached (' + limit + '). Raise the limit or delete unused drafts.')
       const now = new Date().toISOString(), draft: EmailDraft = {
         ...draftFields(fields), id: randomUUID(), revision: 1, attachments, state: 'draft', createdAt: now, updatedAt: now,
         ...(reply ? { reply: { ...reply } } : {}),
@@ -351,7 +355,7 @@ export class DraftStore {
     for (const file of removed.attachments) await this.removeOwnedFile(id, file)
   }
   async removeMany(items: ReadonlyArray<{ id: unknown; revision: unknown }>, signal?: AbortSignal): Promise<DraftBatchRemoveResult> {
-    if (!Array.isArray(items) || items.length === 0 || items.length > 50) throw new DraftError('请选择 1 到 50 份要删除的草稿')
+    if (!Array.isArray(items) || items.length === 0 || items.length > MAX_DRAFTS) throw new DraftError('请选择 1 到 ' + MAX_DRAFTS + ' 份要删除的草稿')
     const normalized: Array<{ id: string; revision: number }> = []
     const seen = new Set<string>()
     for (const item of items) {

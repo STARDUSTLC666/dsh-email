@@ -409,3 +409,22 @@ test('Outlook Graph channel selection autosaves and keeps the separate authoriza
  view.change('Mail mode','receive-only')
  assert.equal(savedAccount(view).sendTransport,'graph')
 })
+
+test('draft limit shows the default, validates before autosave and respects read-only settings', async () => {
+  const view = await globalView()
+  const input = () => view.field('Draft limit').props
+  assert.equal(input().defaultValue, 50)
+  assert.equal(input().min, 1)
+  assert.equal(input().max, 300)
+  for (const valueAsNumber of [NaN, 0, 1.5, 301]) {
+    input().onBlur({ currentTarget: { valueAsNumber } })
+    assert.equal(await view.flush(), undefined)
+    assert.equal(input()['aria-invalid'], true)
+  }
+  input().onBlur({ currentTarget: { valueAsNumber: 300 } })
+  assert.equal((await view.flush()).value.maxDrafts, 300)
+  assert.equal(input()['aria-invalid'], undefined)
+  const readonly = await globalView({ maxDrafts: 175 }, { writable: false, locale: 'zh' })
+  assert.equal(readonly.field('草稿数量上限').props.defaultValue, 175)
+  assert.equal(readonly.field('草稿数量上限').props.disabled, true)
+})

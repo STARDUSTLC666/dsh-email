@@ -704,3 +704,16 @@ test('DraftWorkbench forwards the exact reviewed nonce on explicit send confirma
   await ui.flush()
   assert.equal(ui.calls.find(c => c.action === 'send').payload.nonce, 'one-use-fixture-nonce')
 })
+
+test('the draft list shows the live capacity and prevents copying over the limit without blocking edits', async () => {
+  const first = makeDraft(1)
+  const ui = mountDraftWorkbench({
+    initialDrafts: [first, makeDraft(2)],
+    onList: drafts => ({ drafts: structuredClone(drafts), accounts: ['default'], maxDrafts: 1 }),
+  })
+  await ui.flush()
+  assert.equal(ui.findAll(n => n.type === 'h2' && ui.textOf(n) === 'Local drafts · 2 / 1').length, 1)
+  await openDraft(ui, first)
+  assert.equal(ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Copy to a new draft')[0].props.disabled, true)
+  assert.ok(!composerSubject(ui).props.disabled)
+})

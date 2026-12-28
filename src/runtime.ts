@@ -200,7 +200,7 @@ export function createEmailRuntime(
     return pool
   }
 
-  const store = options.store ?? new DraftStore()
+  const store = options.store ?? new DraftStore(undefined, () => effectiveConfig().maxDrafts)
   const observed = new Map<string, AccountCapability>()
   const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
   const identityFor = (account: string, settings: ResolvedEmailSettings) => {

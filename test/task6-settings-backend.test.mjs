@@ -457,3 +457,18 @@ test('Graph channel survives both card writers and rejects invalid YAML values',
  const f=fixture(t)
  await assert.rejects(f.backend.save({...f.value(),accountsYaml:'work: {provider: outlook, user: fixture@outlook.com, sendTransport: bogus}\n'},0),/sendTransport/)
 })
+
+test('local draft capacity validates integer bounds and survives unrelated saves on both hosts', async t => {
+  for (const native of [false, true]) {
+    const f = fixture(t, {}, { native })
+    for (const maxDrafts of [null, '', '120', 0, 1.5, 301]) {
+      await assert.rejects(f.backend.save({ maxDrafts }, 0), /草稿数量上限/)
+    }
+    assert.equal(f.writes.length, 0)
+    await f.backend.save({ maxDrafts: 300 }, 0)
+    await f.backend.save({ newMailPopup: false }, 1)
+    assert.equal(f.value().maxDrafts, 300)
+    await f.backend.save({ maxDrafts: 1 }, 2)
+    assert.equal(f.value().maxDrafts, 1)
+  }
+})

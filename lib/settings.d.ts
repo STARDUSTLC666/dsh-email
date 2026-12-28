@@ -36,6 +36,7 @@ export interface EmailSettingsValue {
     trustedRecipientsYaml?: string;
     maxBodyChars: number;
     maxAttachmentBytes?: number;
+    maxDrafts?: number;
     downloadDir: string;
     accountsYaml: string;
     consumers?: Array<{

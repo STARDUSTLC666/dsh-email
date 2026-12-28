@@ -1316,7 +1316,7 @@ const auditFields = ['network', 'agentSendPolicy', 'mailMode', 'allowedDirectori
   'password', 'authUser', 'authPassword', 'apiKey', 'clientId', 'clientSecret', 'oauthProvider', 'oauthFlow', 'sendTransport', 'graphLoginUser',
   'authKind', 'receiveProtocol', 'pop3', 'imap', 'smtp', 'inboxFolder', 'saveSent', 'sentFolder', 'senderName',
   'replyLocale', 'uiLocale', 'replyTimeZone', 'newMailPopup', 'markReadOnOpen', 'downloadDir', 'maxBodyChars',
-  'maxAttachmentBytes', 'serverPresets', 'consumers', 'consumerPollSeconds'] as const
+  'maxAttachmentBytes', 'maxDrafts', 'serverPresets', 'consumers', 'consumerPollSeconds'] as const
 const accountAuditFields = ['network', 'agentSendPolicy', 'mailMode', 'proxy', 'sendTransport', 'graphLoginUser'] as const
 const auditChangedFields = new Set<string>([...auditFields, ...accountAuditFields.map(field => 'accountsYaml.' + field)])
 const auditCountFields = ['accounts', 'addresses', 'domains', 'denyAddresses', 'denyDomains', 'agentAddresses', 'allowedDirectories'] as const
@@ -1575,10 +1575,11 @@ export class EmailSettingsBackend {
       auditError = await this.publishSettings(section, expectedRevision)
     }
     else {
-      const savedLimit = this.userSection()?.maxAttachmentBytes
-      const section = value.maxAttachmentBytes === undefined && savedLimit !== undefined
-        ? { ...value, maxAttachmentBytes: savedLimit }
-        : value
+      const saved = this.userSection()
+      const section = { ...value }
+      for (const field of ['maxAttachmentBytes', 'maxDrafts'] as const) {
+        if (section[field] === undefined && saved?.[field] !== undefined) section[field] = saved[field] as number
+      }
       auditError = await this.publishSettings(section as unknown as Record<string, unknown>, expectedRevision)
     }
     // A deleted account must not leave its refresh token behind: the store is

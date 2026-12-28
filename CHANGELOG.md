@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.5.0 (2026-12-29)
+
+- 支持设置草稿箱上限（maxDrafts），可选 1–300 份，默认 50。调低上限不会删除或隐藏已有草稿，草稿文件仍受 16 MiB 保护。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。见 [#84](https://github.com/STARDUSTLC666/dsh-email/issues/84)。
+- Set the local draft limit from 1 to 300. The default remains 50. Lowering it preserves existing drafts.
+- 升级共享更新组件至 0.2.14。在支持按包名筛选的 DSH 上，周期检查只读取受管插件，减少空闲时的主线程停顿。见 [dsh-suite#3](https://github.com/STARDUSTLC666/dsh-suite/issues/3)。
+- Limit periodic update scans to managed bundles on hosts that support filtering by name.
+
 ## 1.4.2 (2026-12-27)
 
 - 修复 DSH 0.3.0-rc.3 启动时更新组件读取未注入的 root 导致的崩溃。服务端和网页端均兼容 Cordis 4.1 和 4.2。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。

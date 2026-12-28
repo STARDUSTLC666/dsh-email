@@ -1,5 +1,5 @@
 import z from 'schemastery'
-import { normalizeGraphLoginUser, ENDPOINT_DEFAULTS, MAX_ATTACHMENT_BYTES, mailHostProblem, MIN_ATTACHMENT_BYTES, normalizeAttachmentLimit, normalizeSettingsEndpoint, PROVIDER_NAMES, splitMailHost, type EmailConfig } from './config.js'
+import { normalizeGraphLoginUser, ENDPOINT_DEFAULTS, MAX_ATTACHMENT_BYTES, MAX_DRAFTS, normalizeDraftLimit, mailHostProblem, MIN_ATTACHMENT_BYTES, normalizeAttachmentLimit, normalizeSettingsEndpoint, PROVIDER_NAMES, splitMailHost, type EmailConfig } from './config.js'
 import { posix, win32 } from 'node:path'
 import type { NetworkPreference } from './network.js'
 import type { AgentSendPolicy } from './types.js'
@@ -43,6 +43,7 @@ export const EmailSettingsSchema: z = z.object({
   trustedRecipientsYaml: z.string().default(''),
   maxBodyChars: z.number().default(20000),
   maxAttachmentBytes: z.number(),
+  maxDrafts: z.number().min(1).max(MAX_DRAFTS).step(1),
   downloadDir: z.string().default(''),
   accountsYaml: z.string().role('secret').default(''),
   consumers: z.array(z.object({
@@ -95,6 +96,7 @@ export interface EmailSettingsValue {
   trustedRecipientsYaml?: string
   maxBodyChars: number
   maxAttachmentBytes?: number
+  maxDrafts?: number
   downloadDir: string
   accountsYaml: string
   consumers?: Array<{ id: string; account: string; folder?: string; senders?: string[]; subject?: string; enabled?: boolean }>
@@ -131,6 +133,7 @@ export function toSettingsBase(config: EmailConfig): Partial<EmailSettingsValue>
     ...(config.markReadOnOpen !== undefined ? { markReadOnOpen: config.markReadOnOpen } : {}),
     ...(config.trustedRecipientsYaml !== undefined ? { trustedRecipientsYaml: config.trustedRecipientsYaml } : {}),
     ...(config.maxBodyChars !== undefined ? { maxBodyChars: config.maxBodyChars } : {}),
+    ...(config.maxDrafts !== undefined ? { maxDrafts: normalizeDraftLimit(config.maxDrafts) } : {}),
     ...(config.maxAttachmentBytes !== undefined ? { maxAttachmentBytes: normalizeAttachmentLimit(config.maxAttachmentBytes) } : {}),
     ...(config.consumers !== undefined ? { consumers: config.consumers.map(consumer => ({ ...consumer })) } : {}),
     ...(config.consumerPollSeconds !== undefined ? { consumerPollSeconds: config.consumerPollSeconds } : {}),
@@ -231,6 +234,7 @@ export function toEmailConfig(value: EmailSettingsValue, user?: Partial<EmailSet
   if (has('markReadOnOpen')) set('markReadOnOpen', draft.markReadOnOpen)
   if (has('trustedRecipientsYaml')) set('trustedRecipientsYaml', draft.trustedRecipientsYaml)
   if (has('maxBodyChars')) set('maxBodyChars', draft.maxBodyChars)
+  if (has('maxDrafts')) set('maxDrafts', draft.maxDrafts)
   if (has('maxAttachmentBytes')) set('maxAttachmentBytes', draft.maxAttachmentBytes)
   if (has('consumers')) set('consumers', draft.consumers)
   if (has('consumerPollSeconds')) set('consumerPollSeconds', draft.consumerPollSeconds)
@@ -384,6 +388,10 @@ export function validateSettingsValue(value: EmailSettingsValue, extraProviders:
   }
   if (isSet(draft.maxBodyChars) && (draft.maxBodyChars < 1000 || draft.maxBodyChars > 200000)) {
     throw new Error('正文截断上限必须在 1000-200000 之间，收到 ' + describeValue(draft.maxBodyChars))
+  }
+  const draftLimit = draft.maxDrafts
+  if (draftLimit !== undefined && (!Number.isSafeInteger(draftLimit) || draftLimit < 1 || draftLimit > MAX_DRAFTS)) {
+    throw new Error('草稿数量上限必须是 1 到 ' + MAX_DRAFTS + ' 之间的整数 / The draft limit must be a whole number from 1 to ' + MAX_DRAFTS + '.')
   }
   const attachmentLimit = draft.maxAttachmentBytes
   if (attachmentLimit !== undefined && (!Number.isSafeInteger(attachmentLimit) || attachmentLimit < MIN_ATTACHMENT_BYTES || attachmentLimit > MAX_ATTACHMENT_BYTES)) {

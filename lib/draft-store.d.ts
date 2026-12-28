@@ -101,9 +101,11 @@ export declare class DraftError extends Error {
 export declare function draftFields(input: unknown): DraftFields;
 /** Private, bounded local drafts. File locks protect separate DSH processes and atomic replacement preserves old data on failure. */
 export declare class DraftStore {
+    private readonly getLimit;
     readonly root: string;
     private readonly file;
-    constructor(home?: string);
+    constructor(home?: string, getLimit?: () => unknown);
+    get maxDrafts(): number;
     list(): Promise<EmailDraft[]>;
     private load;
     private write;

@@ -302,3 +302,19 @@ test('UIDVALIDITY 变化时重建基线，而不是把重编号的 uid 当成新
   assert.equal(after.newCount, 1)
   assert.deepEqual(after.messages.map((m) => m.uid), [4])
 })
+
+test('the local draft limit follows live settings without reconnecting the mailbox', t => {
+  const { runtime, state } = fixture(t, { ...account, maxDrafts: 80 })
+  const pool = runtime.getPool()
+  assert.equal(runtime.store.maxDrafts, 80)
+  state.user = { maxDrafts: 300 }
+  assert.equal(runtime.store.maxDrafts, 300)
+  assert.equal(runtime.getEffectiveSettings().maxDrafts, 300)
+  assert.equal(runtime.getPool(), pool)
+  state.user = {}
+  assert.equal(runtime.store.maxDrafts, 80)
+  const unconfigured = fixture(t, {})
+  assert.equal(unconfigured.runtime.store.maxDrafts, 50)
+  unconfigured.state.user = { maxDrafts: 1 }
+  assert.equal(unconfigured.runtime.store.maxDrafts, 1)
+})

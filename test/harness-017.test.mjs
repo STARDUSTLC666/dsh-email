@@ -17,7 +17,7 @@ test('rule saves preserve credentials, and an older account autosave cannot rest
 })
 
 test('0.1.7 reads live Config references and writes the owning entry without resetting advanced fields', async t => {
-  let value = { provider: 'outlook', user: 'me@example.com', authKind: 'password', password: 'fixture', maxAttachmentBytes: 3145728, accountsYaml: undefined, accounts: {} }
+  let value = { provider: 'outlook', user: 'me@example.com', authKind: 'password', password: 'fixture', maxAttachmentBytes: 3145728, maxDrafts: undefined, accountsYaml: undefined, accounts: {} }
   let revision = 4
   const refs = Object.fromEntries(Object.keys(value).map(key => [key, { get: () => value[key] }]))
   const calls = []
@@ -51,7 +51,10 @@ test('0.1.7 reads live Config references and writes the owning entry without res
   await assert.rejects(backend.save({ user: 'stale@example.com' }, 4), /conflict/)
   await assert.rejects(backend.save({ maxAttachmentBytes: 1 }, 5), /1 KiB/)
   const limit = 40 * 1024 * 1024
-  const saved = await backend.save({ maxAttachmentBytes: limit }, 5)
+  assert.equal(runtime.store.maxDrafts, 50)
+  const saved = await backend.save({ maxAttachmentBytes: limit, maxDrafts: 300 }, 5)
+  assert.equal(saved.settings.value.maxDrafts, 300)
+  assert.equal(runtime.store.maxDrafts, 300)
   assert.equal(saved.settings.value.maxAttachmentBytes, limit)
   assert.equal(runtime.getEffectiveSettings().maxAttachmentBytes, limit)
   await backend.save({ accountsYaml: '' }, 6)

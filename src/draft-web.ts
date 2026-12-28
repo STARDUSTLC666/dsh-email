@@ -3,7 +3,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createReadStream } from 'node:fs'
 import { mkdir, open, stat } from 'node:fs/promises'
 import { basename, dirname, resolve } from 'node:path'
-import { draftAttachmentLimit, MAX_DRAFT_ATTACHMENT_BYTES, normalizeAttachmentLimit } from './config.js'
+import { draftAttachmentLimit, MAX_DRAFT_ATTACHMENT_BYTES, MAX_DRAFTS, normalizeAttachmentLimit } from './config.js'
 import { DraftError, DraftStore, draftFields, type DraftAttachment, type EmailDraft } from './draft-store.js'
 import { assertRecipientsAllowed, matchRecipients, parseRecipientPolicies, serializeRecipientPolicies, RecipientPolicyError } from './recipient-policy.js'
 import { messageOf, redactCredentials } from './mail-client.js'
@@ -83,7 +83,7 @@ export class EmailDraftBackend {
   private scheduleError = ''
   private readonly scheduleGrants = new WeakMap<object,{plan:Plan;sendAt:string;exec:any;agent:unknown;callId:unknown;signal:unknown;expires:number}>()
   private readonly webBroker = createWebMailInvocationBroker(exec => this.coordinator().plan(exec.arguments as object, this.store.root), () => authenticatedMail.getStore())
-  constructor(private readonly runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'> & Partial<Pick<EmailRuntime, 'outgoing' | 'store'>>, private readonly settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, private readonly options: Options = {}) { this.store = options.store ?? runtime.store ?? new DraftStore() }
+  constructor(private readonly runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'> & Partial<Pick<EmailRuntime, 'outgoing' | 'store'>>, private readonly settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, private readonly options: Options = {}) { this.store = options.store ?? runtime.store ?? new DraftStore(undefined, () => runtime.getSettingsValue()?.maxDrafts) }
   private coordinator() { if (!this.runtime.outgoing) throw authorizationRequired(); return this.runtime.outgoing }
   private raw(draft: EmailDraft): OutgoingInput { return Object.freeze({ requestId: requestIdFor(draft), account: draft.account, to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, ...(draft.html ? {html:draft.html} : {}), attachments:Object.freeze(draft.attachments.map(file=>file.path)), attachmentNames:Object.freeze(draft.attachments.map(file=>file.filename)), ...(draft.reply ? {reply:Object.freeze({...draft.reply})}: {}) }) }
   private async prepared(raw: OutgoingInput, source: 'web' | 'tool', signal?: AbortSignal, validate:()=>Promise<boolean>|boolean=()=>true) {
@@ -186,7 +186,7 @@ export class EmailDraftBackend {
         const settings = this.runtime.getEffectiveSettings()
         attachmentLimits = Object.fromEntries([...settings.accounts].map(([name, config]) => [name, draftAttachmentLimit(settings.maxAttachmentBytes, config.transport)]))
       } catch { /* Drafts remain usable before account setup. */ }
-      return { drafts: (await this.store.list()).map(view), accounts: snapshot.accounts, attachmentLimits, attachmentLimit: this.attachmentCap(''), revision: snapshot.settings.revision, writable: snapshot.writable, schedulerActive:this.scheduleActive, ...(this.scheduleError?{scheduleError:this.scheduleError}:{}) }
+      return { drafts: (await this.store.list()).map(view), maxDrafts: this.store.maxDrafts, accounts: snapshot.accounts, attachmentLimits, attachmentLimit: this.attachmentCap(''), revision: snapshot.settings.revision, writable: snapshot.writable, schedulerActive:this.scheduleActive, ...(this.scheduleError?{scheduleError:this.scheduleError}:{}) }
     }
     if (body.action === 'rules') {
       const snapshot = await this.settings.snapshot()
@@ -207,7 +207,7 @@ export class EmailDraftBackend {
     if (body.action === 'create') return view(await this.create({ ...body, attachments: [] }, signal)) // Browser attachments only come from its file chooser.
     if (body.action === 'deleteMany') {
       if (body.confirmed !== true) throw new DraftError('请先确认删除所选本地草稿与上传副本')
-      if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > 50) throw new DraftError('请选择 1 到 50 份要删除的草稿')
+      if (!Array.isArray(body.items) || body.items.length === 0 || body.items.length > MAX_DRAFTS) throw new DraftError('请选择 1 到 ' + MAX_DRAFTS + ' 份要删除的草稿')
       const items = body.items.map(entry => {
         if (!entry || typeof entry !== 'object' || Array.isArray(entry)) throw new DraftError('草稿编号或版本号无效，请刷新列表后重试')
         const raw = entry as Record<string, unknown>

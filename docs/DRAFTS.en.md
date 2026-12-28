@@ -57,7 +57,9 @@ Blocked addresses and domains still stop delivery before an SMTP connection. Hos
 
 Drafts live at `DSH_HOME/data/dsh-email/drafts-v1.json`, with uploads under `draft-uploads`. Without DSH_HOME the default is `~/.dsh`. Profiles sharing DSH_HOME share drafts; accounts resolve against the current profile and the actual identity appears in review.
 
-You can save 50 drafts, with up to 100 KiB of text and 10 attachments per draft. Open Email → Accounts → Attachment size limit to choose 20, 25, 30, 35 or 40 MiB, or enter a custom value. The default is 20 MiB in total. SMTP drafts accept up to 40 MiB and AgentMail drafts up to 4 MiB, subject to your configured limit.
+Open Email → Accounts → Draft limit to set the number of local drafts shared by all accounts (maxDrafts, a whole number from 1 to 300, default 50). Press Enter or leave the field to autosave. Every listed entry counts, including scheduled and sent drafts. Lowering the limit keeps existing drafts available to edit, send or delete. At or above the limit, raise it or remove unused entries before creating or copying drafts. The draft data file still has a separate 16 MiB limit.
+
+Each draft allows up to 100 KiB of text and 10 attachments. Open Email → Accounts → Attachment size limit to choose 20, 25, 30, 35 or 40 MiB, or enter a custom value. The default is 20 MiB in total. SMTP drafts accept up to 40 MiB and AgentMail drafts up to 4 MiB, subject to your configured limit.
 
 The draft limit counts the original attachments. Mail servers can also limit the entire encoded message, including headers, body and Base64-encoded attachments. A typical 40 MiB binary attachment occupies about 55 MiB after encoding.
 

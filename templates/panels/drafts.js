@@ -220,6 +220,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   const lastCheckedRef = useRef(null);
   const shiftHeldRef = useRef(false);
   const dirty = !!selected && !!form && JSON.stringify(form) !== JSON.stringify(draftForm(selected));
+  const full = data.drafts.length >= (data.maxDrafts ?? 50);
   const locked = !selected || selected.state !== 'draft';
   const sender = form?.account || defaultAccount;
   const live = useDraftRecipientCheck(editorOpen && !locked, sender, form?.to || '', form?.cc || '', form?.bcc || '');
@@ -635,7 +636,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
       selected.state === 'uncertain' || selected.state === 'sending' ? h(W.Status, { tone: 'warn' },
         selected.error || dt('提交尚未留下回执。先核对邮箱，再刷新列表；不要重复发送。', 'No receipt yet. Check your mailbox, then refresh the list. Do not send again.')) : null,
       h('div', { className: uiCss.actions },
-        h(W.Button, { variant: 'ghost', disabled: busy || selected.state === 'sending' || dirty, onClick: () => setLocalAction('copy') }, dt('复制为新草稿', 'Copy to a new draft')),
+        h(W.Button, { variant: 'ghost', disabled: busy || full || selected.state === 'sending' || dirty, title: full ? t('draft.full') : undefined, onClick: () => setLocalAction('copy') }, dt('复制为新草稿', 'Copy to a new draft')),
         h(W.Button, { variant: 'danger', disabled: busy || selected.state === 'sending', onClick: () => setLocalAction('delete') }, dt('删除本地草稿', 'Delete local draft'))))) : null;
 
   const closing = pending?.kind === 'close';
@@ -691,9 +692,10 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   return h(React.Fragment, null,
     active ? h('section', { className: draftCss.drafts, 'aria-label': dt('邮件草稿', 'Email drafts') },
       h('header', { className: draftCss.toolbar },
-        h('h2', { 'data-dsh-serif': '' }, dt('本地草稿', 'Local drafts') + ' · ' + data.drafts.length),
+        h('h2', { 'data-dsh-serif': '' }, dt('本地草稿', 'Local drafts') + ' · ' + data.drafts.length + ' / ' + (data.maxDrafts ?? 50)),
         h(W.Button, { icon: 'refresh', 'aria-busy': busy || undefined, disabled: busy, onClick: () => { setListNotice(null); void run(reload); } }, dt('刷新列表', 'Refresh list'))),
       h('p', { className: draftCss.hint }, dt('草稿只保存在本机。模型可用 email_draft 准备内容，你在这里编辑、预览和确认发送。添加附件或检查发送预览时会自动保存编辑。', 'Drafts stay on this device. Ask the model to prepare one with email_draft, then edit, review and confirm here. Adding attachments or reviewing a send saves your edits automatically.')),
+      full ? h(W.Status, { tone: 'warning' }, t('draft.full')) : null,
       !editorOpen && !batchDeleteOpen ? h(W.Status, { tone: 'error' }, error) : null,
       !editorOpen && !batchDeleteOpen && listNotice ? h(W.Status, { tone: listNotice.tone }, listNotice.text) : null,
       data.drafts.length ? h('div', { className: draftCss.draftList, 'data-dsh-card': '' },

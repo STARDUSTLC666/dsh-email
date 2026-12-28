@@ -1,6 +1,6 @@
 /** Harness 0.1.7 keeps editable fields in the profile and supplies live references. */
 import z from '@deepseek-ai/schemastery'
-import type { EmailConfig } from './config.js'
+import { MAX_DRAFTS, type EmailConfig } from './config.js'
 
 /** Optional collections must not materialize schema's built-in empty default. */
 const optional = (schema: z): z => { delete schema.meta.default; return schema }
@@ -37,6 +37,7 @@ export const Config: z = z.object({
   accounts: z.dict(z.any()).role('secret').volatile(), defaultAccount: z.string().volatile(),
   accountsYaml: z.string().role('secret').volatile(), serverPresets: z.string().volatile(),
   trustedRecipientsYaml: z.string().volatile(),
+  maxDrafts: z.number().min(1).max(MAX_DRAFTS).step(1).volatile(),
   maxAttachmentBytes: z.number().volatile(), bodySearchFallback: z.boolean().volatile(),
   bodySearchLimit: z.number().volatile(), idleTimeoutMs: z.number().volatile(),
   consumers: z.array(z.object({ id: z.string(), account: z.string(), folder: z.string().default('INBOX'), senders: z.array(z.string()).default([]), subject: z.string().default(''), enabled: z.boolean().default(true) })).volatile(),

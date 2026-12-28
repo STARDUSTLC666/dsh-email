@@ -214,6 +214,8 @@ export interface EmailConfig extends AccountConfig {
     consumerPollSeconds?: number;
     /** Per-attachment and total-attachment byte cap. Default 20 MiB. */
     maxAttachmentBytes?: number;
+    /** Shared local draft capacity across accounts. Default 50. */
+    maxDrafts?: number;
     /** Unused IMAP connections close after this many ms. Default 60000. */
     idleTimeoutMs?: number;
 }
@@ -236,6 +238,9 @@ export interface EndpointPreset {
     label?: string;
 }
 export declare const EMAIL_PASSWORD_ENV = "DSH_EMAIL_PASSWORD";
+export declare const DEFAULT_MAX_DRAFTS = 50;
+export declare const MAX_DRAFTS = 300;
+export declare function normalizeDraftLimit(value: unknown): number;
 export declare const DEFAULT_MAX_ATTACHMENT_BYTES: number;
 export declare const MIN_ATTACHMENT_BYTES = 1024;
 export declare const MAX_ATTACHMENT_BYTES: number;
@@ -326,6 +331,7 @@ export interface ResolvedEmailSettings {
     /** Whether downloadDir was set explicitly (vs. the default). */
     downloadDirExplicit: boolean;
     maxAttachmentBytes: number;
+    maxDrafts: number;
     idleTimeoutMs: number;
     bodySearchFallback: boolean;
     bodySearchLimit: number;

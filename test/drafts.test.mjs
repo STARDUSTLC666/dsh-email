@@ -2,6 +2,7 @@ import test from 'node:test'
 import { attachDraftOutgoing, authenticatedDraftClient } from './draft-auth-fixture.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, writeFile, stat, rm, mkdir } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { join, dirname } from 'node:path'
 import { DraftStore, draftFields } from '../lib/draft-store.js'
 import { EmailDraftBackend, EMAIL_DRAFT_ROUTE, installEmailDrafts } from '../lib/draft-web.js'
@@ -16,7 +17,7 @@ async function setup(t, sender) {
   const runtime = { getSettingsValue: () => value, getEffectiveSettings: () => resolveEmailSettings(config), getPool: () => ({ async sendPrepared(...args) { sends.push(args); if (sender) return sender(...args); return { account: args[0], messageId: '<synthetic@example.test>', accepted: ['alice@example.test'], rejected: [], response: '250 accepted' } } }) }
   const settings = { snapshot: async () => ({ accounts: [...runtime.getEffectiveSettings().accounts.keys()], settings: { value, revision }, writable: true }), saveRecipientRules: async (text, expected) => { if (expected !== revision) throw Object.assign(new Error('settings changed'), { code: 'SETTINGS_CONFLICT' }); value.trustedRecipientsYaml = text; revision++ } }
   let now = Date.now()
-  const store = new DraftStore(home); attachDraftOutgoing(runtime, store)
+  const store = new DraftStore(home, () => value.maxDrafts); attachDraftOutgoing(runtime, store)
   const backend = authenticatedDraftClient(new EmailDraftBackend(runtime, settings, { store, now: () => now })).client
   return { home, store, backend, config, value, sends, runtime, tick: ms => { now += ms }, fields: { account: 'default', to: 'Alice <alice@example.test>', cc: 'bob@example.test', subject: '测试草稿', text: '纯文本内容' }, request: (body, headers = {}, signal) => backend.fetch(new Request('http://127.0.0.1' + EMAIL_DRAFT_ROUTE, { method: 'POST', headers: { 'content-type': 'application/json', 'x-dsh-email-draft': '1', ...headers }, body: JSON.stringify(body), signal })) }
 }
@@ -153,7 +154,7 @@ test('uploads are bounded, revision-checked and copied independently of deletion
   await assert.rejects(stat(stored.attachments[0].path), { code: 'ENOENT' })
   const preview = await x.backend.action({ action: 'preview', id: copied.id, revision: copied.revision }); assert.equal(preview.attachments[0].size, 11)
 })
-test('configured attachment caps and the 50-draft limit stop excessive data', async t => {
+test('configured attachment caps and the default 50-draft limit stop excessive data', async t => {
   const x = await setup(t), path = join(x.home, 'large.txt'); await writeFile(path, '1234567890'); x.config.maxAttachmentBytes = 5
   // The existing resolver clamps the cap to at least 1024 bytes.
   await writeFile(path, Buffer.alloc(2048)); x.config.maxAttachmentBytes = 1024
@@ -313,10 +314,10 @@ test('batch delete enforces confirmation, bounds, unique valid ids and carrier C
   const validItem = { id: draft.id, revision: draft.revision }
 
   await assert.rejects(x.backend.action({ action: 'deleteMany', items: [validItem] }), /请先确认/)
-  await assert.rejects(x.backend.action({ action: 'deleteMany', confirmed: true, items: [] }), /1 到 50/)
+  await assert.rejects(x.backend.action({ action: 'deleteMany', confirmed: true, items: [] }), /1 到 300/)
   await assert.rejects(
-    x.backend.action({ action: 'deleteMany', confirmed: true, items: Array.from({ length: 51 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, revision: 1 })) }),
-    /1 到 50/,
+    x.backend.action({ action: 'deleteMany', confirmed: true, items: Array.from({ length: 301 }, (_, i) => ({ id: `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`, revision: 1 })) }),
+    /1 到 300/,
   )
   await assert.rejects(x.backend.action({ action: 'deleteMany', confirmed: true, items: [validItem, validItem] }), /无效/)
   await assert.rejects(x.backend.action({ action: 'deleteMany', confirmed: true, items: [{ id: 'not-a-uuid', revision: 1 }] }), /无效/)
@@ -369,4 +370,48 @@ test('batch delete skips a scheduled draft that transitions into sending concurr
   assert.equal(finalList[0].id, scheduled.id)
   assert.equal(finalList[0].state, 'sent')
   assert.equal(finalList[0].receipt?.messageId, '<scheduled-race@example.test>')
+})
+
+test('draft limit supports 300 across accounts and lowering it leaves the entire file editable', async t => {
+  const x = await setup(t)
+  assert.equal((await x.backend.action({ action: 'list' })).maxDrafts, 50)
+  x.value.maxDrafts = 300
+  const first = await x.backend.create(x.fields)
+  const file = join(x.home, 'data/dsh-email/drafts-v1.json')
+  const doc = JSON.parse(await readFile(file, 'utf8'))
+  for (let i = 1; i < 299; i++) doc.drafts.push({ ...first, id: randomUUID(), account: 'other' })
+  await writeFile(file, JSON.stringify(doc))
+
+  const last = await x.backend.action({ action: 'create', ...x.fields })
+  await assert.rejects(x.backend.create({ ...x.fields, maxDrafts: 500 }), /300 份草稿/)
+  const full = await x.backend.action({ action: 'list' })
+  assert.equal(full.maxDrafts, 300)
+  assert.equal(full.drafts.length, 300)
+  x.value.maxDrafts = 1
+  assert.equal((await new DraftStore(x.home).list()).length, 300, 'even the default limit must allow reopening')
+  const current = await x.backend.action({ action: 'list' })
+  assert.equal(current.maxDrafts, 1)
+  assert.equal(current.drafts.length, 300)
+  await assert.rejects(x.backend.action({ action: 'copy', id: last.id, revision: last.revision, confirmed: true }), /1 份草稿/)
+  await assert.rejects(x.backend.create(x.fields), /1 份草稿/)
+  const updated = await x.backend.action({ action: 'update', id: first.id, revision: first.revision, ...x.fields, subject: 'Kept', attachments: [] })
+  assert.equal(updated.subject, 'Kept')
+  const items = current.drafts.filter(d => d.id !== first.id).map(({ id, revision }) => ({ id, revision }))
+  const removed = await x.backend.action({ action: 'deleteMany', items, confirmed: true })
+  assert.equal(removed.removed.length, 299)
+  assert.equal((await x.store.get(first.id)).subject, 'Kept')
+  await assert.rejects(x.backend.create(x.fields), /1 份草稿/)
+  x.value.maxDrafts = 2
+  await x.backend.create(x.fields)
+  assert.equal((await x.store.list()).length, 2)
+})
+
+test('the absolute draft count guard preserves oversized documents without truncation', async t => {
+  const x = await setup(t)
+  const first = await x.backend.create(x.fields)
+  const file = join(x.home, 'data/dsh-email/drafts-v1.json')
+  const oversized = JSON.stringify({ version: 1, drafts: Array.from({ length: 301 }, () => ({ ...first, id: randomUUID() })) })
+  await writeFile(file, oversized)
+  await assert.rejects(x.store.create(x.fields), /已保留原文件/)
+  assert.equal(await readFile(file, 'utf8'), oversized)
 })

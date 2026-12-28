@@ -272,6 +272,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "global.sendApprovalRisk": "关闭后，所有账号的模型发信、回复和转发将不再逐次询问，未列入可信名单的收件人也可能直接收到邮件。禁止收件人规则和宿主权限继续生效；草稿页仍需手动确认发送。",
                 "global.downloadDirLabel": "附件下载目录（默认保存在当前工作区）",
                 "global.downloadDirPlaceholder": "留空使用默认",
+                "global.maxDrafts": "草稿数量上限",
+                "global.maxDraftsHint": "所有账号共用，默认 50 份。调低上限不会删除已有草稿。",
+                "global.maxDraftsRange": "请输入 1 到 300 之间的整数。",
+                "draft.full": "已达到草稿数量上限。请在邮箱账号设置中提高上限，或删除不再需要的草稿。",
                 "global.attachmentLimit": "附件大小上限",
                 "global.attachmentCustom": "自定义（MiB）",
                 "global.attachmentHint": "默认 20 MiB。每封草稿按原始附件合计，最多 40 MiB，AgentMail 最多 4 MiB。邮箱服务器可能另有整封邮件大小限制。",
@@ -479,6 +483,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "global.sendApprovalRisk": "With this off, model-initiated sends, replies and forwards skip this plugin's confirmation for every account, including recipients outside the trusted list. Blocked-recipient rules and host permissions still apply. Drafts still require manual send confirmation.",
                 "global.downloadDirLabel": "Attachment download directory (defaults to the current workspace)",
                 "global.downloadDirPlaceholder": "Leave empty for the default",
+                "global.maxDrafts": "Draft limit",
+                "global.maxDraftsHint": "All accounts share this limit. The default is 50. Lowering it keeps existing drafts.",
+                "global.maxDraftsRange": "Enter a whole number from 1 to 300.",
+                "draft.full": "Draft limit reached. Increase the limit in Accounts or delete unused drafts.",
                 "global.attachmentLimit": "Attachment size limit",
                 "global.attachmentCustom": "Custom (MiB)",
                 "global.attachmentHint": "Defaults to 20 MiB. Drafts allow up to 40 MiB of original attachments in total, or 4 MiB for AgentMail. Mail servers may also limit the encoded message size.",
@@ -792,6 +800,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Si se desactiva, los envíos, respuestas y reenvíos iniciados por el modelo omiten la confirmación del complemento en todas las cuentas, incluso para destinatarios no incluidos en la lista de confianza. Las reglas de destinatarios bloqueados y los permisos del host siguen aplicándose. Los borradores aún requieren confirmación manual para enviar.",
                 "global.downloadDirPlaceholder": "Déjalo vacío para usar el valor predeterminado",
+                "global.maxDrafts": "Límite de borradores",
+                "global.maxDraftsHint": "El límite es compartido por todas las cuentas. El valor predeterminado es 50. Reducirlo conserva los borradores existentes.",
+                "global.maxDraftsRange": "Introduce un número entero entre 1 y 300.",
+                "draft.full": "Límite de borradores alcanzado. Auméntalo en Cuentas o elimina los borradores que ya no necesites.",
                 "global.attachmentLimit": "Límite de tamaño de los adjuntos",
                 "global.attachmentCustom": "Personalizado (MiB)",
                 "global.attachmentHint": "El valor predeterminado es 20 MiB. Cada borrador admite hasta 40 MiB de adjuntos originales en total, o 4 MiB con AgentMail. El servidor también puede limitar el tamaño del correo codificado.",
@@ -921,6 +933,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Si cette option est désactivée, les envois, réponses et transferts lancés par le modèle ne demandent plus la confirmation de ce module pour aucun compte, y compris pour les destinataires hors liste de confiance. Les règles de blocage des destinataires et les autorisations de l’hôte restent appliquées. L’envoi des brouillons nécessite toujours une confirmation manuelle.",
                 "global.downloadDirPlaceholder": "Laissez vide pour utiliser la valeur par défaut",
+                "global.maxDrafts": "Nombre maximal de brouillons",
+                "global.maxDraftsHint": "La limite est commune à tous les comptes (50 par défaut). La réduire conserve les brouillons existants.",
+                "global.maxDraftsRange": "Saisissez un nombre entier entre 1 et 300.",
+                "draft.full": "Limite de brouillons atteinte. Augmentez-la dans Comptes ou supprimez les brouillons inutiles.",
                 "global.attachmentLimit": "Taille maximale des pièces jointes",
                 "global.attachmentCustom": "Personnalisée (MiB)",
                 "global.attachmentHint": "La valeur par défaut est de 20 MiB. Un brouillon accepte jusqu’à 40 MiB de pièces jointes d’origine au total, ou 4 MiB avec AgentMail. Le serveur peut aussi limiter la taille du message encodé.",
@@ -1050,6 +1066,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Ist diese Option deaktiviert, überspringen vom Modell gestartete Sendungen, Antworten und Weiterleitungen in allen Konten die Bestätigung dieses Plugins, auch bei Empfängern außerhalb der Vertrauensliste. Regeln für gesperrte Empfänger und Host-Berechtigungen gelten weiterhin. Entwürfe müssen weiterhin manuell zum Senden bestätigt werden.",
                 "global.downloadDirPlaceholder": "Leer lassen, um den Standard zu verwenden",
+                "global.maxDrafts": "Maximale Anzahl an Entwürfen",
+                "global.maxDraftsHint": "Das Limit gilt für alle Konten zusammen. Der Standardwert ist 50. Beim Senken bleiben vorhandene Entwürfe erhalten.",
+                "global.maxDraftsRange": "Geben Sie eine ganze Zahl von 1 bis 300 ein.",
+                "draft.full": "Entwurfslimit erreicht. Erhöhen Sie das Limit unter „Konten“ oder löschen Sie nicht mehr benötigte Entwürfe.",
                 "global.attachmentLimit": "Größenlimit für Anhänge",
                 "global.attachmentCustom": "Benutzerdefiniert (MiB)",
                 "global.attachmentHint": "Standardmäßig 20 MiB. Pro Entwurf sind insgesamt bis zu 40 MiB an Originalanhängen möglich, bei AgentMail bis zu 4 MiB. Der Mailserver kann die Größe der kodierten Nachricht zusätzlich begrenzen.",
@@ -1179,6 +1199,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "オフにすると、モデルによる送信・返信・転送は、信頼リストにない宛先を含め、すべてのアカウントでこのプラグインの確認を省略します。禁止宛先ルールとホスト権限は引き続き適用されます。下書きの送信には引き続き手動確認が必要です。",
                 "global.downloadDirPlaceholder": "空欄でデフォルトを使用",
+                "global.maxDrafts": "下書き件数の上限",
+                "global.maxDraftsHint": "全アカウント共通で、既定は 50 件です。上限を下げても既存の下書きは削除されません。",
+                "global.maxDraftsRange": "1～300 の整数を入力してください。",
+                "draft.full": "下書きの上限に達しました。アカウント設定で上限を引き上げるか、不要な下書きを削除してください。",
                 "global.attachmentLimit": "添付ファイルのサイズ上限",
                 "global.attachmentCustom": "カスタム（MiB）",
                 "global.attachmentHint": "既定値は 20 MiB です。下書き 1 通あたり、元の添付ファイルの合計は最大 40 MiB、AgentMail では 4 MiB です。メールサーバー側でエンコード後のサイズが制限される場合があります。",
@@ -1308,6 +1332,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Se desativada, esta extensão não solicitará confirmação para envios, respostas e encaminhamentos iniciados pelo modelo em nenhuma conta, inclusive para destinatários fora da lista de confiança. As regras de destinatários bloqueados e as permissões do host continuam valendo. Rascunhos ainda exigem confirmação manual para envio.",
                 "global.downloadDirPlaceholder": "Deixe vazio para usar o padrão",
+                "global.maxDrafts": "Limite de rascunhos",
+                "global.maxDraftsHint": "Todas as contas compartilham o limite. O padrão é 50. Reduzir o limite mantém os rascunhos existentes.",
+                "global.maxDraftsRange": "Insira um número inteiro de 1 a 300.",
+                "draft.full": "Limite de rascunhos atingido. Aumente o limite em Contas ou exclua rascunhos desnecessários.",
                 "global.attachmentLimit": "Limite de tamanho dos anexos",
                 "global.attachmentCustom": "Personalizado (MiB)",
                 "global.attachmentHint": "O padrão é 20 MiB. Cada rascunho permite até 40 MiB de anexos originais no total, ou 4 MiB com AgentMail. O servidor também pode limitar o tamanho da mensagem codificada.",
@@ -1437,6 +1465,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "При отключении отправка, ответы и пересылка по инициативе модели во всех аккаунтах будут обходить подтверждение этого плагина, в том числе для адресатов вне списка доверенных. Правила блокировки получателей и разрешения хоста продолжают действовать. Отправку черновиков по-прежнему нужно подтверждать вручную.",
                 "global.downloadDirPlaceholder": "Оставьте пустым, чтобы использовать значение по умолчанию",
+                "global.maxDrafts": "Лимит черновиков",
+                "global.maxDraftsHint": "Общий лимит для всех аккаунтов. По умолчанию — 50. При снижении лимита черновики сохраняются.",
+                "global.maxDraftsRange": "Введите целое число от 1 до 300.",
+                "draft.full": "Достигнут лимит черновиков. Увеличьте лимит в настройках аккаунтов или удалите ненужные черновики.",
                 "global.attachmentLimit": "Максимальный размер вложений",
                 "global.attachmentCustom": "Свой лимит (MiB)",
                 "global.attachmentHint": "По умолчанию 20 MiB. Общий размер исходных вложений в черновике может достигать 40 MiB, а в AgentMail — 4 MiB. Почтовый сервер может отдельно ограничивать размер закодированного письма.",
@@ -6195,6 +6227,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             const [networkProxyText, setNetworkProxyText] = useState("");
             const networkProxySavedRef = useRef(undefined);
             const [policyAddressesText, setPolicyAddressesText] = useState(null);
+            const [invalidDraftLimit, setInvalidDraftLimit] = useState(false);
             const [directoryText, setDirectoryText] = useState(null);
             /**
              * 服务器预设的初始快照（同样只在 load 时取一次）。预设编辑器的卡片列表由它派生：
@@ -6256,6 +6289,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     networkProxySavedRef.current = next.network?.proxyUrl;
                     setPolicyAddressesText(null);
                     setDirectoryText(null);
+                    setInvalidDraftLimit(false);
                     // 新快照 = 新的 accountsYaml 基线：卡片产物作废，签名对齐，免得回存一次。
                     savedYamlRef.current = next.accountsYaml || "";
                     accountsYamlRef.current = next.accountsYaml || "";
@@ -6665,6 +6699,25 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                             h("label", null, t("global.downloadDirLabel")),
                             fieldInput("text", draft.downloadDir, (v) => update({ downloadDir: v }), t("global.downloadDirPlaceholder")),
                         ]),
+                        h("label", { className: "dshe-field" }, t("global.maxDrafts"),
+                            h("input", {
+                                key: draft.maxDrafts ?? 50, type: "number", min: 1, max: 300, step: 1, required: true,
+                                defaultValue: draft.maxDrafts ?? 50, disabled: snapshot?.writable === false,
+                                "aria-label": t("global.maxDrafts"), "aria-invalid": invalidDraftLimit || undefined,
+                                onInput: () => setInvalidDraftLimit(false),
+                                onBlur: event => {
+                                    const maxDrafts = event.currentTarget.valueAsNumber;
+                                    const valid = Number.isInteger(maxDrafts) && maxDrafts >= 1 && maxDrafts <= 300;
+                                    setInvalidDraftLimit(!valid);
+                                    if (valid && maxDrafts !== (draft.maxDrafts ?? 50)) update({ maxDrafts });
+                                },
+                                onKeyDown: event => {
+                                    if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+                                },
+                            })),
+                        h("div", { className: "dshe-hint" }, invalidDraftLimit
+                            ? h("span", { role: "alert" }, t("global.maxDraftsRange"))
+                            : t("global.maxDraftsHint") + " " + t("global.maxDraftsRange")),
                         h(AttachmentLimitField, {
                             bytes: draft.maxAttachmentBytes,
                             disabled: snapshot?.writable === false,
