@@ -1,12 +1,10 @@
-import { randomUUID } from 'node:crypto'
-import { mkdir, open, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
 import { simpleParser } from 'mailparser'
 import { mailContentId, richEmailBody } from './rich-body.js'
 import { compile as compileHtmlToText } from 'html-to-text'
 import type { ResolvedEmailSettings } from './config.js'
 import { clampInt } from './config.js'
-import { extractMessageIds, messageMatchesQuery, type OriginalDigest } from './mail-client.js'
+import { writeDownloadedAttachment, extractMessageIds, messageMatchesQuery, type OriginalDigest } from './mail-client.js'
 import { flattenAddresses, sanitizeFilename, truncateText } from './parse.js'
 import { Pop3CommandError, Pop3WireError, withPop3, type Pop3Wire, type Pop3WireOptions } from './pop3-wire.js'
 import type { EmailAttachmentResult, EmailListResult, EmailReadResult, EmailSearchOptions, EmailSearchResult, EmailWatchResult, ListedMessage } from './types.js'
@@ -40,7 +38,7 @@ export class Pop3Client {
     if (this.closed) throw new Error('POP3 账号已关闭，请重试')
     combined.throwIfAborted(); this.active.add(controller)
     const previous = this.queues.get(name) ?? Promise.resolve()
-    const next = previous.catch(() => {}).then(() => { combined.throwIfAborted(); return withPop3(cfg, fn, combined, this.options) })
+    const next = previous.catch(() => {}).then(() => { combined.throwIfAborted(); return withPop3(cfg, fn, combined, this.options, { accountId: name, input: cfg.network }) })
     this.queues.set(name, next)
     let onAbort: () => void = () => {}
     try { return await Promise.race([next, new Promise<never>((_, reject) => { onAbort = () => reject(combined.reason); combined.addEventListener('abort', onAbort, { once: true }); if (combined.aborted) onAbort() })]) }
@@ -182,10 +180,7 @@ export class Pop3Client {
       const attachment = await this.attachmentOf(wire, uid, index, byteLimit)
       const content = attachment.content
       const filename = sanitizeFilename(attachment.filename), dir = this.settings.downloadDirExplicit ? this.settings.downloadDir : workspace ? join(workspace, '.dsh-email-downloads') : this.settings.downloadDir
-      wire.signal.throwIfAborted(); await mkdir(dir, { recursive: true }); const path = join(dir, randomUUID() + '-' + filename), handle = await open(path, 'wx', 0o600)
-      try { wire.signal.throwIfAborted(); await handle.writeFile(content); wire.signal.throwIfAborted() }
-      catch (error) { await handle.close(); await unlink(path).catch(() => {}); throw error }
-      finally { await handle.close() }
+      const path = await writeDownloadedAttachment(dir,filename,content,wire.signal)
       return { account: name, uid, filename, contentType: attachment.contentType, size: content.length, path }
     }, signal)
   }

@@ -70,7 +70,7 @@ export declare class EwsClient {
      * not say. Asked once per account; any failure means "unknown" and never blocks sending.
      */
     private sizeLimit;
-    sendMime(name: string, raw: Buffer, signal?: AbortSignal): Promise<{
+    sendMime(name: string, raw: Buffer, recheck: () => Promise<void>, signal?: AbortSignal): Promise<{
         response: string;
     }>;
     /** The folder messages leave: the workbench sends a path, or nothing for the account's inbox. */

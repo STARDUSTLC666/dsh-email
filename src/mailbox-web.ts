@@ -35,10 +35,10 @@ export class EmailMailboxBackend {
   private images = new Map<string, ImageTicket>()
   private folderTickets = new Map<string, FolderTicket>()
   constructor(
-    private runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getPool'>,
+    private runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getMailboxSettings' | 'getPool'>,
     private drafts: EmailDraftBackend,
     private download: typeof downloadPublicBytes = downloadPublicBytes,
-    /**
+    /*
      * Local address book. Omitted by embedders and protocol fixtures that do not
      * want a browser-only, filesystem-backed side effect; the contacts actions
      * then answer with a clear error and message harvesting is skipped.
@@ -69,8 +69,10 @@ export class EmailMailboxBackend {
     if (!this.contacts || entries.length === 0) return Promise.resolve()
     return this.contacts.observe(entries, { self: this.selfAddresses() }).then(() => {}, () => {})
   }
-  private fingerprint(account: string) {
-    return createHash('sha256').update(JSON.stringify(this.runtime.getEffectiveSettings().accounts.get(account))).digest('hex')
+  private fingerprint(account: string, settings = this.runtime.getEffectiveSettings()) {
+    const cfg = settings.accounts.get(account)
+    if (!cfg) throw new Error('账号设置已改变，请刷新后重新操作 / Account changed; refresh before continuing')
+    return createHash('sha256').update(JSON.stringify(cfg)).digest('hex')
   }
   private unchanged(account: string, fingerprint: string) {
     if (this.fingerprint(account) !== fingerprint) throw new Error('账号设置已改变，请刷新后重新操作 / Account changed; refresh before continuing')
@@ -100,7 +102,7 @@ export class EmailMailboxBackend {
         const { account, folder, uid, uidValidity, attachment } = ticket
         bytes = await this.runtime.getPool().readInlineAttachment({ account, folder, uid, uidValidity, attachment, index: image.attachment }, 2 * 1024 * 1024, signal)
       } else bytes = Buffer.from(image.source.slice(image.source.indexOf(',') + 1), 'base64')
-      signal.throwIfAborted()
+      signal?.throwIfAborted()
       this.unchanged(ticket.account, ticket.fingerprint)
       const mime = rasterMime(bytes)
       if (!mime) throw new Error('unsupported image')
@@ -122,15 +124,11 @@ export class EmailMailboxBackend {
       await this.addressBook().remove(body.id, signal)
       return { ok: true }
     }
-    const settings = this.runtime.getEffectiveSettings(),
-      account =
-        typeof body.account === 'string' && body.account
-          ? body.account
-          : settings.defaultAccount,
-      cfg = settings.accounts.get(account)
-    if (!cfg) throw new Error('账号不存在，请重新选择')
-    const accountFingerprint = this.fingerprint(account)
-    if (body.action === 'accounts')
+    if (body.action === 'accounts') {
+      const settings = this.runtime.getMailboxSettings
+        ? this.runtime.getMailboxSettings()
+        : this.runtime.getEffectiveSettings()
+      if (!settings) return { accounts: [], defaultAccount: '' }
       return {
         accounts: [...settings.accounts].map(([name, c]) => ({
           name,
@@ -138,9 +136,16 @@ export class EmailMailboxBackend {
           api: c.transport === 'agentmail',
           incoming: c.transport ?? 'imap',
           trashSupported: !c.transport || c.transport === 'ews',
+          inboxFolder: c.inboxFolder,
         })),
         defaultAccount: settings.defaultAccount,
       }
+    }
+    const settings = this.runtime.getEffectiveSettings()
+    const account = typeof body.account === 'string' && body.account ? body.account : settings.defaultAccount
+    const cfg = settings.accounts.get(account)
+    if (!cfg) throw new Error('账号不存在，请重新选择')
+    const accountFingerprint = this.fingerprint(account, settings)
     const pool = this.runtime.getPool(),
       folder =
         typeof body.folder === 'string' && body.folder
@@ -148,7 +153,11 @@ export class EmailMailboxBackend {
           : cfg.inboxFolder
     if (folder.length > 1024 || /[\r\n\0]/.test(folder))
       throw new Error('无效文件夹')
-    if (body.action === 'folders') return pool.folders(account, false, signal, { refresh: body.refresh === true })
+    if (body.action === 'folders') {
+      const rows = await pool.folders(account, false, signal, { refresh: body.refresh === true })
+      this.unchanged(account, accountFingerprint)
+      return rows
+    }
     if (body.action === 'folderCreate' || body.action === 'folderRename' || body.action === 'folderDelete' || body.action === 'folderPurge' || body.action === 'folderPreview') {
       if (cfg.transport) throw new Error('文件夹管理仅支持 IMAP 账号 / Folder management requires IMAP')
       const path = folderPath(body.path)
@@ -245,7 +254,15 @@ export class EmailMailboxBackend {
             until,
             signal,
           )
-      await this.observe((result.messages ?? []).flatMap(row => row.from ?? []))
+      // An account can be reassigned while the server or local address book
+      // is busy. Check before harvesting and again before returning the rows.
+      signal?.throwIfAborted()
+      this.unchanged(account, accountFingerprint)
+      if (this.contacts) {
+        await this.observe((result.messages ?? []).flatMap(row => row.from ?? []))
+        signal?.throwIfAborted()
+        this.unchanged(account, accountFingerprint)
+      }
       return result
     }
     const uid = body.uid
@@ -259,8 +276,19 @@ export class EmailMailboxBackend {
       )
     )
       throw new Error('请从邮件列表重新选择邮件')
+    if (body.action === 'jumpRead') {
+      // A cross-plugin hint may be stale. Never change the seen flag or
+      // harvest contacts while the workbench is verifying this message.
+      const message = await pool.read(account, uid, folder, signal, { markRead: false })
+      if (message.account !== account || message.folder !== folder || message.uid !== uid) {
+        throw new Error('邮件标识不匹配 / Message identity mismatch')
+      }
+      return this.present(message, accountFingerprint)
+    }
     if (body.action === 'read') {
       const message = await pool.read(account, uid, folder, signal)
+      signal?.throwIfAborted()
+      this.unchanged(account, accountFingerprint)
       // Learn every party of the conversation, then let the caller render names.
       await this.observe([...(message.from ?? []), ...(message.to ?? []), ...(message.cc ?? [])])
       return this.present(message, accountFingerprint)
@@ -378,6 +406,7 @@ export class EmailMailboxBackend {
           )
         )
           return fail(400)
+        const accountFingerprint = this.fingerprint(account, settings)
         const file = await this.runtime
           .getPool()
           .downloadAttachment(
@@ -389,7 +418,10 @@ export class EmailMailboxBackend {
             signal,
           )
         try {
-          const bytes = await readFile(file.path)
+          signal?.throwIfAborted()
+          this.unchanged(account, accountFingerprint)
+          const bytes = await readFile(file.path, { signal })
+          this.unchanged(account, accountFingerprint)
           if (
             bytes.length >
             this.runtime.getEffectiveSettings().maxAttachmentBytes

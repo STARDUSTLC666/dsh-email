@@ -189,9 +189,7 @@ function scoreContact(contact: EmailContact, needle: string): number {
   if (contact.address.startsWith(needle)) return 1
   if (name !== '' && name.startsWith(needle)) return 2
   const keys = (contact.keys ?? '').toLowerCase()
-  if (keys !== '') {
-    for (const token of keys.split(' ')) if (token.startsWith(needle)) return 3
-  }
+  if (keys !== '' && !needle.includes(' ') && (keys.startsWith(needle) || keys.includes(' ' + needle))) return 3
   if (contact.address.includes(needle)) return 4
   if (name.includes(needle)) return 5
   if (keys !== '' && keys.includes(needle)) return 6
@@ -316,9 +314,14 @@ export class ContactsStore {
 
   async list(): Promise<EmailContact[]> {
     return this.withDb(db => {
-      const rows = db.prepare(`SELECT ${COLUMNS} FROM contact ORDER BY
-        CASE source WHEN 'manual' THEN 0 ELSE 1 END, uses DESC, last_seen_at DESC, name, address`).all() as unknown as ContactRow[]
-      return rows.map(toContact).sort(compareContacts)
+      // Stream in approximate rank order so the locale-aware sort starts with
+      // long ordered runs and does not retain two complete copies of the book.
+      const contacts: EmailContact[] = []
+      for (const row of db.prepare(`SELECT ${COLUMNS} FROM contact ORDER BY
+        CASE source WHEN 'manual' THEN 0 ELSE 1 END, uses DESC, last_seen_at DESC, name, address`).iterate()) {
+        contacts.push(toContact(row as unknown as ContactRow))
+      }
+      return contacts.sort(compareContacts)
     })
   }
 
@@ -330,17 +333,26 @@ export class ContactsStore {
   async suggest(query: string, limit = 8): Promise<EmailContact[]> {
     const needle = String(query ?? '').trim().toLowerCase()
     const capped = Math.max(1, Math.min(50, Math.trunc(limit) || 8))
-    const rows = await this.list()
-    if (needle === '') return rows.slice(0, capped)
-    const scored: { contact: EmailContact; score: number }[] = []
-    for (const contact of rows) {
-      const score = scoreContact(contact, needle)
-      if (score >= 0) scored.push({ contact, score })
-    }
-    return scored
-      .sort((a, b) => a.score - b.score || compareContacts(a.contact, b.contact))
-      .slice(0, capped)
-      .map(row => row.contact)
+    return this.withDb(db => {
+      // Keep only the requested head. SQLite lower() cannot reproduce the
+      // Unicode case folding or locale tie-breaks of the browser.
+      const ranked: { contact: EmailContact; score: number }[] = []
+      for (const row of db.prepare(`SELECT ${COLUMNS} FROM contact`).iterate()) {
+        const contact = toContact(row as unknown as ContactRow)
+        const score = needle === '' ? 0 : scoreContact(contact, needle)
+        if (score < 0) continue
+        let at = ranked.length
+        while (at > 0) {
+          const prev = ranked[at - 1]
+          if ((prev.score - score || compareContacts(prev.contact, contact)) <= 0) break
+          at--
+        }
+        if (at >= capped) continue
+        ranked.splice(at, 0, { contact, score })
+        if (ranked.length > capped) ranked.pop()
+      }
+      return ranked.map(row => row.contact)
+    })
   }
 
   async save(input: ContactSaveInput, signal?: AbortSignal): Promise<EmailContact> {
@@ -370,8 +382,8 @@ export class ContactsStore {
         }
         // The user typed an address that is already collected under its automatic
         // entry: fold that row into the edited one instead of leaving a duplicate.
-        db.prepare('UPDATE contact SET uses = MAX(uses, ?), last_seen_at = ? WHERE id = ?')
-          .run(byAddress.uses, target.last_seen_at || byAddress.last_seen_at, target.id)
+        target.uses = Math.max(target.uses, byAddress.uses)
+        if (byAddress.last_seen_at > target.last_seen_at) target.last_seen_at = byAddress.last_seen_at
         db.prepare('DELETE FROM contact WHERE id = ?').run(byAddress.id)
       }
       if (!target) {
@@ -390,8 +402,10 @@ export class ContactsStore {
       }
       const nextName = nameProvided ? name : target.name
       const nextNote = noteProvided ? note : target.note
-      db.prepare(`UPDATE contact SET source = 'manual', name = ?, address = ?, note = ?, keys = ?, updated_at = ? WHERE id = ?`).run(
-        nextName, address, nextNote, contactMatchKeys(nextName, address), now, target.id,
+      const keys = contactMatchKeys(nextName, address)
+      db.prepare(`UPDATE contact SET source = 'manual', name = ?, address = ?, note = ?, keys = ?, updated_at = ?,
+        uses = ?, last_seen_at = ? WHERE id = ?`).run(
+        nextName, address, nextNote, keys, now, target.uses, target.last_seen_at, target.id,
       )
       return toContact({
         ...target,
@@ -400,7 +414,7 @@ export class ContactsStore {
         note: nextNote,
         source: 'manual',
         updated_at: now,
-        keys: contactMatchKeys(nextName, address),
+        keys,
       })
     }, signal)
   }
@@ -434,16 +448,16 @@ export class ContactsStore {
       if (!entry || typeof entry !== 'object') continue
       let address: string
       try { address = normalizeAddress(entry.address) } catch { continue }
-      if (self.has(address) || seen.has(address)) continue
+      if (self.has(address) || seen.get(address)) continue
       const name = normalizeContactName(entry.name)
-      seen.set(address, name !== address ? name : '')
+      seen.set(address, name.toLowerCase() !== address ? name : '')
     }
     if (seen.size === 0) return { added: 0, updated: 0 }
     const now = options.now ?? new Date().toISOString()
     return this.mutate(db => {
       let added = 0, updated = 0
       const find = db.prepare(`SELECT ${COLUMNS} FROM contact WHERE address = ?`)
-      const grow = db.prepare('UPDATE contact SET uses = uses + 1, last_seen_at = ? WHERE id = ?')
+      const grow = db.prepare('UPDATE contact SET uses = MIN(uses + 1, ?), last_seen_at = MAX(last_seen_at, ?) WHERE id = ?')
       const complete = db.prepare('UPDATE contact SET name = ?, keys = ?, updated_at = ? WHERE id = ?')
       const insert = db.prepare(`INSERT INTO contact (${COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       for (const [address, name] of seen) {
@@ -454,7 +468,7 @@ export class ContactsStore {
           if (existing.source === 'auto' && existing.name === '' && name !== '') {
             complete.run(name, contactMatchKeys(name, address), now, existing.id)
           }
-          grow.run(now, existing.id)
+          grow.run(Number.MAX_SAFE_INTEGER, now, existing.id)
           updated += 1
           continue
         }
@@ -469,12 +483,14 @@ export class ContactsStore {
       }
       if (added > 0) {
         const auto = Number((db.prepare(`SELECT COUNT(*) AS n FROM contact WHERE source = 'auto'`).get() as { n: number }).n) || 0
-        if (auto > MAX_AUTO_CONTACTS) {
+        const total = Number((db.prepare('SELECT COUNT(*) AS n FROM contact').get() as { n: number }).n)
+        const excess = Math.max(auto - MAX_AUTO_CONTACTS, total - MAX_CONTACTS)
+        if (excess > 0) {
           // Forget the least-used correspondents first; curated rows never go.
           db.prepare(`DELETE FROM contact WHERE id IN (
             SELECT id FROM contact WHERE source = 'auto'
             ORDER BY uses ASC, last_seen_at ASC, name, address
-            LIMIT ?)`).run(auto - MAX_AUTO_CONTACTS)
+            LIMIT ?)`).run(excess)
         }
       }
       return { added, updated }

@@ -7,6 +7,7 @@
  * warns that `localhost` "may cause issues with client firewalls".
  */
 import type { OAuth2TokenStore } from './oauth2.js';
+import { type NetworkInput } from './network.js';
 import { type PastedCallbackResult } from './loopback-oauth.js';
 export declare const GOOGLE_AUTH_URL = "https://accounts.google.com/o/oauth2/v2/auth";
 export declare const GOOGLE_TOKEN_URL = "https://oauth2.googleapis.com/token";
@@ -19,6 +20,7 @@ export interface GoogleAccount {
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
     proxy?: string;
+    network?: NetworkInput;
 }
 interface Repository {
     read(): OAuth2TokenStore;

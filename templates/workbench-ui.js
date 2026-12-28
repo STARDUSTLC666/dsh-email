@@ -310,7 +310,7 @@ function createWorkbenchUI(React, require) {
               onClick: () => (isLast ? finish() : onStep?.(step + 1, true)),
             }, isLast ? l('完成引导', 'Done') : l('下一步', 'Next'))))));
   }
-  function Page({ title, navigation, actions, children, workbench = false, showUpdates = false, className, lang = 'zh', tourSteps = null, tourStorageKey = 'dsh-email.tour.v1', onTourCopyPrompt, onTourOpen }) {
+  function Page({ title, navigation, actions, children, workbench = false, showUpdates = false, className, lang = 'zh', autoTour = true, tourSteps = null, tourStorageKey = 'dsh-email.tour.v1', onTourCopyPrompt, onTourOpen }) {
     const [style, setStyle] = useDshStyle(React);
     const [font, setFont] = useDshFont(React);
     const rootRef = React.useRef ? React.useRef(null) : { current: null };
@@ -321,14 +321,14 @@ function createWorkbenchUI(React, require) {
     const isEn = String(lang).startsWith('en');
 
     React.useEffect?.(() => {
-      if (!workbench || !hasTour || readEmailTourDone(tourStorageKey)) return undefined;
+      if (!workbench || !autoTour || !hasTour || readEmailTourDone(tourStorageKey)) return undefined;
       const timer = setTimeout(() => {
         if (!readEmailTourDone(tourStorageKey)) {
           setTour({ open: true, step: 0, manual: false });
         }
       }, 280);
       return () => clearTimeout(timer);
-    }, [workbench, hasTour, tourStorageKey]);
+    }, [workbench, autoTour, hasTour, tourStorageKey]);
 
     function closeTour(restoreFocus = false) {
       writeEmailTourDone(tourStorageKey);

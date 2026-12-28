@@ -1,14 +1,143 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { getEventListeners, once } from 'node:events'
 import { createServer as httpServer } from 'node:http'
 import { createServer as httpsServer } from 'node:https'
 import { connect as connectTcp, createServer } from 'node:net'
-import { createServer as tlsServer } from 'node:tls'
-import { readFileSync } from 'node:fs'
+import { connect as connectTls, createServer as tlsServer } from 'node:tls'
+import { createTlsFixture } from './tls-fixture.mjs'
 import { brotliCompressSync, deflateRawSync, deflateSync, gzipSync } from 'node:zlib'
 import { resolveEmailSettings } from '../lib/index.js'
+import { resolveNetwork } from '../lib/network.js'
 import { fetchWithProxy, openProxiedSocket, parseProxyUrl, resolveProxyUrl } from '../lib/proxy.js'
 import { startHttpProxy, startSocks5Proxy } from './helpers/proxy-peer.mjs'
+import * as proxyApi from '../lib/proxy.js'
+
+test('requestWithSocket closes an owned socket when invalid headers fail before ClientRequest creation', async () => {
+  const { Socket } = await import('node:net'), socket = new Socket()
+  await assert.rejects(async () => proxyApi.requestWithSocket(new URL('http://fixture.invalid/'), { headers: { 'x-fixture': 'bad\r\nheader' } }, socket))
+  assert.equal(socket.destroyed, true)
+})
+
+test('requestWithSocket cleanup covers synchronous setup failures and keeps their original errors', async t => {
+  const normalizationError = new Error('synthetic method normalization failure')
+  const signalError = new Error('synthetic signal accessor failure')
+  const optionError = new Error('synthetic timeout accessor failure')
+  const urlError = new Error('synthetic URL accessor failure')
+  const brokenUrl = Object.defineProperty(new URL('http://synthetic.invalid/'), 'hostname', { get() { throw urlError } })
+  const cases = [
+    ['option accessor', {}, error => error === optionError, Object.defineProperty({}, 'timeoutMs', { get() { throw optionError } })],
+    ['URL accessor', {}, error => error === urlError, {}, brokenUrl],
+    ['ClientRequest method validation', { method: 'BAD METHOD' }, error => error instanceof TypeError && error.code === 'ERR_INVALID_HTTP_TOKEN'],
+    ['method normalization', { method: { toUpperCase() { throw normalizationError } } }, error => error === normalizationError],
+    ['signal accessor', Object.defineProperty({}, 'signal', { get() { throw signalError } }), error => error === signalError],
+    ['body serialization', { body: new Blob(['synthetic']) }, error => error instanceof TypeError],
+    ['header normalization', { headers: { 'x-synthetic': 'bad\r\nheader' } }, error => error instanceof TypeError],
+  ]
+  for (const [name, init, expectedError, options, url = new URL('http://synthetic.invalid/')] of cases) await t.test(name, async t => {
+    const peers = new Set(), received = []
+    const server = createServer(peer => {
+      peers.add(peer); peer.on('error', () => {}); peer.once('close', () => peers.delete(peer))
+      peer.on('data', data => received.push(data))
+    })
+    await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+    const accepted = once(server, 'connection')
+    const socket = connectTcp({ host: '127.0.0.1', port: server.address().port })
+    t.after(async () => { socket.destroy(); for (const peer of peers) peer.destroy(); await new Promise(resolve => server.close(resolve)) })
+    await Promise.all([once(socket, 'connect'), accepted])
+    await assert.rejects(async () => proxyApi.requestWithSocket(url, init, socket, options), expectedError)
+    assert.equal(socket.destroyed, true, 'the owned client socket must be destroyed before failure returns')
+    await new Promise(resolve => setTimeout(resolve, 100))
+    assert.equal(peers.size, 0, 'the loopback peer must close without fixture cleanup')
+    assert.equal(Buffer.concat(received).length, 0, 'invalid setup must not send any request')
+  })
+})
+
+async function heldSocksPeer(t, holdAt) {
+  const sockets = new Set(), received = []
+  let reached
+  const held = new Promise(resolve => { reached = resolve })
+  const server = createServer(socket => {
+    sockets.add(socket); socket.on('error', () => {}); socket.once('close', () => sockets.delete(socket))
+    let buffered = Buffer.alloc(0), phase = 'selection'
+    socket.on('data', data => {
+      received.push(data); buffered = Buffer.concat([buffered, data])
+      for (;;) {
+        let size
+        if (phase === 'selection') {
+          if (buffered.length < 2) return
+          size = 2 + buffered[1]
+        } else if (phase === 'authentication') {
+          if (buffered.length < 2 || buffered.length < 3 + buffered[1]) return
+          size = 3 + buffered[1] + buffered[2 + buffered[1]]
+        } else if (phase === 'CONNECT') {
+          if (buffered.length < 5) return
+          size = 7 + buffered[4]
+        } else return
+        if (buffered.length < size) return
+        buffered = buffered.subarray(size)
+        if (phase === holdAt) { phase = 'held'; reached(socket); return }
+        if (phase === 'selection') { phase = 'authentication'; socket.write(Buffer.from([5, 2])) }
+        else { phase = 'CONNECT'; socket.write(Buffer.from([1, 0])) }
+      }
+    })
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { for (const socket of sockets) socket.destroy(); await new Promise(resolve => server.close(resolve)) })
+  return { sockets, received, held, port: server.address().port }
+}
+
+for (const phase of ['selection', 'authentication', 'CONNECT']) {
+  test('SOCKS cancellation closes the real socket during ' + phase + ' and ignores late replies', async t => {
+    const p = await heldSocksPeer(t, phase), controller = new AbortController()
+    const reason = new Error('synthetic SOCKS cancellation')
+    const pending = openProxiedSocket('socks5h://synthetic-user:synthetic-pass@127.0.0.1:' + p.port, 'unresolvable.synthetic.invalid', 465, { timeoutMs: 10000, signal: controller.signal })
+    const rejected = assert.rejects(pending, error => error === reason)
+    const peer = await p.held, before = Buffer.concat(p.received)
+    controller.abort(reason)
+    await rejected
+    await new Promise(resolve => setTimeout(resolve, 100))
+    const peersBeforeLateReply = p.sockets.size
+    peer.write(Buffer.from(phase === 'selection' ? [5, 2] : phase === 'authentication' ? [1, 0] : [5, 0, 0, 1, 127, 0, 0, 1, 0, 25]), () => {})
+    await new Promise(resolve => setTimeout(resolve, 30))
+    assert.equal(peersBeforeLateReply, 0, 'cancelled SOCKS peer must close before any late success and the original handshake timeout')
+    assert.equal(p.sockets.size, 0)
+    assert.deepEqual(Buffer.concat(p.received), before, 'late replies must not trigger credentials, CONNECT or more handshake traffic')
+    assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
+    if (phase === 'selection') assert.equal(before.includes(Buffer.from('synthetic-user')), false)
+    if (phase === 'CONNECT') assert.equal(before.includes(Buffer.from('unresolvable.synthetic.invalid')), true, 'SOCKS5h must send the target hostname to the proxy')
+  })
+}
+
+test('SOCKS cancellation during TCP establishment leaves no live peer or greeting', async t => {
+  const peers = new Set(), received = []
+  const server = createServer(peer => {
+    peers.add(peer); peer.on('error', () => {}); peer.once('close', () => peers.delete(peer)); peer.on('data', data => received.push(data))
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(async () => { for (const peer of peers) peer.destroy(); await new Promise(resolve => server.close(resolve)) })
+  const controller = new AbortController(), reason = new Error('synthetic TCP cancellation')
+  const pending = openProxiedSocket('socks5://127.0.0.1:' + server.address().port, 'unresolvable.synthetic.invalid', 465, { signal: controller.signal })
+  controller.abort(reason)
+  await assert.rejects(pending, error => error === reason)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  assert.equal(peers.size, 0)
+  assert.equal(Buffer.concat(received).length, 0)
+  assert.equal(getEventListeners(controller.signal, 'abort').length, 0)
+})
+
+test('requestWithSocket uses exactly the supplied connected socket without resolving the URL host', async () => {
+  assert.equal(typeof proxyApi.requestWithSocket, 'function')
+  let requests = 0
+  const server = httpServer(async (req, res) => { requests++; let body = ''; for await (const chunk of req) body += chunk; res.end(req.method + ':' + body) })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const socket = connectTcp({ host: '127.0.0.1', port: server.address().port })
+  try {
+    await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+    const response = await proxyApi.requestWithSocket(new URL('http://must-not-resolve.invalid/submit'), { method: 'POST', body: 'synthetic-body' }, socket, { env: {}, timeoutMs: 1000 })
+    assert.equal(await response.text(), 'POST:synthetic-body'); assert.equal(requests, 1)
+  } finally { socket.destroy(); await new Promise(resolve => server.close(resolve)) }
+})
 
 /** A CONNECT proxy that answers with `status`, then echoes whatever it tunnels. */
 async function stubProxy(status = 200) {
@@ -95,7 +224,7 @@ test('an unreachable proxy reports itself instead of the mail host', async () =>
   await assert.rejects(openProxiedSocket('http://127.0.0.1:1', 'smtp.example.test', 465), /无法连接代理/)
 })
 
-test('the proxy survives config resolution and is validated there', () => {
+test('the proxy survives config resolution and is validated for the selected target route', () => {
   const base = { provider: 'gmail', user: 'user@gmail.com', password: 'fixture-only' }
   const settings = resolveEmailSettings({ ...base, proxy: '127.0.0.1:7897' })
   assert.equal(settings.accounts.get('default').proxy, '127.0.0.1:7897')
@@ -104,17 +233,28 @@ test('the proxy survives config resolution and is validated there', () => {
   assert.equal(named.accounts.get('work').proxy, 'http://127.0.0.1:7897')
   const overridden = resolveEmailSettings({ ...base, proxy: 'http://127.0.0.1:7897', accounts: { work: { user: 'work@gmail.com', password: 'fixture-only', provider: 'gmail', proxy: 'socks5://127.0.0.1:1080' } } })
   assert.equal(overridden.accounts.get('work').proxy, 'socks5://127.0.0.1:1080')
-  assert.throws(() => resolveEmailSettings({ ...base, proxy: 'ftp://127.0.0.1:21' }), /代理地址无效/)
+  const invalid = resolveEmailSettings({ ...base, proxy: 'ftp://127.0.0.1:21' }).accounts.get('default')
+  assert.equal(invalid.network.legacyGlobalProxy, 'ftp://127.0.0.1:21')
+  assert.throws(() => resolveNetwork(invalid.network, { protocol: 'imap', ...invalid.imap }, {}), error => error.code === 'NETWORK_CONFIG')
+  assert.throws(() => parseProxyUrl(invalid.network.legacyGlobalProxy), /不支持的代理协议/)
+  const selected = resolveNetwork(overridden.accounts.get('work').network, { protocol: 'imap', ...overridden.accounts.get('work').imap }, {})
+  assert.equal(selected.source, 'legacy-account')
+  assert.equal(selected.proxyUrl, 'socks5://127.0.0.1:1080')
   assert.equal(resolveEmailSettings(base).accounts.get('default').proxy, undefined)
 })
 
 test('an HTTPS proxy must pass TLS certificate validation before CONNECT credentials are sent',async t=>{
   const sockets=new Set(),received=[]
-  const server=tlsServer({key:readFileSync(new URL('./fixtures/smtp-test-key.pem',import.meta.url)),cert:readFileSync(new URL('./fixtures/smtp-test-ca.pem',import.meta.url))},socket=>socket.on('data',data=>received.push(data.toString())))
+  const server=tlsServer({key:TEST_KEY,cert:TEST_CERT},socket=>socket.on('data',data=>received.push(data.toString())))
   server.on('connection',socket=>{sockets.add(socket);socket.on('error',()=>{});socket.on('close',()=>sockets.delete(socket))});server.on('tlsClientError',()=>{})
-  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>{for(const socket of sockets)socket.destroy();server.close()})
+  await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(async()=>{for(const socket of sockets)socket.destroy();await new Promise(resolve=>server.close(resolve))})
   await assert.rejects(openProxiedSocket('https://fixture-user:fixture-password@127.0.0.1:'+server.address().port,'smtp.example.test',465),/certificate|self.signed|verify|证书/i)
   assert.equal(received.length,0)
+  await assert.rejects(
+    openProxiedSocket('https://fixture-user:fixture-password@127.0.0.1:'+server.address().port,'smtp.example.test',465,{tls:{ca:TEST_CERT,servername:'absent-fixture.invalid'}}),
+    error=>error.code==='PROXY_UNREACHABLE'&&/altnames/.test(error.message),
+  )
+  assert.equal(received.length,0,'wrong-SAN proxy must not receive CONNECT or proxy credentials')
 })
 
 test('direct mode ignores inherited environment proxies and proxy parse failures hide URL credentials', () => {
@@ -137,15 +277,45 @@ test('cancelling a pending CONNECT closes the proxy socket before its timeout',a
   assert.equal(sockets.size,0);
 });
 
-const TEST_KEY = readFileSync(new URL('./fixtures/smtp-test-key.pem', import.meta.url))
-const TEST_CERT = readFileSync(new URL('./fixtures/smtp-test-ca.pem', import.meta.url))
+const { key: TEST_KEY, cert: TEST_CERT } = createTlsFixture()
 
 async function startHttpsTarget(t, handler) {
-  const server = httpsServer({ key: TEST_KEY, cert: TEST_CERT }, handler)
+  const observed = { requestEntries: 0, applicationBytes: 0 }
+  const server = httpsServer({ key: TEST_KEY, cert: TEST_CERT }, (req, res) => { observed.requestEntries++; handler(req, res) })
+  server.on('secureConnection', socket => socket.on('data', chunk => { observed.applicationBytes += chunk.length }))
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => new Promise(resolve => server.close(resolve)))
-  return { port: server.address().port, url: `https://localhost:${server.address().port}` }
+  return { port: server.address().port, url: `https://localhost:${server.address().port}`, observed }
 }
+
+test('HTTPS target observer records a partial request before end', { timeout: 5000 }, async t => {
+  const chunks = []; let completedBodies = 0, resolvePartial
+  const partialRead = new Promise(resolve => { resolvePartial = resolve })
+  const target = await startHttpsTarget(t, req => {
+    req.on('error', () => {})
+    req.on('data', chunk => { chunks.push(chunk); if (Buffer.concat(chunks).length === 4) resolvePartial() })
+    req.on('end', () => { completedBodies++ })
+  })
+  const socket = connectTls({ host: '127.0.0.1', port: target.port, servername: 'localhost', ca: TEST_CERT, rejectUnauthorized: true })
+  socket.on('error', () => {})
+  try {
+    await once(socket, 'secureConnect')
+    const partialRequest = Buffer.from('POST /partial HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\nConnection: close\r\n\r\npart')
+    socket.write(partialRequest)
+    await partialRead
+    await new Promise(resolve => setImmediate(resolve))
+    assert.equal(Buffer.concat(chunks).toString('utf8'), 'part')
+    assert.equal(completedBodies, 0, 'partial request must remain unfinished')
+    t.diagnostic('partial_request_completed_bodies=' + completedBodies + ' request_entries=' + target.observed.requestEntries + ' application_bytes=' + target.observed.applicationBytes + ' sent_bytes=' + partialRequest.length)
+    assert.equal(target.observed.requestEntries, 1, 'headers must count before the body ends')
+    assert.equal(target.observed.applicationBytes, partialRequest.length, 'decrypted application bytes must count before the body ends')
+    t.diagnostic('runtime=' + process.version + ' openssl=' + process.versions.openssl + ' platform=' + process.platform + ' arch=' + process.arch)
+  } finally {
+    const closed = once(socket, 'close')
+    socket.destroy()
+    await closed
+  }
+})
 
 test('fetchWithProxy tunnels HTTPS POST through HTTP CONNECT with Basic auth and validates TLS certificates', async t => {
   const received = []
@@ -178,6 +348,10 @@ test('fetchWithProxy tunnels HTTPS POST through HTTP CONNECT with Basic auth and
   assert.equal(received[0].url, '/token')
   assert.match(received[0].contentType, /application\/x-www-form-urlencoded/i)
   assert.equal(received[0].body, 'grant_type=refresh_token&code=abc')
+  const trustedObserved = { ...target.observed }
+  assert.equal(trustedObserved.requestEntries, 1)
+  assert.ok(trustedObserved.applicationBytes > Buffer.byteLength('grant_type=refresh_token&code=abc'), 'trusted application bytes include request headers and body')
+  t.diagnostic('trusted_request_entries=' + trustedObserved.requestEntries + ' trusted_application_bytes=' + trustedObserved.applicationBytes + ' completed_bodies=' + received.length)
 
   // Without trusting the test CA, TLS verification must reject before sending the POST body.
   await assert.rejects(
@@ -185,6 +359,16 @@ test('fetchWithProxy tunnels HTTPS POST through HTTP CONNECT with Basic auth and
     /certificate|self.signed|verify/i,
   )
   assert.equal(received.length, 1, 'untrusted TLS peer must never receive the request body')
+  assert.deepEqual(target.observed, trustedObserved, 'untrusted TLS must add neither a request entry nor any decrypted application bytes')
+  t.diagnostic('untrusted_new_request_entries=' + (target.observed.requestEntries - trustedObserved.requestEntries) + ' untrusted_new_application_bytes=' + (target.observed.applicationBytes - trustedObserved.applicationBytes))
+
+  await assert.rejects(
+    fetchWithProxy(`${target.url}/token`, { method: 'POST', body: 'secret=wrong-san' }, proxyUrl, { tls: { ca: TEST_CERT, servername: 'absent-fixture.invalid' } }),
+    error => error.code === 'ERR_TLS_CERT_ALTNAME_INVALID',
+  )
+  assert.equal(received.length, 1, 'wrong-SAN target must never receive request headers or body')
+  assert.deepEqual(target.observed, trustedObserved, 'wrong-SAN TLS must add neither a request entry nor any decrypted application bytes')
+  t.diagnostic('wrong_san_new_request_entries=' + (target.observed.requestEntries - trustedObserved.requestEntries) + ' wrong_san_new_application_bytes=' + (target.observed.applicationBytes - trustedObserved.applicationBytes))
 
   // Wrong proxy credentials must fail with HTTP 407.
   await assert.rejects(

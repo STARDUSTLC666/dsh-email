@@ -80,6 +80,8 @@ function createStatefulHarness({
     },
   },
   storage = new Map(),
+  jumpRequest = null,
+  jumpRead,
 } = {}) {
   const focusLog = []
   const viewTransitions = []
@@ -260,6 +262,8 @@ function createStatefulHarness({
         value = { account: payload.account, folders }
       } else if (payload.action === 'list') {
         value = { account: payload.account, folder: payload.folder, uidValidity: 42, count: messages.length, hasMore: false, messages }
+      } else if (payload.action === 'jumpRead') {
+        value = await jumpRead(payload)
       } else if (payload.action === 'read') {
         value = readDetails[payload.uid] || {
           account: payload.account,
@@ -334,6 +338,8 @@ function createStatefulHarness({
     rootTree = renderNode(
       React.createElement(MailboxWorkbench, {
         active: true,
+        jumpRequest,
+        onJumpHandled(update) { jumpRequest = update(jumpRequest) },
         onConfigure() {},
         onDraft: id => createdDrafts.push(id),
         onAccountChange() {},
@@ -390,6 +396,7 @@ function createStatefulHarness({
     focusLog,
     viewTransitions,
     rpcLog,
+    jump(request) { jumpRequest = request },
     createdDrafts,
     renderOnce,
     flush,
@@ -763,4 +770,78 @@ test('从信桌合上信纸后切列表仍直接展示列表，在列表中点�
   activeFolderBtn.props.onClick()
   await h.flush()
   assert.equal(h.findAll(n => n.props?.['data-view'] === 'list')[0].props['data-reading'], false)
+})
+
+test('mail jumps wait for the selected account, folder and list before previewing even on cold start', async () => {
+  const accounts = ['work', 'home'].map(name => ({ name, incoming: 'imap', inboxFolder: 'Archive' }))
+  const jumpRead = ({ account, folder, uid }) => ({
+    account, folder, uid, uidValidity: 42, from: [], to: [], cc: [], subject: 'Old mail', text: 'Matched body',
+  })
+  const h = createStatefulHarness({ accounts, jumpRead, jumpRequest: { account: 'home', uid: '789', uidValidity: 42, subject: 'Old mail' } })
+  await h.flush(14)
+  const previews = () => h.rpcLog.filter(call => call.action === 'jumpRead')
+  assert.deepEqual(JSON.parse(JSON.stringify(previews())), [{ account: 'home', folder: 'Archive', uid: 789, action: 'jumpRead' }])
+  assert.match(h.textOf(h.tree), /Matched body/)
+  h.jump({ uid: 789, folder: 'INBOX' })
+  await h.flush(14)
+  assert.equal(previews().length, 2)
+  assert.equal(previews()[1].account, 'work')
+  assert.equal(previews()[1].folder, 'INBOX')
+  assert.ok(!h.rpcLog.some(call => call.action === 'read'))
+})
+
+test('mail jumps reject nonexistent accounts, folders, stale IMAP epochs and mismatched subjects', async () => {
+  const h = createStatefulHarness({ accounts: [{ name: 'work', incoming: 'imap', inboxFolder: 'Gone' }] })
+  await h.flush()
+  for (const request of [
+    { account: 'removed', folder: 'INBOX' },
+    { account: 'work', folder: 'removed' },
+    { account: 'work' },
+    { account: 'work', folder: 'INBOX', uidValidity: 43 },
+    { account: 'work', folder: 'INBOX', subject: '第一封' },
+  ]) {
+    h.jump({ uid: 101, ...request })
+    await h.flush()
+    assert.ok(!h.rpcLog.some(call => ['read', 'jumpRead'].includes(call.action)), JSON.stringify(request))
+  }
+})
+
+test('mail jump rejects changed responses before rendering and keeps retries read-only', async () => {
+  for (const changed of [{ uidValidity: 45 }, { uid: 88 }, { folder: 'Archive' }, { account: 'home' }, { subject: 'Other' }]) {
+    const h = createStatefulHarness({
+      jumpRead: () => ({ uid: 789, account: 'work', folder: 'INBOX', uidValidity: 42, subject: 'Expected', text: 'WRONG BODY', ...changed }),
+    })
+    await h.flush()
+    h.jump({ uid: 789, folder: 'INBOX', subject: 'Expected' })
+    await h.flush(8)
+    assert.doesNotMatch(h.textOf(h.tree), /WRONG BODY/)
+    assert.match(h.textOf(h.tree), /邮件标识或主题不匹配/)
+    const retry = h.findAll(node => node.type === 'button' && h.textOf(node) === '重试')[0]
+    retry.props.onClick()
+    await h.flush()
+    assert.equal(h.rpcLog.filter(call => call.action === 'jumpRead').length, 2)
+    assert.ok(!h.rpcLog.some(call => call.action === 'read'))
+    assert.doesNotMatch(h.textOf(h.tree), /WRONG BODY/)
+  }
+})
+
+test('a jump from Letter Desk survives list mode and clicking the same UID restores normal read policy', async () => {
+  const h = createStatefulHarness({
+    jumpRead: () => ({ uid: 101, account: 'work', folder: 'INBOX', uidValidity: 42, from: [], to: [], cc: [], text: 'Read-only preview' }),
+  })
+  await h.flush()
+  assert.equal(h.tree.props['data-email-view'], 'desk')
+  h.jump({ uid: 101, folder: 'INBOX' })
+  await h.flush(6)
+  assert.equal(h.tree.props['data-email-view'], 'list')
+  assert.match(h.textOf(h.tree), /Read-only preview/)
+  assert.equal(h.rpcLog.filter(call => call.action === 'read').length, 0)
+  h.findAll(n => n.props?.['data-view-option'] === '3pane')[0].props.onClick()
+  await h.flush()
+  const first = h.findAll(n => Object.hasOwn(n.props || {}, 'data-dsh-row'))[0]
+  const button = h.findAll(n => n.type === 'button' && n.props.className?.split(' ').includes(h.mailCss.messageButton), first)[0]
+  button.props.onClick({ currentTarget: button.dom })
+  await h.flush()
+  assert.match(h.textOf(h.tree), /完整正文：实体书信分拣桌已就绪/)
+  assert.deepEqual(h.rpcLog.filter(call => ['read', 'jumpRead'].includes(call.action)).map(call => call.action), ['jumpRead', 'read'])
 })

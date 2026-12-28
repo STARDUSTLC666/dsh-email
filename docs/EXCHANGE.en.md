@@ -56,7 +56,7 @@ Exchange accounts go in `accounts` (or the `accountsYaml` the settings page writ
 - Exchange searches subject, sender name and sender address (colleagues included); when those find nothing, the bodies of the newest `bodySearchLimit` messages (30 by default).
 - Reading (marks the message read by default, without sending a read receipt), attachment downloads and inline images.
 - Read/unread, star (the Exchange flag) and moving to another folder. `Trash`, `Sent` and `Junk` name Deleted Items, Sent Items and Junk Email. Exchange gives a moved message a new uid; `email_mark` returns it.
-- Sending, replies, forwards, drafts and scheduled sending. The MIME is the same as for SMTP accounts, submitted through EWS; Exchange saves it in Sent Items. Recipient deny rules and send approval apply as usual.
+- Sending, replies, forwards, drafts and scheduled sending. The MIME is the same as for SMTP accounts, submitted through EWS; Exchange saves it in Sent Items. Recipient deny rules and send approval apply as usual. This EWS transport rejects messages with Bcc recipients before submission.
 - New-mail alerts (`email_watch` and the web pop-up).
 - The workbench delete button: after a review step it moves mail to Deleted Items, with an undo for 5 minutes.
 

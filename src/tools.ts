@@ -1,12 +1,11 @@
 import { resolve } from 'node:path'
-import { constants } from 'node:fs'
-import { open, stat } from 'node:fs/promises'
 import { clampInt, PROVIDER_PRESETS } from './config.js'
 import { messageOf } from './mail-client.js'
 import { NOT_LOGGED_IN_MESSAGE, oauth2StateOf } from './oauth2.js'
 import type { EmailRuntime } from './runtime.js'
 import type { EmailDraftBackend } from './draft-web.js'
-import { takeReplyAuthorization, takeFolderAuthorization } from './approval.js'
+import { takeFolderAuthorization } from './approval.js'
+import { readPreparedMail } from './approval.js'
 import { scheduleTool } from './schedule-tool.js'
 import {
   descriptions, parameters, MAX_LIMIT, MARK_ACTIONS, REPLY_MODES,
@@ -58,64 +57,6 @@ function attachmentPaths(value: unknown, exec?: unknown): string[] | undefined {
   return normalizeAttachmentPaths(value)?.map(path => resolve(base, path))
 }
 
-/** Aligned with sanitizeOutgoingHtml()'s 256 KiB HTML cap. */
-const MAX_BODY_FILE_BYTES = 256 * 1024
-
-/**
- * Read a body file (`textFile` / `htmlFile`) for `email_send`, resolved against the session
- * workspace (same rule as `attachments`). Streamed with a hard 256 KiB cap, regular-file checks,
- * UTF-8 validation, and `AbortSignal` support so pathological paths cannot block or exhaust memory.
- */
-async function readBodyFile(value: unknown, exec: unknown, label: string): Promise<string | undefined> {
-  if (value === undefined || value === null) return undefined
-  if (typeof value !== 'string') throw new Error(label + ' 必须是文件路径字符串')
-  if (value.trim() === '') return undefined
-  const signal = executionSignal(exec)
-  signal?.throwIfAborted()
-  const context = exec as { agent?: { session?: { header?: { cwd?: string } } } } | undefined
-  const cwd = context?.agent?.session?.header?.cwd
-  const base = typeof cwd === 'string' && cwd.trim() ? cwd : process.cwd()
-  const path = resolve(base, value.trim())
-  let handle: Awaited<ReturnType<typeof open>> | undefined
-  try {
-    // Check the path is a regular file before opening it: a FIFO, socket or device file would
-    // block the read and never look at the abort signal.
-    const info = await stat(path)
-    signal?.throwIfAborted()
-    if (!info.isFile()) throw new Error('不是普通文件 / not a regular file')
-    handle = await open(path, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0))
-    signal?.throwIfAborted()
-    const opened = await handle.stat()
-    signal?.throwIfAborted()
-    if (!opened.isFile()) throw new Error('不是普通文件 / not a regular file')
-    if (opened.size > MAX_BODY_FILE_BYTES) throw new Error('文件超过 256 KiB / larger than 256 KiB')
-    const chunks: Buffer[] = []
-    let total = 0
-    for (;;) {
-      signal?.throwIfAborted()
-      const chunk = Buffer.allocUnsafe(64 * 1024)
-      const { bytesRead } = await handle.read(chunk, 0, chunk.byteLength, null)
-      if (bytesRead === 0) break
-      total += bytesRead
-      // The size may grow between fstat and the read; the streaming total is the hard limit.
-      if (total > MAX_BODY_FILE_BYTES) throw new Error('文件超过 256 KiB / larger than 256 KiB')
-      chunks.push(chunk.subarray(0, bytesRead))
-    }
-    const bytes = Buffer.concat(chunks)
-    if (bytes.includes(0)) throw new Error('不是 UTF-8 文本 / not UTF-8 text')
-    try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(bytes)
-    } catch {
-      throw new Error('不是 UTF-8 文本 / not UTF-8 text')
-    }
-  } catch (error) {
-    if (signal?.aborted || (error instanceof Error && (error.name === 'AbortError' || error.name === 'TimeoutError'))) throw error
-    throw new Error(label + ' 读取失败：' + path + '（' + (error instanceof Error ? error.message : String(error)) + '）')
-  } finally {
-    await handle?.close().catch(() => {})
-  }
-}
-
 export interface EmailToolDefinition {
   name: string
   description: string
@@ -128,7 +69,7 @@ export interface EmailToolDefinition {
   timeoutMs?: number
 }
 
-export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffectiveSettings' | 'watch'>, drafts?: Pick<EmailDraftBackend, 'create'> & Partial<Pick<EmailDraftBackend,'action'|'store'>>): EmailToolDefinition[] {
+export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffectiveSettings' | 'watch'> & Partial<Pick<EmailRuntime,'outgoing'|'broker'>>, drafts?: Pick<EmailDraftBackend, 'create'> & Partial<Pick<EmailDraftBackend,'action'|'store'>>): EmailToolDefinition[] {
   const { getPool, getEffectiveSettings, watch: watchCore } = runtime
 
   return [
@@ -238,26 +179,11 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
         const args = rawArgs as EmailSendArgs
         if (typeof args.to !== 'string' || args.to.trim() === '') throw new Error('to 不能为空')
         if (typeof args.subject !== 'string' || args.subject.trim() === '') throw new Error('subject 不能为空')
-        // 显式参数优先；参数没给（或只有空白）时才读文件，两处都空就是真正的空正文。
-        const text = typeof args.text === 'string' && args.text.trim() !== ''
-          ? args.text
-          : await readBodyFile(args.textFile, exec, 'textFile')
-        const html = typeof args.html === 'string' && args.html.trim() !== ''
-          ? args.html
-          : await readBodyFile(args.htmlFile, exec, 'htmlFile')
-        if (!(typeof text === 'string' && text.trim() !== '') && !(typeof html === 'string' && html.trim() !== '')) {
-          throw new Error('请填写 text/html 正文，或用 textFile/htmlFile 指向正文文件')
-        }
-        return await getPool().send(
-          args.account,
-          args.to.trim(),
-          args.subject.trim(),
-          typeof text === 'string' ? text : undefined,
-          typeof args.cc === 'string' && args.cc.trim() !== '' ? args.cc.trim() : undefined,
-          attachmentPaths(args.attachments, exec),
-          executionSignal(exec),
-          typeof html === 'string' ? html : undefined,
-        )
+        if (!runtime.outgoing || !runtime.broker) throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
+        const context=runtime.broker.take(rawArgs), mail=await runtime.outgoing.prepare(rawArgs as object,context,executionSignal(exec))
+        const permit=await runtime.outgoing.authorize(mail,context)
+        const outcome=await runtime.outgoing.submit(mail,permit,executionSignal(exec))
+        return { ...outcome.receipt, ...outcome, messageId:outcome.receipt?.messageId ?? '', response:outcome.receipt?.response ?? '' }
       }
     },
     {
@@ -279,13 +205,11 @@ export function buildEmailTools(runtime: Pick<EmailRuntime, 'getPool' | 'getEffe
         if (mode === 'forward' && (typeof args.to !== 'string' || args.to.trim() === '')) {
           throw new Error('mode=forward 时需要 to 参数指定转发收件人')
         }
-        const cc = typeof args.cc === 'string' && args.cc.trim() !== '' ? args.cc.trim() : undefined
-        const prepared=takeReplyAuthorization(rawArgs,runtime as any)
-        if(prepared){
-          const sent=await getPool().sendPrepared(prepared.account,prepared.to,prepared.subject,prepared.text,prepared.cc,[],executionSignal(exec),prepared.reply,prepared.html)
-          return {...sent,mode,originalUid:args.uid,to:prepared.to.split(','),...(prepared.cc ? { cc: prepared.cc } : {}),subject:prepared.subject}
-        }
-        return await getPool().reply(args.account, args.folder?.trim() || '', args.uid, mode, args.text || '', args.to?.trim() ?? '', cc, executionSignal(exec), { html: args.html, locale: args.locale, timeZone: args.timeZone })
+        if (!runtime.outgoing || !runtime.broker) throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
+        const context=runtime.broker.take(rawArgs), mail=await runtime.outgoing.prepare(rawArgs as object,context,executionSignal(exec)), snapshot=readPreparedMail(mail).snapshot
+        const permit=await runtime.outgoing.authorize(mail,context), outcome=await runtime.outgoing.submit(mail,permit,executionSignal(exec))
+        const to=snapshot.envelope.filter(row=>row.field==='to').map(row=>row.address), cc=snapshot.envelope.filter(row=>row.field==='cc').map(row=>row.address).join(', ')
+        return { ...outcome.receipt, ...outcome, messageId:outcome.receipt?.messageId ?? '', response:outcome.receipt?.response ?? '', mode, originalUid:args.uid, to, ...(cc ? {cc} : {}), subject:snapshot.subject }
       }
     },
     {

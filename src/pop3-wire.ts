@@ -4,6 +4,7 @@ import type { ConnectionOptions } from 'node:tls'
 import { isIP, type Socket } from 'node:net'
 import { mailCaCertificates } from './mail-tls.js'
 import type { ResolvedEmailConfig } from './config.js'
+import { openMailSocket, type NetworkContext } from './network.js'
 
 export class Pop3WireError extends Error {}
 export class Pop3CommandError extends Pop3WireError {
@@ -49,6 +50,86 @@ class BoundedPop3 extends Pop3Command {
       start = lf + 1
     }
   }
+  private endConnection?: (error: Error) => void
+  terminate(error: Error): void { this.endConnection?.(error) }
+  attachSocket(socket: Socket): Promise<void> {
+    this._socket = socket
+    socket.setKeepAlive(true)
+    return new Promise((resolve, reject) => {
+      let settled = false, terminated = false
+      const clear = (): void => { this.removeListener('error', onGreetingError) }
+      const onGreetingError = (error: Error): void => { if (settled) return; settled = true; clear(); reject(error) }
+      const terminate = (error: Error): void => {
+        if (terminated) return
+        terminated = true
+        // Commands wait for client error/response after the greeting has settled;
+        // stream consumers need the same error, never a successful partial body.
+        this.emit('error', error)
+        this._stream?.destroy(error)
+        this._stream = null
+        this._socket = null
+        this._pendingResponseBuffer = Buffer.alloc(0)
+        this.parts = []; this.received = 0; this.lineBytes = 0
+        clear()
+        socket.removeListener('data', onData)
+        socket.removeListener('end', onEnd)
+        socket.removeListener('timeout', onTimeout)
+        socket.setTimeout(0)
+        socket.pause()
+        socket.destroy()
+      }
+      this.endConnection = terminate
+      const onSocketError = (error: Error): void => { terminate(Object.assign(error, { eventName: 'error' })) }
+      const onClose = (): void => {
+        terminate(Object.assign(new Error('close'), { eventName: 'close' }))
+        // Keep error handling until actual close: destroy/error/abort can race.
+        socket.removeListener('error', onSocketError)
+        socket.removeListener('close', onClose)
+        this.endConnection = undefined
+      }
+      const onEnd = (): void => { terminate(Object.assign(new Error('end'), { eventName: 'end' })) }
+      const onTimeout = (): void => { terminate(Object.assign(new Error('timeout'), { eventName: 'timeout' })) }
+      this.once('error', onGreetingError)
+      const onData = (incoming: Buffer): void => {
+        if (this._stream) { this._pushStream(incoming); return }
+        let buffer = incoming
+        if (this._pendingResponseBuffer.length) {
+          buffer = Buffer.concat([this._pendingResponseBuffer, incoming])
+          this._pendingResponseBuffer = Buffer.alloc(0)
+        }
+        const end = buffer.indexOf('\r\n')
+        if (end < 0) {
+          if (buffer.length > 16384) { this.emit('error', new Pop3WireError('POP3 状态行过长')); socket.destroy(); return }
+          if (buffer[0] === 43 || buffer[0] === 45) this._pendingResponseBuffer = Buffer.from(buffer)
+          return
+        }
+        if (end > 16384) { this.emit('error', new Pop3WireError('POP3 状态行过长')); socket.destroy(); return }
+        if (buffer[0] === 45) {
+          const error = Object.assign(new Error(buffer.subarray(5, end).toString()), {
+            eventName: 'error', command: this._command.startsWith('PASS ') ? 'PASS ***' : this._command,
+          })
+          this.emit('error', error); return
+        }
+        if (buffer[0] !== 43) { onGreetingError(new Error('Unexpected response')); return }
+        const info = buffer.subarray(4, end).toString()
+        const [commandName, msgNumber] = (this._command || '').split(' ', 2)
+        let stream: Readable | null = null
+        if (['RETR', 'TOP', 'CAPA'].includes(commandName) || (!msgNumber && ['LIST', 'UIDL'].includes(commandName))) {
+          stream = this._updateStream()
+          const body = buffer.subarray(end + 2)
+          if (body.length) this._pushStream(body)
+        }
+        this.emit('response', info, stream)
+        if (!settled) { settled = true; clear(); resolve() }
+      }
+      socket.on('data', onData)
+      socket.on('error', onSocketError)
+      socket.once('close', onClose)
+      socket.once('end', onEnd)
+      if (this.timeout !== undefined) socket.setTimeout(this.timeout, onTimeout)
+      socket.resume()
+    })
+  }
 }
 
 export interface Pop3Wire {
@@ -58,7 +139,7 @@ export interface Pop3Wire {
 export interface Pop3WireOptions { tlsOptions?: Pick<ConnectionOptions, 'ca'>; timeoutMs?: number }
 
 /** One exclusive, bounded session. No model-generated command or server error is returned. */
-export async function withPop3<T>(cfg: ResolvedEmailConfig, task: (wire: Pop3Wire) => Promise<T>, signal?: AbortSignal, options: Pop3WireOptions = {}): Promise<T> {
+export async function withPop3<T>(cfg: ResolvedEmailConfig, task: (wire: Pop3Wire) => Promise<T>, signal?: AbortSignal, options: Pop3WireOptions = {}, context: NetworkContext = { accountId: cfg.user, input: cfg.network }): Promise<T> {
   const endpoint = cfg.pop3
   if (!endpoint || cfg.transport !== 'pop3') throw new Error('POP3 账号配置无效')
   if (/[\r\n\0]/.test(cfg.authUser + cfg.authPassword)) throw new Error('POP3 登录凭据不能包含换行')
@@ -68,7 +149,7 @@ export async function withPop3<T>(cfg: ResolvedEmailConfig, task: (wire: Pop3Wir
   // explicit caller-supplied CA still wins.
   const ca = options.tlsOptions?.ca ?? mailCaCertificates()
   const tlsOptions = { ...options.tlsOptions, ...(ca !== undefined ? { ca } : {}), servername: isIP(endpoint.host) ? undefined : endpoint.host, rejectUnauthorized: true, minVersion: 'TLSv1.2' as const }
-  const client = new BoundedPop3({ host: endpoint.host, port: endpoint.port, tls: endpoint.secure,
+  const client = new BoundedPop3({ host: endpoint.host, port: endpoint.port, tls: false,
     timeout: Math.min(60000, Math.max(1000, endpoint.socketTimeoutMs ?? 15000)),
     user: cfg.authUser, password: cfg.authPassword, parseStreamToString: false,
     tlsOptions })
@@ -79,7 +160,7 @@ export async function withPop3<T>(cfg: ResolvedEmailConfig, task: (wire: Pop3Wir
   const aborted = new Promise<never>((_, reject) => { rejectAbort = reject })
   const stop = () => {
     const reason = cancel.reason instanceof Error ? cancel.reason : new Error('POP3 操作已取消')
-    rejectAbort(reason); client.emit('error', reason); client._socket?.destroy()
+    rejectAbort(reason); client.terminate(reason)
   }
   cancel.addEventListener('abort', stop, { once: true })
   const wire: Pop3Wire = { signal: cancel, async command(name, args = [], limit = 8 * 1024 * 1024) {
@@ -106,22 +187,11 @@ export async function withPop3<T>(cfg: ResolvedEmailConfig, task: (wire: Pop3Wir
   } }
   try {
     return await Promise.race([(async () => {
-      const connecting = client.connect()
-      ownedSocket.current = client._socket
-      client._socket?.once('close', () => client.emit('error', new Pop3WireError('POP3 连接已断开，请重试')))
-      client._socket?.prependListener('data', (bytes: Buffer) => {
-        const head = !client._stream ? Buffer.concat([client._pendingResponseBuffer, bytes.subarray(0, 16385)]) : Buffer.alloc(0)
-        const end = head.indexOf('\r\n')
-        if (!client._stream && (end > 16384 || end < 0 && head.length > 16384)) {
-          client.emit('error', new Pop3WireError('POP3 状态行过长')); client._socket?.destroy()
-        }
-      })
-      let connectTimer: ReturnType<typeof setTimeout> | undefined
-      try {
-        await Promise.race([connecting, new Promise<never>((_, reject) => {
-          connectTimer = setTimeout(() => reject(new Error('POP3 连接超时')), Math.min(60000, Math.max(1000, endpoint.connectionTimeoutMs ?? 10000)))
-        })])
-      } finally { clearTimeout(connectTimer) }
+      const connectTimeout = Math.min(60000, Math.max(1000, endpoint.connectionTimeoutMs ?? 10000))
+      const connectSignal = AbortSignal.any([cancel, AbortSignal.timeout(connectTimeout)])
+      const socket = await openMailSocket(context, { protocol: 'pop3', host: endpoint.host, port: endpoint.port, secure: endpoint.secure }, connectSignal, tlsOptions)
+      ownedSocket.current = socket
+      await client.attachSocket(socket)
       await wire.command('USER', [cfg.authUser]); await wire.command('PASS', [cfg.authPassword])
       const value = await task(wire); cancel.throwIfAborted()
       let timer: ReturnType<typeof setTimeout> | undefined
@@ -136,6 +206,8 @@ export async function withPop3<T>(cfg: ResolvedEmailConfig, task: (wire: Pop3Wir
     throw new Error('POP3 连接或读取失败：请检查主机、TLS、授权码、服务是否开启，或稍后重试')
   } finally {
     cancel.removeEventListener('abort', stop)
-    client._stream?.destroy(); client.emit('error', new Error('POP3 会话已结束')); client._socket?.destroy(); ownedSocket.current?.destroy()
+    client.terminate(new Error('POP3 会话已结束'))
+    client.removeListener('error', errors)
+    ownedSocket.current?.destroy(); ownedSocket.current = null
   }
 }

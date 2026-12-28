@@ -21,6 +21,7 @@
  * the text the user reads in Chinese, without any token material in it.
  */
 import { homedir } from 'node:os'
+import { graphOAuth } from './microsoft-graph.js'
 import { join } from 'node:path'
 import { clampInt, OUTLOOK_OAUTH2_CLIENT_ID, type OAuthFlow, type ResolvedEmailConfig } from './config.js'
 import { OAuth2StorageError, readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
@@ -29,7 +30,7 @@ import { MicrosoftBrowserOAuth } from './microsoft-browser-oauth.js'
 import { OAUTH2_SCOPE_TEXT, verifyMicrosoftMailbox } from './microsoft-mailbox.js'
 export { OAUTH2_SCOPES, OAUTH2_SCOPE_TEXT } from './microsoft-mailbox.js'
 import { redactCredentials } from './credential-redaction.js'
-import { fetchWithProxy } from './proxy.js'
+import { createOAuthFetcher, oauthNetworkContext, type NetworkContext, type NetworkInput, type OAuthHttpDependencies } from './network.js'
 
 /** The authority that serves both endpoints. `common` accepts any work/school/personal tenant. */
 export const OAUTH2_TENANT = 'common'
@@ -79,19 +80,37 @@ export interface OAuth2TokenStore {
 }
 
 /** The part of a resolved account this module needs. */
-export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>
-const google = new GoogleOAuth({ read: readTokenStore, write: writeTokenStore })
+export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'> & { network?: NetworkInput }
+/** Explicit backend HTTP injection; an omitted fetch always uses account-owned sockets. */
+export const oauth2Http: OAuthHttpDependencies = {}
+/** The native fetch, captured before any host or test replaces it. */
+const nativeFetch = globalThis.fetch
+/**
+ * The wiring layer's dependencies. It keeps the contract this module always had:
+ * a host (or a test) that replaces `globalThis.fetch` is treated as an injected
+ * transport, and the exchange is then marked route-unverified. With the native
+ * fetch untouched nothing is injected and every request keeps its account-owned
+ * socket and network policy.
+ */
+const wiring: OAuthHttpDependencies = {
+  get fetch() { return oauth2Http.fetch ?? (globalThis.fetch === nativeFetch ? undefined : globalThis.fetch) },
+  get proxyFetch() { return oauth2Http.proxyFetch },
+}
+const google = new GoogleOAuth({ read: readTokenStore, write: writeTokenStore }, wiring)
 const browser = new MicrosoftBrowserOAuth({
+  get fetch() { return wiring.fetch },
   persist: (name, login, doc) => storeToken(name, login, doc, '', true),
   mapTokenFailure: (payload, status) => classifyOAuthFailure(payload, status).message,
 })
 export function disposeOAuthFlows(): void {
+  graphOAuth.dispose()
   google.dispose()
   browser.dispose()
   starting.clear()
   pending.clear()
 }
 export function cancelOAuthFlow(name: string): void {
+  graphOAuth.cancel(name)
   google.cancel(name)
   browser.cancel(name)
   starting.delete(name)
@@ -116,6 +135,8 @@ interface PendingFlow {
   clientId: string
   user: string
   proxy?: string
+  network: NetworkContext
+  fetcher: ReturnType<typeof createOAuthFetcher>
 }
 
 const pending = new Map<string, PendingFlow>()
@@ -330,10 +351,10 @@ interface TokenResponse {
 }
 
 /** POST one form body to the authority, always with a timeout and account/env proxy. */
-async function postForm(url: string, params: Record<string, string>, proxy?: string): Promise<TokenResponse> {
+async function postForm(ctx: NetworkContext, fetcher: ReturnType<typeof createOAuthFetcher>, url: string, params: Record<string, string>, proxy?: string): Promise<TokenResponse> {
   let response: Response
   try {
-    response = await fetchWithProxy(url, {
+    response = await fetcher(ctx, url, {
       method: 'POST',
       redirect: 'error',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -386,7 +407,8 @@ function storeToken(name: string, login: { user: string; clientId: string }, pay
  * Step 1: ask for a device code. One flow per account is kept in memory; two
  * concurrent calls share the same request instead of creating two codes.
  */
-export async function startDeviceFlow(name: string, cfg: OAuth2AccountConfig): Promise<DeviceFlowStart> {
+export async function startDeviceFlow(name: string, cfg: OAuth2AccountConfig, dependencies: OAuthHttpDependencies = wiring): Promise<DeviceFlowStart> {
+  const network = oauthNetworkContext(name, cfg), fetcher = createOAuthFetcher(dependencies)
   const clientId = clientIdOf(cfg)
   const identity = { clientId, user: cfg.user.trim().toLowerCase() }
   const running = starting.get(name)
@@ -396,7 +418,7 @@ export async function startDeviceFlow(name: string, cfg: OAuth2AccountConfig): P
     // (「application not found」), which tells the user nothing about the one
     // field they have to fill in.
     if (clientId === '') throw new OAuth2Error(NO_CLIENT_ID_MESSAGE)
-    const { status, payload } = await postForm(DEVICE_CODE_URL, { client_id: clientId, scope: OAUTH2_SCOPE_TEXT }, cfg.proxy)
+    const { status, payload } = await postForm(network, fetcher, DEVICE_CODE_URL, { client_id: clientId, scope: OAUTH2_SCOPE_TEXT }, cfg.proxy)
     if (starting.get(name)?.identity !== identity) throw new OAuth2Error('登录已取消或被替换，请重新登录')
     const doc = (payload !== null && typeof payload === 'object' ? payload : {}) as Record<string, unknown>
     if (status !== 200 || typeof doc.device_code !== 'string' || typeof doc.user_code !== 'string') {
@@ -408,6 +430,7 @@ export async function startDeviceFlow(name: string, cfg: OAuth2AccountConfig): P
     if (url === '') throw new OAuth2Error('微软未返回登录网址，请稍后重试')
     const expiresIn = typeof doc.expires_in === 'number' ? Math.max(0, Math.trunc(doc.expires_in)) : 900
     const flow: PendingFlow = {
+      network, fetcher,
       deviceCode: doc.device_code,
       userCode: doc.user_code,
       verificationUri: url,
@@ -435,14 +458,15 @@ export type OAuth2PollResult = { status: 'ok'; user: string } | { status: 'pendi
  * Step 2: one poll. `pending` is the ordinary answer until the user finishes in
  * the browser; on success the token is persisted before this returns.
  */
-export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy'>): Promise<OAuth2PollResult> {
+export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy' | 'network'>, dependencies?: OAuthHttpDependencies): Promise<OAuth2PollResult> {
   const flow = pending.get(name)
   if (flow === undefined) throw new OAuth2Error('尚未发起设备码登录：请先在设置页点击「登录」')
   if (Date.now() >= flow.expiresAt) {
     pending.delete(name)
     throw new OAuth2Error('设备码超时，请重新发起登录')
   }
-  const { status, payload } = await postForm(TOKEN_URL, {
+  const network = cfg === undefined ? flow.network : oauthNetworkContext(name, cfg)
+  const { status, payload } = await postForm(network, dependencies === undefined ? flow.fetcher : createOAuthFetcher(dependencies), TOKEN_URL, {
     grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
     client_id: flow.clientId,
     device_code: flow.deviceCode,
@@ -452,7 +476,7 @@ export async function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfi
   if (status === 200 && typeof doc.access_token === 'string') {
     try {
       if (typeof doc.refresh_token !== 'string' || !doc.refresh_token) throw new OAuth2Error('登录响应里没有可用的令牌，请重新发起登录')
-      await verifyMicrosoftMailbox(flow.user, doc.access_token, cfg?.proxy ?? flow.proxy, doc.scope)
+      await verifyMicrosoftMailbox(flow.user, doc.access_token, cfg?.proxy ?? flow.proxy, doc.scope, network)
       if (pending.get(name) !== flow || Date.now() >= flow.expiresAt) throw new OAuth2Error('登录已取消或过期，请重新登录')
       storeToken(name, { user: flow.user, clientId: flow.clientId }, doc, '', true)
     } finally {
@@ -548,7 +572,7 @@ export async function submitOAuthCallback(name: string, cfg: OAuth2AccountConfig
 export async function getFreshAccessToken(
   name: string,
   cfg: OAuth2AccountConfig,
-  options: { force?: boolean } = {},
+  options: { force?: boolean; transport?: OAuthHttpDependencies } = {},
 ): Promise<string> {
   if (cfg.oauthProvider === 'google') return google.accessToken(name,cfg,options.force)
   const entry = readTokenStore().accounts[name]
@@ -568,15 +592,16 @@ export async function getFreshAccessToken(
   if (options.force !== true && entry.accessToken !== '' && entry.expiresAt - Date.now() > ACCESS_TOKEN_MARGIN_MS) {
     return entry.accessToken
   }
-  return await refreshAccessToken(name, cfg, entry)
+  return await refreshAccessToken(name, cfg, entry, options.transport)
 }
 
 /** One refresh request per account at a time. */
-function refreshAccessToken(name: string, cfg: OAuth2AccountConfig, entry: OAuth2TokenEntry): Promise<string> {
+function refreshAccessToken(name: string, cfg: OAuth2AccountConfig, entry: OAuth2TokenEntry, dependencies: OAuthHttpDependencies = wiring): Promise<string> {
+  const network = oauthNetworkContext(name, cfg), fetcher = createOAuthFetcher(dependencies)
   const running = refreshing.get(name)
   if (running !== undefined) return running
   const task = (async (): Promise<string> => {
-    const { status, payload } = await postForm(TOKEN_URL, {
+    const { status, payload } = await postForm(network, fetcher, TOKEN_URL, {
       grant_type: 'refresh_token',
       client_id: clientIdOf(cfg),
       refresh_token: entry.refreshToken,

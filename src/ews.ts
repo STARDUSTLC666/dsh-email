@@ -162,13 +162,13 @@ export class EwsClient {
 
   private session(name: string): EwsHttpSession {
     const cfg = this.account(name)
-    const key = JSON.stringify([cfg.ews.url, cfg.ews.auth, cfg.authUser, cfg.authPassword, cfg.proxy ?? ''])
+    const key = JSON.stringify([cfg.ews.url, cfg.ews.auth, cfg.user, cfg.authUser, cfg.authPassword, cfg.network])
     const current = this.sessions.get(name)
     if (current?.key === key) return current.session
     current?.session.close()
     const session = new EwsHttpSession({
       url: cfg.ews.url, auth: cfg.ews.auth, login: cfg.authUser, password: cfg.authPassword, mailbox: cfg.user, workstation: WORKSTATION,
-      ...(cfg.proxy ? { proxy: cfg.proxy } : {}),
+      network: cfg.network,
     }, this.options)
     this.sessions.set(name, { key, session })
     this.busyUntil.delete(name)
@@ -606,7 +606,8 @@ export class EwsClient {
     return limit
   }
 
-  async sendMime(name: string, raw: Buffer, signal?: AbortSignal): Promise<{ response: string }> {
+  async sendMime(name: string, raw: Buffer, recheck: () => Promise<void>, signal?: AbortSignal): Promise<{ response: string }> {
+    if (typeof recheck !== 'function') throw Object.assign(new Error('A current outgoing invocation is required'), { code: 'AUTHORIZATION_REQUIRED' })
     // Exchange's transport enforces the organization limit after accepting the message, so an oversized one would
     // be "sent" and then bounce. Refuse it here instead; Base64 attachments count at their encoded size.
     const limit = await this.sizeLimit(name, signal)
@@ -615,6 +616,13 @@ export class EwsClient {
       throw new Error('邮件编码后约 ' + mb(raw.length) + '，超过 Exchange 允许的 ' + mb(limit) + '；请减小附件。邮件没有发出 / The encoded message is about '
         + mb(raw.length) + ', over the ' + mb(limit) + ' Exchange allows; reduce the attachments. Nothing was sent.')
     }
+    // Revalidate after size discovery and queue waits. A reply guard may read its
+    // original over this same session, so it must run outside the SOAP queue.
+    do {
+      signal?.throwIfAborted()
+      await this.queues.get(name)?.catch(() => {})
+      await recheck()
+    } while (this.queues.has(name))
     const root = await this.call(name, '<m:CreateItem MessageDisposition="SendAndSaveCopy"><m:SavedItemFolderId>' + this.distinguished(name, 'sentitems')
       + '</m:SavedItemFolderId><m:Items><t:Message><t:MimeContent CharacterSet="UTF-8">' + raw.toString('base64')
       + '</t:MimeContent></t:Message></m:Items></m:CreateItem>', signal, { timeoutMs: 180000 })

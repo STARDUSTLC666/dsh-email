@@ -2,7 +2,8 @@ import { Agent, request, type IncomingHttpHeaders } from 'node:http'
 import { connect as connectTcp, isIP, type Socket } from 'node:net'
 import { connect as connectTls, type ConnectionOptions, type TLSSocket } from 'node:tls'
 import { mailTlsOptions } from './mail-tls.js'
-import { openProxiedSocket, resolveProxyUrl } from './proxy.js'
+import { openProxiedSocket } from './proxy.js'
+import { resolveNetwork, type NetworkInput } from './network.js'
 import { authenticateMessage, negotiateMessage, parseChallengeMessage, splitNtlmLogin, tlsChannelBinding } from './ntlm.js'
 
 /**
@@ -18,7 +19,7 @@ export interface EwsEndpoint {
   auth: EwsAuthMode
   login: string
   password: string
-  proxy?: string
+  network: NetworkInput
   /** The mailbox the requests act on; sent as X-AnchorMailbox so Exchange routes them to its server. */
   mailbox?: string
   /** NTLM workstation name; Windows sends the computer name. */
@@ -131,7 +132,9 @@ export class EwsHttpSession {
 
   private async connect(): Promise<Socket> {
     if (this.closed) throw new EwsHttpError('Exchange 账号已关闭，请重试 / The Exchange account was closed; retry')
-    const proxy = resolveProxyUrl(this.endpoint.proxy, this.options.env ?? process.env, this.host)
+    const { proxyUrl: proxy } = resolveNetwork(this.endpoint.network, {
+      protocol: 'ews', host: this.host, port: this.port, secure: this.url.protocol === 'https:',
+    }, this.options.env ?? process.env)
     // Only the proxy's host:port is ever shown; its URL may carry credentials.
     const via = proxy ? new URL(proxy).host : undefined
     let tunnel: Socket | undefined

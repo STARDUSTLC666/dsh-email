@@ -1,7 +1,13 @@
 import z from 'schemastery'
-import { ENDPOINT_DEFAULTS, MAX_ATTACHMENT_BYTES, mailHostProblem, MIN_ATTACHMENT_BYTES, normalizeAttachmentLimit, normalizeSettingsEndpoint, PROVIDER_NAMES, splitMailHost, type EmailConfig } from './config.js'
-import { parseRecipientPolicies } from './recipient-policy.js'
+import { normalizeGraphLoginUser, ENDPOINT_DEFAULTS, MAX_ATTACHMENT_BYTES, MAX_DRAFTS, normalizeDraftLimit, mailHostProblem, MIN_ATTACHMENT_BYTES, normalizeAttachmentLimit, normalizeSettingsEndpoint, PROVIDER_NAMES, splitMailHost, type EmailConfig } from './config.js'
+import { posix, win32 } from 'node:path'
+import type { NetworkPreference } from './network.js'
+import type { AgentSendPolicy } from './types.js'
+import { parseAgentSendPolicy, parseRecipientPolicies } from './recipient-policy.js'
 import { normalizeMailConsumers } from './mail-consumers.js'
+
+/** Optional collections must not materialize schema's built-in empty default. */
+const optional = (schema: z): z => { delete schema.meta.default; return schema }
 
 export const UI_LOCALES = ['auto', 'zh', 'en'] as const
 
@@ -37,6 +43,7 @@ export const EmailSettingsSchema: z = z.object({
   trustedRecipientsYaml: z.string().default(''),
   maxBodyChars: z.number().default(20000),
   maxAttachmentBytes: z.number(),
+  maxDrafts: z.number().min(1).max(MAX_DRAFTS).step(1),
   downloadDir: z.string().default(''),
   accountsYaml: z.string().role('secret').default(''),
   consumers: z.array(z.object({
@@ -62,6 +69,12 @@ export const EmailSettingsSchema: z = z.object({
   // Empty means「直连」, with the conventional HTTPS_PROXY / ALL_PROXY variables
   // still honoured as a fallback.
   proxy: z.string().role('secret').default(''),
+  network: optional(z.object({ mode: z.union(['direct', 'proxy', 'auto']), proxyUrl: z.string().role('secret') })),
+  agentSendPolicy: optional(z.object({ mode: z.union(['approval', 'exact-address', 'self-only']).required(), addresses: optional(z.array(z.string())) })),
+  mailMode: z.union(['send-receive', 'receive-only']),
+  sendTransport: z.union(['smtp','graph']),
+  graphLoginUser: z.string(),
+  allowedDirectories: optional(z.array(z.string())),
 })
 
 export interface EmailSettingsValue {
@@ -83,6 +96,7 @@ export interface EmailSettingsValue {
   trustedRecipientsYaml?: string
   maxBodyChars: number
   maxAttachmentBytes?: number
+  maxDrafts?: number
   downloadDir: string
   accountsYaml: string
   consumers?: Array<{ id: string; account: string; folder?: string; senders?: string[]; subject?: string; enabled?: boolean }>
@@ -91,6 +105,12 @@ export interface EmailSettingsValue {
   imap: { host: string; port: number; secure: boolean }
   smtp: { host: string; port: number; secure: boolean }
   proxy?: string
+  network?: NetworkPreference
+  agentSendPolicy?: AgentSendPolicy
+  mailMode?: 'send-receive' | 'receive-only'
+  sendTransport?: 'smtp' | 'graph'
+  graphLoginUser?: string
+  allowedDirectories?: string[]
 }
 
 /** Project the row config (cordis.patch.yml) into the settings-schema base shape. */
@@ -113,6 +133,7 @@ export function toSettingsBase(config: EmailConfig): Partial<EmailSettingsValue>
     ...(config.markReadOnOpen !== undefined ? { markReadOnOpen: config.markReadOnOpen } : {}),
     ...(config.trustedRecipientsYaml !== undefined ? { trustedRecipientsYaml: config.trustedRecipientsYaml } : {}),
     ...(config.maxBodyChars !== undefined ? { maxBodyChars: config.maxBodyChars } : {}),
+    ...(config.maxDrafts !== undefined ? { maxDrafts: normalizeDraftLimit(config.maxDrafts) } : {}),
     ...(config.maxAttachmentBytes !== undefined ? { maxAttachmentBytes: normalizeAttachmentLimit(config.maxAttachmentBytes) } : {}),
     ...(config.consumers !== undefined ? { consumers: config.consumers.map(consumer => ({ ...consumer })) } : {}),
     ...(config.consumerPollSeconds !== undefined ? { consumerPollSeconds: config.consumerPollSeconds } : {}),
@@ -132,7 +153,13 @@ export function toSettingsBase(config: EmailConfig): Partial<EmailSettingsValue>
         secure: config.smtp.secure ?? ENDPOINT_DEFAULTS.smtp.secure,
       },
     } : {}),
-    ...(config.proxy !== undefined && config.proxy !== '' ? { proxy: config.proxy } : {}),
+    ...(config.proxy !== undefined ? { proxy: config.proxy } : {}),
+    ...(config.network !== undefined ? { network: { ...config.network } } : {}),
+    ...(config.agentSendPolicy !== undefined ? { agentSendPolicy: parseAgentSendPolicy(config.agentSendPolicy) } : {}),
+    ...(config.mailMode !== undefined ? { mailMode: config.mailMode } : {}),
+    ...(config.sendTransport !== undefined ? { sendTransport: config.sendTransport } : {}),
+    ...(config.graphLoginUser !== undefined ? { graphLoginUser: config.graphLoginUser } : {}),
+    ...(config.allowedDirectories !== undefined ? { allowedDirectories: [...config.allowedDirectories] } : {}),
   }
 }
 
@@ -207,12 +234,19 @@ export function toEmailConfig(value: EmailSettingsValue, user?: Partial<EmailSet
   if (has('markReadOnOpen')) set('markReadOnOpen', draft.markReadOnOpen)
   if (has('trustedRecipientsYaml')) set('trustedRecipientsYaml', draft.trustedRecipientsYaml)
   if (has('maxBodyChars')) set('maxBodyChars', draft.maxBodyChars)
+  if (has('maxDrafts')) set('maxDrafts', draft.maxDrafts)
   if (has('maxAttachmentBytes')) set('maxAttachmentBytes', draft.maxAttachmentBytes)
   if (has('consumers')) set('consumers', draft.consumers)
   if (has('consumerPollSeconds')) set('consumerPollSeconds', draft.consumerPollSeconds)
   if (has('downloadDir')) set('downloadDir', draft.downloadDir)
   if (has('accountsYaml')) set('accountsYaml', draft.accountsYaml)
   if (has('proxy')) set('proxy', draft.proxy)
+  if (has('network') && draft.network !== undefined) out.network = normalizeSettingsNetwork(draft.network)
+  if (has('agentSendPolicy') && draft.agentSendPolicy !== undefined) out.agentSendPolicy = parseAgentSendPolicy(draft.agentSendPolicy)
+  if (has('mailMode')) set('mailMode', draft.mailMode)
+  if (has('sendTransport')) set('sendTransport', draft.sendTransport)
+  if (has('graphLoginUser')) set('graphLoginUser', draft.graphLoginUser)
+  if (has('allowedDirectories') && draft.allowedDirectories !== undefined) out.allowedDirectories = normalizeAllowedDirectories(draft.allowedDirectories)
   // serverPresets is intentionally NOT projected: it is UI-side metadata that
   // resolution never reads, and projecting it would put it into the resolved
   // fingerprint, so saving a preset would dispose every live IMAP connection.
@@ -272,8 +306,38 @@ function describeValue(value: unknown): string {
  * provider dropdown offers them beside the 8 built-ins, so a value naming one
  * is a legal choice, not an unknown provider.
  */
+/** Shape validation deliberately leaves unused proxy URLs unparsed. */
+export function normalizeSettingsNetwork(value: unknown): NetworkPreference {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('network must be an object')
+  const raw = value as Record<string, unknown>
+  if (Object.keys(raw).some(key => !['mode', 'proxyUrl'].includes(key)) || raw.mode !== undefined && !['direct', 'proxy', 'auto'].includes(raw.mode as string)) throw new Error('Invalid network mode')
+  if (raw.proxyUrl !== undefined && (typeof raw.proxyUrl !== 'string' || raw.proxyUrl.length > 4096 || /[\u0000-\u001f\u007f]/.test(raw.proxyUrl))) throw new Error('Invalid proxy address; credentials are hidden')
+  return { ...(raw.mode !== undefined ? { mode: raw.mode as NetworkPreference['mode'] } : {}), ...(typeof raw.proxyUrl === 'string' ? { proxyUrl: raw.proxyUrl.trim() } : {}) }
+}
+
+function normalizeAllowedDirectories(value: unknown): string[] {
+  // Windows roots need a drive or UNC share; POSIX roots remain valid on POSIX.
+  const absolute = (path: string) => {
+    const filesystemPath = path.replace(/\//g, '\\')
+      .replace(/^\\\\\?\\([a-z]:\\)/i, '$1')
+      .replace(/^\\\\\?\\UNC\\/i, '\\\\')
+    const root = win32.parse(filesystemPath).root
+    const [server, share] = root.slice(2).split(/\\+/)
+    return (process.platform !== 'win32' && posix.isAbsolute(path)) || /^[a-z]:\\$/i.test(root)
+      || (root.startsWith('\\\\') && Boolean(server && share) && !['.', '..', '?'].includes(server) && !['.', '..'].includes(share))
+  }
+  if (!Array.isArray(value) || value.length > 100 || value.some(path => typeof path !== 'string' || !path.trim() || path.length > 4096 || /[\u0000-\u001f\u007f]/.test(path) || !absolute(path.trim()))) throw new Error('allowedDirectories must contain at most 100 absolute paths')
+  return [...new Set((value as string[]).map(path => path.trim()))]
+}
+
 export function validateSettingsValue(value: EmailSettingsValue, extraProviders: readonly string[] = []): void {
   const draft = (value ?? {}) as Partial<EmailSettingsValue>
+  normalizeGraphLoginUser(draft.graphLoginUser)
+  if (draft.network !== undefined) normalizeSettingsNetwork(draft.network)
+  if (draft.agentSendPolicy !== undefined) parseAgentSendPolicy(draft.agentSendPolicy)
+  if (draft.sendTransport !== undefined && !['smtp','graph'].includes(draft.sendTransport)) throw new Error('Invalid sendTransport')
+  if (draft.mailMode !== undefined && !['send-receive', 'receive-only'].includes(draft.mailMode)) throw new Error('Invalid mailMode')
+  if (draft.allowedDirectories !== undefined) normalizeAllowedDirectories(draft.allowedDirectories)
   if (draft.saveSent !== undefined && typeof draft.saveSent !== 'boolean') throw new Error('saveSent must be a boolean')
   if (draft.sentFolder !== undefined && (typeof draft.sentFolder !== 'string' || /[\r\n\0]/.test(draft.sentFolder) || draft.sentFolder.length > 1024)) throw new Error('Invalid sentFolder')
   if(draft.allowTrustedReply!==undefined&&typeof draft.allowTrustedReply!=='boolean')throw new Error('可信回复免审开关必须为布尔值')
@@ -326,6 +390,10 @@ export function validateSettingsValue(value: EmailSettingsValue, extraProviders:
   }
   if (isSet(draft.maxBodyChars) && (draft.maxBodyChars < 1000 || draft.maxBodyChars > 200000)) {
     throw new Error('正文截断上限必须在 1000-200000 之间，收到 ' + describeValue(draft.maxBodyChars))
+  }
+  const draftLimit = draft.maxDrafts
+  if (draftLimit !== undefined && (!Number.isSafeInteger(draftLimit) || draftLimit < 1 || draftLimit > MAX_DRAFTS)) {
+    throw new Error('草稿数量上限必须是 1 到 ' + MAX_DRAFTS + ' 之间的整数 / The draft limit must be a whole number from 1 to ' + MAX_DRAFTS + '.')
   }
   const attachmentLimit = draft.maxAttachmentBytes
   if (attachmentLimit !== undefined && (!Number.isSafeInteger(attachmentLimit) || attachmentLimit < MIN_ATTACHMENT_BYTES || attachmentLimit > MAX_ATTACHMENT_BYTES)) {

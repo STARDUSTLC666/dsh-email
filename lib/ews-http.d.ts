@@ -1,4 +1,5 @@
 import { type ConnectionOptions } from 'node:tls';
+import { type NetworkInput } from './network.js';
 /**
  * HTTP for one Exchange account over a single keep-alive connection: NTLM
  * authenticates the connection that carried the handshake. The caller
@@ -11,7 +12,7 @@ export interface EwsEndpoint {
     auth: EwsAuthMode;
     login: string;
     password: string;
-    proxy?: string;
+    network: NetworkInput;
     /** The mailbox the requests act on; sent as X-AnchorMailbox so Exchange routes them to its server. */
     mailbox?: string;
     /** NTLM workstation name; Windows sends the computer name. */

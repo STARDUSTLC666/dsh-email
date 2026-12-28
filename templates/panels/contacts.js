@@ -4,9 +4,10 @@
 const { contactBook: contactCss } = emailUi;
 const CONTACT_REFRESH_INTERVAL_MS = 1500;
 const CONTACT_RESULT_LIMIT = 8;
+const CONTACT_PAGE_SIZE = 50;
 const contactBookState = { contacts: [], index: new Map(), loaded: false };
 const contactSubscribers = new Set();
-let contactRequestSeq = 0;
+let contactRequest = null;
 let contactRequestedAt = 0;
 
 function contactKeyOf(address) {
@@ -21,9 +22,17 @@ function contactBookNotify() {
   }
 }
 function adoptContactRows(rows) {
-  const clean = (Array.isArray(rows) ? rows : []).filter(row => row && typeof row === "object" && contactRowKey(row) !== "");
+  // A successful panel reload also supersedes earlier background requests.
+  contactRequest = null;
+  const clean = [];
   const index = new Map();
-  for (const row of clean) if (!index.has(contactRowKey(row))) index.set(contactRowKey(row), row);
+  for (const row of Array.isArray(rows) ? rows : []) {
+    if (typeof row?.address !== "string") continue;
+    const address = contactRowKey(row);
+    if (!address || index.has(address)) continue;
+    index.set(address, row);
+    clean.push(row);
+  }
   contactBookState.contacts = clean;
   contactBookState.index = index;
   contactBookState.loaded = true;
@@ -42,24 +51,25 @@ function useContactBook(active) {
   }, [!!active]);
   return contactBookState;
 }
-async function refreshContactBook(signal) {
-  const seq = ++contactRequestSeq;
-  try {
-    const value = await mailboxApi("contacts", {}, signal);
-    if (seq !== contactRequestSeq) return contactBookState;
-    adoptContactRows(value && value.contacts);
-  } catch {
-    // Offline, an older host, or no configured account: names simply stay
-    // unresolved. The reader must never fail because the address book did.
-  }
-  return contactBookState;
+function refreshContactBook(fresh = false) {
+  // To, Cc and Bcc mount together. Share a single read, but let a mailbox
+  // update supersede an older request that predates the newly learned names.
+  if (contactRequest && !fresh) return contactRequest;
+  const request = mailboxApi("contacts")
+    .then(value => {
+      if (contactRequest === request) adoptContactRows(value && value.contacts);
+    })
+    .catch(() => { /* An unavailable address book must never break mail. */ })
+    .finally(() => { if (contactRequest === request) contactRequest = null; });
+  contactRequest = request;
+  return request;
 }
 /** Mail pages learn new correspondents server-side; refresh names without a storm. */
 function requestContactRefresh() {
   const now = Date.now();
   if (now - contactRequestedAt < CONTACT_REFRESH_INTERVAL_MS) return;
   contactRequestedAt = now;
-  void refreshContactBook();
+  void refreshContactBook(true);
 }
 
 function contactEntryFor(address) {
@@ -106,46 +116,38 @@ function contactAddressValue(contact) {
   const address = contact && contact.address ? String(contact.address) : "";
   return name ? name + " <" + address + ">" : address;
 }
-/**
- * Does any precomputed key start with the typed token? Keys carry the pinyin
- * syllables, the initials, the latin words and the mailbox local part, so `zxm`,
- * `zhangxiaoming` and `100123` all reach 张小明 without a pinyin table in the browser.
- */
-function contactKeyPrefix(keys, needle) {
-  if (keys === "") return false;
-  for (const token of keys.split(" ")) if (token.startsWith(needle)) return true;
-  return false;
-}
 function contactMatches(query) {
   const needle = String(query === undefined || query === null ? "" : query).trim().toLowerCase();
   const rows = contactBookState.contacts;
   if (needle === "") return rows.slice(0, CONTACT_RESULT_LIMIT);
-  const ranked = [];
+  // The host already orders equal scores by curation, usage and recency.
+  // Keep at most eight rows per score instead of sorting every hit per key.
+  const ranked = [[], [], [], [], [], [], []];
+  const exact = contactBookState.index.get(needle);
+  if (exact) ranked[0].push(exact);
+  const keyPrefix = needle.includes(" ") ? "" : " " + needle;
   for (const contact of rows) {
-    const name = String(contact.name || "").toLowerCase();
-    const address = String(contact.address || "");
-    const keys = String(contact.keys || "").toLowerCase();
+    if (contact === exact) continue;
+    const address = contact.address;
+    const name = typeof contact.name === "string" ? contact.name.toLowerCase() : "";
+    const keys = typeof contact.keys === "string" ? contact.keys.toLowerCase() : "";
     let score = -1;
-    if (address === needle) score = 0;
-    else if (address.startsWith(needle)) score = 1;
+    if (address.startsWith(needle)) score = 1;
     else if (name !== "" && name.startsWith(needle)) score = 2;
-    else if (contactKeyPrefix(keys, needle)) score = 3;
+    else if (keyPrefix && (keys.startsWith(needle) || keys.includes(keyPrefix))) score = 3;
     else if (address.includes(needle)) score = 4;
     else if (name.includes(needle)) score = 5;
     else if (keys !== "" && keys.includes(needle)) score = 6;
-    if (score >= 0) ranked.push({ contact, score });
+    if (score >= 0 && ranked[score].length < CONTACT_RESULT_LIMIT) ranked[score].push(contact);
+    if (ranked[0].length + ranked[1].length >= CONTACT_RESULT_LIMIT) break;
   }
-  ranked.sort((a, b) => a.score - b.score
-    || (a.contact.source === "manual" ? 0 : 1) - (b.contact.source === "manual" ? 0 : 1)
-    || (b.contact.uses || 0) - (a.contact.uses || 0)
-    || String(a.contact.name || a.contact.address).localeCompare(String(b.contact.name || b.contact.address)));
-  return ranked.slice(0, CONTACT_RESULT_LIMIT).map(row => row.contact);
+  return ranked.flat().slice(0, CONTACT_RESULT_LIMIT);
 }
 function contactAddressError(address) {
   const value = String(address === undefined || address === null ? "" : address).trim();
   if (value === "" || value.length > 254) return true;
   const at = value.indexOf("@");
-  return at <= 0 || at !== value.lastIndexOf("@") || at === value.length - 1 || /[\s<>",;:\\/]/.test(value);
+  return at <= 0 || at !== value.lastIndexOf("@") || at === value.length - 1 || /[\s<>",;:\\/\u0000-\u001f\u007f]/.test(value);
 }
 
 /**
@@ -199,10 +201,12 @@ function RecipientField({ id, label, value, disabled, invalid, modalAutofocus, o
   const inputRef = useRef(null);
   const [open, setOpen] = useState(false);
   const [caret, setCaret] = useState(String(value === undefined || value === null ? "" : value).length);
-  const [active, setActive] = useState(-1);
+  const [activeAddress, setActiveAddress] = useState("");
   const book = useContactBook(true);
   const token = contactRecipientToken(value, caret);
-  const suggestions = open ? contactMatches(token.text) : [];
+  const suggestions = React.useMemo(() => open ? contactMatches(token.text) : [], [open, token.text, book.contacts]);
+  // A refresh can reorder or remove suggestions between ArrowDown and Enter.
+  const active = suggestions.findIndex(contact => contact.address === activeAddress);
   const showList = open && suggestions.length > 0;
   const showEmpty = open && !showList && book.loaded && token.text.trim() !== "";
 
@@ -213,7 +217,7 @@ function RecipientField({ id, label, value, disabled, invalid, modalAutofocus, o
     const next = contactCompleteRecipient(text, caret, contact);
     const position = next.caret;
     setOpen(false);
-    setActive(-1);
+    setActiveAddress("");
     onChange(next.value);
     setCaret(position);
     // The dialog re-renders synchronously; place the caret after the inserted
@@ -231,13 +235,13 @@ function RecipientField({ id, label, value, disabled, invalid, modalAutofocus, o
       if (!suggestions.length) return;
       event.preventDefault();
       setOpen(true);
-      setActive(index => (index + 1) % suggestions.length);
+      setActiveAddress(suggestions[(active + 1) % suggestions.length].address);
       return;
     }
     if (event.key === "ArrowUp") {
       if (!suggestions.length) return;
       event.preventDefault();
-      setActive(index => (index <= 0 ? suggestions.length - 1 : index - 1));
+      setActiveAddress(suggestions[active <= 0 ? suggestions.length - 1 : active - 1].address);
       return;
     }
     if (event.key === "Enter" && open && active >= 0 && suggestions[active]) {
@@ -255,7 +259,7 @@ function RecipientField({ id, label, value, disabled, invalid, modalAutofocus, o
       event.preventDefault();
       event.stopPropagation?.();
       setOpen(false);
-      setActive(-1);
+      setActiveAddress("");
       return;
     }
     if ((event.key === "Enter" || event.key === "Tab") && open) {
@@ -284,7 +288,7 @@ function RecipientField({ id, label, value, disabled, invalid, modalAutofocus, o
       onChange: event => {
         const input = event.target;
         setCaret(input.selectionStart === null || input.selectionStart === undefined ? input.value.length : input.selectionStart);
-        setActive(-1);
+        setActiveAddress("");
         setOpen(true);
         onChange(input.value);
       },
@@ -292,20 +296,23 @@ function RecipientField({ id, label, value, disabled, invalid, modalAutofocus, o
       onKeyUp: event => {
         if (!["ArrowDown", "ArrowUp", "Enter", "Tab", "Escape"].includes(event.key)) {
           const input = event.currentTarget;
-          setCaret(input.selectionStart === null || input.selectionStart === undefined ? input.value.length : input.selectionStart);
+          const next = input.selectionStart ?? input.value.length;
+          if (next !== caret) setActiveAddress("");
+          setCaret(next);
         }
       },
       onClick: event => {
+        setActiveAddress("");
         const input = event.currentTarget;
         setCaret(input.selectionStart === null || input.selectionStart === undefined ? input.value.length : input.selectionStart);
       },
       onFocus: event => {
         const input = event.currentTarget;
         setCaret(input.selectionStart === null || input.selectionStart === undefined ? input.value.length : input.selectionStart);
-        setActive(-1);
+        setActiveAddress("");
         setOpen(true);
       },
-      onBlur: () => { setOpen(false); setActive(-1); },
+      onBlur: () => { setOpen(false); setActiveAddress(""); },
     }),
     showList ? h("ul", { id: listId, className: contactCss.suggestions, role: "listbox", "aria-label": dt("联系人建议", "Contact suggestions") },
       suggestions.map((contact, index) => h("li", {
@@ -327,6 +334,7 @@ function ContactWorkbench({ active }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [query, setQuery] = useState("");
+  const [page, setPage] = useState(0);
   const [busy, setBusy] = useState(false);
   const [form, setForm] = useState({ id: "", name: "", address: "", note: "" });
   const [removing, setRemoving] = useState(null);
@@ -395,6 +403,7 @@ function ContactWorkbench({ active }) {
   function remove(row) {
     return run(async () => {
       await mailboxApi("contactDelete", { id: row.id });
+      if (form.id === row.id) resetForm();
       setRemoving(null);
       setNotice(dt("联系人已删除", "Contact deleted"));
       reload();
@@ -402,8 +411,12 @@ function ContactWorkbench({ active }) {
   }
 
   const needle = query.trim().toLowerCase();
-  const visible = needle === "" ? rows : rows.filter(row =>
-    String(row.name || "").toLowerCase().includes(needle) || String(row.address || "").toLowerCase().includes(needle));
+  const matches = React.useMemo(() => needle === "" ? rows : rows.filter(row =>
+    String(row.name || "").toLowerCase().includes(needle) || contactRowKey(row).includes(needle)
+    || String(row.keys || "").toLowerCase().includes(needle)), [rows, needle]);
+  const pages = Math.ceil(matches.length / CONTACT_PAGE_SIZE);
+  const current = Math.max(0, Math.min(page, pages - 1));
+  const visible = matches.slice(current * CONTACT_PAGE_SIZE, (current + 1) * CONTACT_PAGE_SIZE);
 
   const editor = h("div", { className: contactCss.editor },
     h("div", { className: contactCss.fields },
@@ -445,8 +458,12 @@ function ContactWorkbench({ active }) {
           type: "search", value: query, maxLength: 200, disabled: busy,
           "aria-label": dt("搜索联系人或邮箱", "Search contacts or addresses"),
           placeholder: dt("搜索联系人或邮箱", "Search contacts or addresses"),
-          onChange: event => setQuery(event.target.value),
+          onChange: event => { setQuery(event.target.value); setPage(0); },
         })),
+      pages > 1 ? h("div", { className: contactCss.actions },
+        h(W.Button, { icon: "left", disabled: busy || current === 0, onClick: () => setPage(current - 1) }, dt("上一页", "Previous page")),
+        h("span", { className: contactCss.count, role: "status" }, (current + 1) + " / " + pages),
+        h(W.Button, { icon: "right", disabled: busy || current + 1 >= pages, onClick: () => setPage(current + 1) }, dt("下一页", "Next page"))) : null,
       phase === "loading" && rows.length === 0 ? h("div", { role: "status", "aria-busy": "true" },
         h(W.Skeleton, { variant: "row" }), h(W.Skeleton, { variant: "row" })) : null,
       phase === "error" && rows.length === 0
@@ -467,6 +484,7 @@ function ContactWorkbench({ active }) {
               h("div", { className: contactCss.rowActions },
                 h(W.Button, { disabled: busy, onClick: () => edit(row) }, dt("编辑", "Edit")),
                 h(W.IconButton, { icon: "trash", variant: "danger", label: dt("删除联系人", "Delete contact"), disabled: busy, onClick: () => setRemoving(row) })))))
+          : rows.length ? h(W.Empty, { title: dt("没有匹配的联系人", "No matching contacts"), icon: "mail" })
           : h(W.Empty, { title: dt("还没有联系人", "No contacts yet"), icon: "mail" },
             dt("读过的邮件会自动收集往来地址，也可以在这里手动添加。", "Addresses from messages you open are collected automatically; you can also add one here."))),
     removing ? h(W.Dialog, {

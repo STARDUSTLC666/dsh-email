@@ -1,4 +1,6 @@
 import test from 'node:test'
+import { createEmailRuntime } from '../lib/runtime.js'
+import { authenticatedDraftClient } from './draft-auth-fixture.mjs'
 import assert from 'node:assert/strict'
 import {mkdtemp,rm} from 'node:fs/promises'
 import {join} from 'node:path'
@@ -35,14 +37,16 @@ async function fixture(t){
  const smtp=await createSmtpPeer();t.after(()=>smtp.close())
  const settings=resolveEmailSettings({user:'me@example.test',password:'synthetic-smtp-fixture',proxy:'direct',imap:{host:'127.0.0.1',port:993,secure:true},smtp:{host:'127.0.0.1',port:smtp.port,secure:false}}),service=new EmailService(settings);t.after(()=>service.dispose())
  const home=await mkdtemp(join(tmpdir(),'email-html-'));t.after(()=>rm(home,{recursive:true,force:true}))
- const runtime={getEffectiveSettings:()=>settings,getSettingsValue:()=>({sendApproval:true,trustedRecipientsYaml:''}),getPool:()=>service}
- const backend=new EmailDraftBackend(runtime,{snapshot:async()=>({accounts:['default'],settings:{value:{},revision:0},writable:true})},{store:new DraftStore(home)})
+ const store=new DraftStore(home)
+ const runtime=createEmailRuntime({settings:{},effect(){},get:()=>({request:async()=> 'allowed-once'})},settings.accounts.get('default'),()=>service,{store})
+ const backend=authenticatedDraftClient(new EmailDraftBackend(runtime,{snapshot:async()=>({accounts:['default'],settings:{value:{},revision:0},writable:true})},{store})).client
  return{smtp,settings,service,runtime,backend}
 }
 test('model send and human-reviewed draft emit actual multipart alternatives with identical reviewed HTML',async t=>{
  const f=await fixture(t),html='<h2 style="color:#123456">Report</h2><table><tr><td>80%</td></tr></table>'
- const tool=buildEmailTools({...f.runtime,watch:async()=>{}}).find(x=>x.name==='email_send')
- await tool.execute({to:'target@example.test',subject:'Model HTML',html},{})
+ const tool=buildEmailTools(f.runtime).find(x=>x.name==='email_send'),raw=Object.freeze({to:'target@example.test',subject:'Model HTML',html})
+ await f.runtime.broker.run({name:'email_send',arguments:raw},async()=>({kind:'allow'}))
+ await tool.execute(raw,{})
  const first=await simpleParser(f.smtp.messages[0]);assert.match(first.html,/<h2/);assert.match(first.text,/Report/);assert.match(f.smtp.messages[0],/multipart\/alternative/)
  const d=await f.backend.create({to:'target@example.test',subject:'Draft HTML',html})
  const preview=await f.backend.action({action:'preview',id:d.id,revision:d.revision})

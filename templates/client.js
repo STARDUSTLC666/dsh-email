@@ -35,6 +35,17 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 const split = message.indexOf(' / ');
                 return uiLanguage() === 'zh' ? message.slice(0, split) : message.slice(split + 3);
             }
+            const graphMessages = {
+                GRAPH_LOGIN_REQUIRED: ['请在 Outlook 账号卡片单独授权 Graph 发信。','Authorize Graph sending separately in the Outlook account card.'],
+                GRAPH_RELOGIN_REQUIRED: ['Graph 登录已失效，请重新授权发信。','Graph sign-in expired. Authorize Graph sending again.'],
+                GRAPH_PERMISSION_DENIED: ['请核对应用的 Mail.Send 委托权限与邮箱许可，再重新授权 Graph。','Check delegated Mail.Send and mailbox permissions, then authorize Graph again.'],
+                GRAPH_MESSAGE_TOO_LARGE: ['Graph 附件需小于 3 MiB，整封编码请求需小于约 4 MiB。','Graph attachments must be under 3 MiB and the encoded request under about 4 MiB.'],
+                GRAPH_THREAD_BCC_UNSUPPORTED: ['带密送的线程回复暂未支持；请保留收件人并单独撰写新邮件。','Threaded replies with Bcc are not supported. Preserve recipients and compose a separate new message.'],
+                GRAPH_THROTTLED: ['Graph 返回限流；请先核对结果，再人工处理。','Graph throttled this request. Check its result before taking further action.'],
+                GRAPH_RESULT_UNKNOWN: ['Graph 提交结果待核对；请检查邮箱，保留原请求记录。','Graph submission is uncertain. Check the mailboxes and retain the original request record.'],
+            };
+            const graphCode = message.match(/GRAPH_[A-Z_]+/)?.[0];
+            if (graphCode && graphMessages[graphCode]) return graphMessages[graphCode][uiLanguage() === 'en' ? 1 : 0];
             if (uiLanguage() !== 'en')
                 return translateError(message);
             if (error?.status === 401)
@@ -92,8 +103,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const body = await res.json();
             if (!res.ok || !body.ok) {
                 const error = new Error((body && body.error && body.error.message) || ("request failed " + res.status));
-                // Callers branch on these: a revision conflict is retryable after a rebase,
-                // anything else is not, and the message alone cannot tell them apart.
+                // Keep the machine-readable reason so stale snapshots never retry as ordinary failures.
                 error.code = body && body.error ? body.error.code : undefined;
                 error.status = res.status;
                 error.message = emailError(error);
@@ -270,6 +280,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "global.sendApprovalRisk": "关闭后，所有账号的模型发信、回复和转发将不再逐次询问，未列入可信名单的收件人也可能直接收到邮件。禁止收件人规则和宿主权限继续生效；草稿页仍需手动确认发送。",
                 "global.downloadDirLabel": "附件下载目录（默认保存在当前工作区）",
                 "global.downloadDirPlaceholder": "留空使用默认",
+                "global.maxDrafts": "草稿数量上限",
+                "global.maxDraftsHint": "所有账号共用，默认 50 份。调低上限不会删除已有草稿。",
+                "global.maxDraftsRange": "请输入 1 到 300 之间的整数。",
+                "draft.full": "已达到草稿数量上限。请在邮箱账号设置中提高上限，或删除不再需要的草稿。",
                 "global.attachmentLimit": "附件大小上限",
                 "global.attachmentCustom": "自定义（MiB）",
                 "global.attachmentHint": "默认 20 MiB。每封草稿按原始附件合计，最多 40 MiB，AgentMail 最多 4 MiB。邮箱服务器可能另有整封邮件大小限制。",
@@ -282,6 +296,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "status.saving": "保存中…",
                 "status.draft": "还有未保存的内容，请补全下方标记的字段。",
                 "status.saveFailed": "保存失败：{message}（点击重试）",
+                "status.conflict": "设置已变更，自动保存已暂停。当前输入仍保留在页面上，请先记下要保留的修改。", "status.reload": "放弃修改并重新加载", "status.confirmReload": "放弃未保存的邮箱设置并加载最新版本？",
                 // 账号卡片
                 "card.add": "+ 添加账号",
                 "card.empty": "还没有账号。点「+ 添加账号」新增一个。",
@@ -476,6 +491,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "global.sendApprovalRisk": "With this off, model-initiated sends, replies and forwards skip this plugin's confirmation for every account, including recipients outside the trusted list. Blocked-recipient rules and host permissions still apply. Drafts still require manual send confirmation.",
                 "global.downloadDirLabel": "Attachment download directory (defaults to the current workspace)",
                 "global.downloadDirPlaceholder": "Leave empty for the default",
+                "global.maxDrafts": "Draft limit",
+                "global.maxDraftsHint": "All accounts share this limit. The default is 50. Lowering it keeps existing drafts.",
+                "global.maxDraftsRange": "Enter a whole number from 1 to 300.",
+                "draft.full": "Draft limit reached. Increase the limit in Accounts or delete unused drafts.",
                 "global.attachmentLimit": "Attachment size limit",
                 "global.attachmentCustom": "Custom (MiB)",
                 "global.attachmentHint": "Defaults to 20 MiB. Drafts allow up to 40 MiB of original attachments in total, or 4 MiB for AgentMail. Mail servers may also limit the encoded message size.",
@@ -488,6 +507,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "status.saving": "Saving…",
                 "status.draft": "Some edits are not saved yet. Complete the highlighted fields below.",
                 "status.saveFailed": "Save failed: {message} (click to retry)",
+                "status.conflict": "Settings changed. Autosave is paused and your edits are still here. Note any changes you want to keep.", "status.reload": "Discard edits and reload", "status.confirmReload": "Discard unsaved email settings and load the latest version?",
                 // 账号卡片
                 "card.add": "+ Add account",
                 "card.empty": "No accounts yet. Click “+ Add account” to create one.",
@@ -654,6 +674,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Cancelar", "common.retry": "Reintentar", "common.delete": "Eliminar", "common.edit": "Editar", "common.collapse": "Contraer", "common.loading": "Cargando…",
                 "nav.title": "Correo (dsh-email)", "section.title": "Correo", "section.intro": "Añade un buzón para que tu asistente pueda leer, buscar y responder correos. Elige un proveedor e introduce tu dirección y contraseña de aplicación. Los cambios se guardan automáticamente.",
                 "global.sendApproval": "Confirmar envíos iniciados por el modelo", "global.downloadDirLabel": "Directorio de descargas de adjuntos", "status.saved": "Guardado", "status.saving": "Guardando…", "status.draft": "Hay cambios sin guardar.", "status.saveFailed": "No se pudo guardar: {message}",
+                "status.conflict": "La configuración ha cambiado. El guardado automático está en pausa. Anota los cambios que quieras conservar.", "status.reload": "Descartar cambios y recargar", "status.confirmReload": "¿Descartar los ajustes de correo sin guardar y cargar la última versión?",
                 "card.add": "+ Añadir cuenta", "card.empty": "Todavía no hay cuentas.", "card.defaultBadge": "Predeterminada", "card.defaultAccount": "Cuenta predeterminada", "card.setDefault": "Establecer como predeterminada", "card.incomplete": "Incompleta", "card.notLoggedIn": "No has iniciado sesión", "card.loggedInAs": "Sesión iniciada como {user}", "card.testConnect": "Probar conexión", "card.testing": "Probando…", "card.testOk": "Conectado ({ms} ms) · {host}:{port}", "card.testFailed": "Error de conexión: {message}", "card.providerLabel": "Proveedor", "card.addressLabel": "Dirección de correo", "card.passwordLabel": "Código de autorización / contraseña de aplicación", "card.passwordPlaceholder": "Déjalo vacío para conservarlo",
                 "oauth.signIn.outlook": "Iniciar sesión con Microsoft", "oauth.signIn.generic": "Iniciar sesión en {provider}", "oauth.requestingCode": "Solicitando código…", "oauth.signingIn": "Iniciando sesión…", "oauth.reLogin": "Iniciar sesión de nuevo", "oauth.pendingHint": "Abre la dirección en el navegador e introduce el código:", "oauth.loggedInAs": "Sesión iniciada: {user}", "oauth.loginOk": "Sesión iniciada.", "oauth.loginFailed": "Error al iniciar sesión",
                 "preset.sectionTitle": "Preajustes de servidor", "preset.add": "+ Añadir preajuste", "preset.empty": "Todavía no hay preajustes personalizados.", "preset.nameLabel": "Nombre del preajuste", "preset.imapHostLabel": "Servidor IMAP", "preset.imapPortLabel": "Puerto IMAP", "preset.smtpHostLabel": "Servidor SMTP", "preset.smtpPortLabel": "Puerto SMTP", "preset.imapSsl": "SSL de IMAP", "preset.smtpSsl": "SSL de SMTP", "preset.yamlParseFailed": "No se pudo analizar serverPresets: {error}",
@@ -671,6 +692,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Annuler", "common.retry": "Réessayer", "common.delete": "Supprimer", "common.edit": "Modifier", "common.collapse": "Réduire", "common.loading": "Chargement…",
                 "nav.title": "E-mail (dsh-email)", "section.title": "E-mail", "section.intro": "Ajoutez une boîte aux lettres pour que votre assistant puisse lire, rechercher et répondre aux messages. Choisissez un fournisseur et saisissez votre adresse ainsi que votre mot de passe d’application. Les changements sont enregistrés automatiquement.",
                 "global.sendApproval": "Confirmer les envois lancés par le modèle", "global.downloadDirLabel": "Dossier de téléchargement des pièces jointes", "status.saved": "Enregistré", "status.saving": "Enregistrement…", "status.draft": "Certains changements ne sont pas enregistrés.", "status.saveFailed": "Échec de l’enregistrement : {message}",
+                "status.conflict": "Les paramètres ont changé. La sauvegarde automatique est en pause. Notez les modifications à conserver.", "status.reload": "Ignorer les modifications et recharger", "status.confirmReload": "Abandonner les modifications non enregistrées et charger les derniers paramètres de messagerie ?",
                 "card.add": "+ Ajouter un compte", "card.empty": "Aucun compte pour le moment.", "card.defaultBadge": "Par défaut", "card.defaultAccount": "Compte par défaut", "card.setDefault": "Définir par défaut", "card.incomplete": "Incomplet", "card.notLoggedIn": "Non connecté", "card.loggedInAs": "Connecté en tant que {user}", "card.testConnect": "Tester la connexion", "card.testing": "Test en cours…", "card.testOk": "Connecté ({ms} ms) · {host}:{port}", "card.testFailed": "Échec de la connexion : {message}", "card.providerLabel": "Fournisseur", "card.addressLabel": "Adresse e-mail", "card.passwordLabel": "Code d’autorisation / mot de passe d’application", "card.passwordPlaceholder": "Laisser vide pour conserver",
                 "oauth.signIn.outlook": "Se connecter avec Microsoft", "oauth.signIn.generic": "Se connecter à {provider}", "oauth.requestingCode": "Demande de code…", "oauth.signingIn": "Connexion…", "oauth.reLogin": "Se reconnecter", "oauth.pendingHint": "Ouvrez l’adresse dans votre navigateur et saisissez le code :", "oauth.loggedInAs": "Connecté : {user}", "oauth.loginOk": "Connecté.", "oauth.loginFailed": "Échec de la connexion",
                 "preset.sectionTitle": "Préréglages serveur", "preset.add": "+ Ajouter un préréglage", "preset.empty": "Aucun préréglage personnalisé.", "preset.nameLabel": "Nom du préréglage", "preset.imapHostLabel": "Serveur IMAP", "preset.imapPortLabel": "Port IMAP", "preset.smtpHostLabel": "Serveur SMTP", "preset.smtpPortLabel": "Port SMTP", "preset.imapSsl": "SSL IMAP", "preset.smtpSsl": "SSL SMTP", "preset.yamlParseFailed": "Échec de l’analyse de serverPresets : {error}",
@@ -688,6 +710,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Abbrechen", "common.retry": "Erneut versuchen", "common.delete": "Löschen", "common.edit": "Bearbeiten", "common.collapse": "Einklappen", "common.loading": "Wird geladen…",
                 "nav.title": "E-Mail (dsh-email)", "section.title": "E-Mail", "section.intro": "Füge ein Postfach hinzu, damit dein Assistent E-Mails lesen, suchen und beantworten kann. Wähle einen Anbieter und gib deine E-Mail-Adresse sowie das App-Passwort ein. Änderungen werden automatisch gespeichert.",
                 "global.sendApproval": "Vom Modell gestartete Sendungen bestätigen", "global.downloadDirLabel": "Downloadordner für Anhänge", "status.saved": "Gespeichert", "status.saving": "Wird gespeichert…", "status.draft": "Einige Änderungen sind noch nicht gespeichert.", "status.saveFailed": "Speichern fehlgeschlagen: {message}",
+                "status.conflict": "Die Einstellungen wurden geändert. Automatisches Speichern ist pausiert. Notieren Sie die Änderungen, die Sie behalten möchten.", "status.reload": "Änderungen verwerfen und neu laden", "status.confirmReload": "Ungespeicherte Einstellungen verwerfen und die aktuellen E-Mail-Einstellungen laden?",
                 "card.add": "+ Konto hinzufügen", "card.empty": "Noch keine Konten vorhanden.", "card.defaultBadge": "Standard", "card.defaultAccount": "Standardkonto", "card.setDefault": "Als Standard festlegen", "card.incomplete": "Unvollständig", "card.notLoggedIn": "Nicht angemeldet", "card.loggedInAs": "Angemeldet als {user}", "card.testConnect": "Verbindung testen", "card.testing": "Wird getestet…", "card.testOk": "Verbunden ({ms} ms) · {host}:{port}", "card.testFailed": "Verbindung fehlgeschlagen: {message}", "card.providerLabel": "Anbieter", "card.addressLabel": "E-Mail-Adresse", "card.passwordLabel": "Autorisierungscode / App-Passwort", "card.passwordPlaceholder": "Leer lassen, um es zu behalten",
                 "oauth.signIn.outlook": "Mit Microsoft anmelden", "oauth.signIn.generic": "Bei {provider} anmelden", "oauth.requestingCode": "Code wird angefordert…", "oauth.signingIn": "Anmeldung…", "oauth.reLogin": "Erneut anmelden", "oauth.pendingHint": "Öffne die Adresse im Browser und gib den Code ein:", "oauth.loggedInAs": "Angemeldet: {user}", "oauth.loginOk": "Angemeldet.", "oauth.loginFailed": "Anmeldung fehlgeschlagen",
                 "preset.sectionTitle": "Servervoreinstellungen", "preset.add": "+ Voreinstellung hinzufügen", "preset.empty": "Noch keine benutzerdefinierten Servervoreinstellungen.", "preset.nameLabel": "Name der Voreinstellung", "preset.imapHostLabel": "IMAP-Server", "preset.imapPortLabel": "IMAP-Port", "preset.smtpHostLabel": "SMTP-Server", "preset.smtpPortLabel": "SMTP-Port", "preset.imapSsl": "IMAP-SSL", "preset.smtpSsl": "SMTP-SSL", "preset.yamlParseFailed": "serverPresets konnte nicht gelesen werden: {error}",
@@ -705,6 +728,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "キャンセル", "common.retry": "再試行", "common.delete": "削除", "common.edit": "編集", "common.collapse": "折りたたむ", "common.loading": "読み込み中…",
                 "nav.title": "メール (dsh-email)", "section.title": "メール", "section.intro": "メールボックスを追加すると、アシスタントがメールの読み取り、検索、返信を行えます。プロバイダーを選び、メールアドレスとアプリパスワードを入力してください。変更は自動保存されます。",
                 "global.sendApproval": "モデルによる送信を確認する", "global.downloadDirLabel": "添付ファイルのダウンロード先", "status.saved": "保存済み", "status.saving": "保存中…", "status.draft": "未保存の変更があります。", "status.saveFailed": "保存に失敗しました: {message}",
+                "status.conflict": "設定が変更されたため自動保存を一時停止しました。残したい変更内容を控えてください。", "status.reload": "変更を破棄して再読み込み", "status.confirmReload": "未保存のメール設定を破棄して最新の設定を読み込みますか？",
                 "card.add": "+ アカウントを追加", "card.empty": "アカウントはまだありません。", "card.defaultBadge": "既定", "card.defaultAccount": "既定のアカウント", "card.setDefault": "既定に設定", "card.incomplete": "未完了", "card.notLoggedIn": "未ログイン", "card.loggedInAs": "{user} としてログイン中", "card.testConnect": "接続をテスト", "card.testing": "テスト中…", "card.testOk": "接続済み ({ms} ms) · {host}:{port}", "card.testFailed": "接続に失敗しました: {message}", "card.providerLabel": "プロバイダー", "card.addressLabel": "メールアドレス", "card.passwordLabel": "認証コード / アプリパスワード", "card.passwordPlaceholder": "保持する場合は空欄",
                 "oauth.signIn.outlook": "Microsoft でログイン", "oauth.signIn.generic": "{provider} にログイン", "oauth.requestingCode": "コードを取得中…", "oauth.signingIn": "ログイン中…", "oauth.reLogin": "再ログイン", "oauth.pendingHint": "ブラウザーでアドレスを開き、コードを入力してください:", "oauth.loggedInAs": "ログイン済み: {user}", "oauth.loginOk": "ログインしました。", "oauth.loginFailed": "ログインに失敗しました",
                 "preset.sectionTitle": "サーバープリセット", "preset.add": "+ プリセットを追加", "preset.empty": "カスタムプリセットはまだありません。", "preset.nameLabel": "プリセット名", "preset.imapHostLabel": "IMAP ホスト", "preset.imapPortLabel": "IMAP ポート", "preset.smtpHostLabel": "SMTP ホスト", "preset.smtpPortLabel": "SMTP ポート", "preset.imapSsl": "IMAP SSL", "preset.smtpSsl": "SMTP SSL", "preset.yamlParseFailed": "serverPresets の解析に失敗しました: {error}",
@@ -722,6 +746,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Cancelar", "common.retry": "Tentar novamente", "common.delete": "Excluir", "common.edit": "Editar", "common.collapse": "Recolher", "common.loading": "Carregando…",
                 "nav.title": "E-mail (dsh-email)", "section.title": "E-mail", "section.intro": "Adicione uma caixa de correio para que o assistente possa ler, pesquisar e responder mensagens. Escolha um provedor e informe seu endereço e senha de aplicativo. As alterações são salvas automaticamente.",
                 "global.sendApproval": "Confirmar envios iniciados pelo modelo", "global.downloadDirLabel": "Pasta de download de anexos", "status.saved": "Salvo", "status.saving": "Salvando…", "status.draft": "Há alterações não salvas.", "status.saveFailed": "Falha ao salvar: {message}",
+                "status.conflict": "As configurações mudaram. O salvamento automático foi pausado. Anote as alterações que deseja manter.", "status.reload": "Descartar alterações e recarregar", "status.confirmReload": "Descartar alterações não salvas e carregar as configurações de e-mail mais recentes?",
                 "card.add": "+ Adicionar conta", "card.empty": "Ainda não há contas.", "card.defaultBadge": "Padrão", "card.defaultAccount": "Conta padrão", "card.setDefault": "Definir como padrão", "card.incomplete": "Incompleta", "card.notLoggedIn": "Não conectado", "card.loggedInAs": "Conectado como {user}", "card.testConnect": "Testar conexão", "card.testing": "Testando…", "card.testOk": "Conectado ({ms} ms) · {host}:{port}", "card.testFailed": "Falha na conexão: {message}", "card.providerLabel": "Provedor", "card.addressLabel": "Endereço de e-mail", "card.passwordLabel": "Código de autorização / senha de aplicativo", "card.passwordPlaceholder": "Deixe vazio para manter",
                 "oauth.signIn.outlook": "Entrar com a Microsoft", "oauth.signIn.generic": "Entrar em {provider}", "oauth.requestingCode": "Solicitando código…", "oauth.signingIn": "Entrando…", "oauth.reLogin": "Entrar novamente", "oauth.pendingHint": "Abra o endereço no navegador e informe o código:", "oauth.loggedInAs": "Conectado: {user}", "oauth.loginOk": "Conectado.", "oauth.loginFailed": "Falha ao entrar",
                 "preset.sectionTitle": "Predefinições de servidor", "preset.add": "+ Adicionar predefinição", "preset.empty": "Ainda não há predefinições personalizadas.", "preset.nameLabel": "Nome da predefinição", "preset.imapHostLabel": "Servidor IMAP", "preset.imapPortLabel": "Porta IMAP", "preset.smtpHostLabel": "Servidor SMTP", "preset.smtpPortLabel": "Porta SMTP", "preset.imapSsl": "SSL do IMAP", "preset.smtpSsl": "SSL do SMTP", "preset.yamlParseFailed": "Falha ao analisar serverPresets: {error}",
@@ -739,6 +764,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "common.cancel": "Отмена", "common.retry": "Повторить", "common.delete": "Удалить", "common.edit": "Изменить", "common.collapse": "Свернуть", "common.loading": "Загрузка…",
                 "nav.title": "Почта (dsh-email)", "section.title": "Почта", "section.intro": "Добавьте почтовый ящик, чтобы помощник мог читать, искать и отвечать на письма. Выберите провайдера и укажите адрес и пароль приложения. Изменения сохраняются автоматически.",
                 "global.sendApproval": "Подтверждать отправку по запросу модели", "global.downloadDirLabel": "Папка загрузки вложений", "status.saved": "Сохранено", "status.saving": "Сохранение…", "status.draft": "Есть несохранённые изменения.", "status.saveFailed": "Не удалось сохранить: {message}",
+                "status.conflict": "Настройки изменились. Автосохранение приостановлено. Запишите изменения, которые хотите сохранить.", "status.reload": "Отменить изменения и перезагрузить", "status.confirmReload": "Отменить несохранённые изменения и загрузить актуальные настройки почты?",
                 "card.add": "+ Добавить аккаунт", "card.empty": "Аккаунтов пока нет.", "card.defaultBadge": "По умолчанию", "card.defaultAccount": "Аккаунт по умолчанию", "card.setDefault": "Сделать основным", "card.incomplete": "Не заполнено", "card.notLoggedIn": "Не выполнен вход", "card.loggedInAs": "Выполнен вход: {user}", "card.testConnect": "Проверить соединение", "card.testing": "Проверка…", "card.testOk": "Подключено ({ms} мс) · {host}:{port}", "card.testFailed": "Ошибка соединения: {message}", "card.providerLabel": "Провайдер", "card.addressLabel": "Адрес электронной почты", "card.passwordLabel": "Код авторизации / пароль приложения", "card.passwordPlaceholder": "Оставьте пустым, чтобы сохранить",
                 "oauth.signIn.outlook": "Войти через Microsoft", "oauth.signIn.generic": "Войти в {provider}", "oauth.requestingCode": "Запрос кода…", "oauth.signingIn": "Выполняется вход…", "oauth.reLogin": "Войти снова", "oauth.pendingHint": "Откройте адрес в браузере и введите код:", "oauth.loggedInAs": "Выполнен вход: {user}", "oauth.loginOk": "Вход выполнен.", "oauth.loginFailed": "Не удалось войти",
                 "preset.sectionTitle": "Предустановки сервера", "preset.add": "+ Добавить предустановку", "preset.empty": "Пользовательских предустановок пока нет.", "preset.nameLabel": "Название предустановки", "preset.imapHostLabel": "Сервер IMAP", "preset.imapPortLabel": "Порт IMAP", "preset.smtpHostLabel": "Сервер SMTP", "preset.smtpPortLabel": "Порт SMTP", "preset.imapSsl": "SSL IMAP", "preset.smtpSsl": "SSL SMTP", "preset.yamlParseFailed": "Не удалось разобрать serverPresets: {error}",
@@ -782,6 +808,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Si se desactiva, los envíos, respuestas y reenvíos iniciados por el modelo omiten la confirmación del complemento en todas las cuentas, incluso para destinatarios no incluidos en la lista de confianza. Las reglas de destinatarios bloqueados y los permisos del host siguen aplicándose. Los borradores aún requieren confirmación manual para enviar.",
                 "global.downloadDirPlaceholder": "Déjalo vacío para usar el valor predeterminado",
+                "global.maxDrafts": "Límite de borradores",
+                "global.maxDraftsHint": "El límite es compartido por todas las cuentas. El valor predeterminado es 50. Reducirlo conserva los borradores existentes.",
+                "global.maxDraftsRange": "Introduce un número entero entre 1 y 300.",
+                "draft.full": "Límite de borradores alcanzado. Auméntalo en Cuentas o elimina los borradores que ya no necesites.",
                 "global.attachmentLimit": "Límite de tamaño de los adjuntos",
                 "global.attachmentCustom": "Personalizado (MiB)",
                 "global.attachmentHint": "El valor predeterminado es 20 MiB. Cada borrador admite hasta 40 MiB de adjuntos originales en total, o 4 MiB con AgentMail. El servidor también puede limitar el tamaño del correo codificado.",
@@ -911,6 +941,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Si cette option est désactivée, les envois, réponses et transferts lancés par le modèle ne demandent plus la confirmation de ce module pour aucun compte, y compris pour les destinataires hors liste de confiance. Les règles de blocage des destinataires et les autorisations de l’hôte restent appliquées. L’envoi des brouillons nécessite toujours une confirmation manuelle.",
                 "global.downloadDirPlaceholder": "Laissez vide pour utiliser la valeur par défaut",
+                "global.maxDrafts": "Nombre maximal de brouillons",
+                "global.maxDraftsHint": "La limite est commune à tous les comptes (50 par défaut). La réduire conserve les brouillons existants.",
+                "global.maxDraftsRange": "Saisissez un nombre entier entre 1 et 300.",
+                "draft.full": "Limite de brouillons atteinte. Augmentez-la dans Comptes ou supprimez les brouillons inutiles.",
                 "global.attachmentLimit": "Taille maximale des pièces jointes",
                 "global.attachmentCustom": "Personnalisée (MiB)",
                 "global.attachmentHint": "La valeur par défaut est de 20 MiB. Un brouillon accepte jusqu’à 40 MiB de pièces jointes d’origine au total, ou 4 MiB avec AgentMail. Le serveur peut aussi limiter la taille du message encodé.",
@@ -1040,6 +1074,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Ist diese Option deaktiviert, überspringen vom Modell gestartete Sendungen, Antworten und Weiterleitungen in allen Konten die Bestätigung dieses Plugins, auch bei Empfängern außerhalb der Vertrauensliste. Regeln für gesperrte Empfänger und Host-Berechtigungen gelten weiterhin. Entwürfe müssen weiterhin manuell zum Senden bestätigt werden.",
                 "global.downloadDirPlaceholder": "Leer lassen, um den Standard zu verwenden",
+                "global.maxDrafts": "Maximale Anzahl an Entwürfen",
+                "global.maxDraftsHint": "Das Limit gilt für alle Konten zusammen. Der Standardwert ist 50. Beim Senken bleiben vorhandene Entwürfe erhalten.",
+                "global.maxDraftsRange": "Geben Sie eine ganze Zahl von 1 bis 300 ein.",
+                "draft.full": "Entwurfslimit erreicht. Erhöhen Sie das Limit unter „Konten“ oder löschen Sie nicht mehr benötigte Entwürfe.",
                 "global.attachmentLimit": "Größenlimit für Anhänge",
                 "global.attachmentCustom": "Benutzerdefiniert (MiB)",
                 "global.attachmentHint": "Standardmäßig 20 MiB. Pro Entwurf sind insgesamt bis zu 40 MiB an Originalanhängen möglich, bei AgentMail bis zu 4 MiB. Der Mailserver kann die Größe der kodierten Nachricht zusätzlich begrenzen.",
@@ -1169,6 +1207,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "オフにすると、モデルによる送信・返信・転送は、信頼リストにない宛先を含め、すべてのアカウントでこのプラグインの確認を省略します。禁止宛先ルールとホスト権限は引き続き適用されます。下書きの送信には引き続き手動確認が必要です。",
                 "global.downloadDirPlaceholder": "空欄でデフォルトを使用",
+                "global.maxDrafts": "下書き件数の上限",
+                "global.maxDraftsHint": "全アカウント共通で、既定は 50 件です。上限を下げても既存の下書きは削除されません。",
+                "global.maxDraftsRange": "1～300 の整数を入力してください。",
+                "draft.full": "下書きの上限に達しました。アカウント設定で上限を引き上げるか、不要な下書きを削除してください。",
                 "global.attachmentLimit": "添付ファイルのサイズ上限",
                 "global.attachmentCustom": "カスタム（MiB）",
                 "global.attachmentHint": "既定値は 20 MiB です。下書き 1 通あたり、元の添付ファイルの合計は最大 40 MiB、AgentMail では 4 MiB です。メールサーバー側でエンコード後のサイズが制限される場合があります。",
@@ -1298,6 +1340,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "Se desativada, esta extensão não solicitará confirmação para envios, respostas e encaminhamentos iniciados pelo modelo em nenhuma conta, inclusive para destinatários fora da lista de confiança. As regras de destinatários bloqueados e as permissões do host continuam valendo. Rascunhos ainda exigem confirmação manual para envio.",
                 "global.downloadDirPlaceholder": "Deixe vazio para usar o padrão",
+                "global.maxDrafts": "Limite de rascunhos",
+                "global.maxDraftsHint": "Todas as contas compartilham o limite. O padrão é 50. Reduzir o limite mantém os rascunhos existentes.",
+                "global.maxDraftsRange": "Insira um número inteiro de 1 a 300.",
+                "draft.full": "Limite de rascunhos atingido. Aumente o limite em Contas ou exclua rascunhos desnecessários.",
                 "global.attachmentLimit": "Limite de tamanho dos anexos",
                 "global.attachmentCustom": "Personalizado (MiB)",
                 "global.attachmentHint": "O padrão é 20 MiB. Cada rascunho permite até 40 MiB de anexos originais no total, ou 4 MiB com AgentMail. O servidor também pode limitar o tamanho da mensagem codificada.",
@@ -1427,6 +1473,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 // global
                 "global.sendApprovalRisk": "При отключении отправка, ответы и пересылка по инициативе модели во всех аккаунтах будут обходить подтверждение этого плагина, в том числе для адресатов вне списка доверенных. Правила блокировки получателей и разрешения хоста продолжают действовать. Отправку черновиков по-прежнему нужно подтверждать вручную.",
                 "global.downloadDirPlaceholder": "Оставьте пустым, чтобы использовать значение по умолчанию",
+                "global.maxDrafts": "Лимит черновиков",
+                "global.maxDraftsHint": "Общий лимит для всех аккаунтов. По умолчанию — 50. При снижении лимита черновики сохраняются.",
+                "global.maxDraftsRange": "Введите целое число от 1 до 300.",
+                "draft.full": "Достигнут лимит черновиков. Увеличьте лимит в настройках аккаунтов или удалите ненужные черновики.",
                 "global.attachmentLimit": "Максимальный размер вложений",
                 "global.attachmentCustom": "Свой лимит (MiB)",
                 "global.attachmentHint": "По умолчанию 20 MiB. Общий размер исходных вложений в черновике может достигать 40 MiB, а в AgentMail — 4 MiB. Почтовый сервер может отдельно ограничивать размер закодированного письма.",
@@ -1698,6 +1748,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "Back to drafts": "Volver a los borradores",
                 "Untitled draft": "Borrador sin título",
                 "No account selected": "Ninguna cuenta seleccionada",
+                "No recipient yet": "Sin destinatario",
+                "No reply written yet": "Sin respuesta escrita",
+                "No message text": "Sin texto",
+                "Edited": "Actualizado",
+                "To": "Para",
                 "Unsaved": "Sin guardar",
                 "No drafts yet": "Todavía no hay borradores",
                 "Choose Compose above to begin.": "Pulsa «Redactar» arriba para empezar.",
@@ -2025,6 +2080,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "Back to drafts": "Retour aux brouillons",
                 "Untitled draft": "Brouillon sans titre",
                 "No account selected": "Aucun compte sélectionné",
+                "No recipient yet": "Aucun destinataire",
+                "No reply written yet": "Réponse non rédigée",
+                "No message text": "Aucun texte",
+                "Edited": "Modifié",
+                "To": "À",
                 "Unsaved": "Non enregistré",
                 "No drafts yet": "Aucun brouillon pour le moment",
                 "Choose Compose above to begin.": "Cliquez sur « Rédiger » ci-dessus pour commencer.",
@@ -2352,6 +2412,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "Back to drafts": "Zurück zu den Entwürfen",
                 "Untitled draft": "Unbenannter Entwurf",
                 "No account selected": "Kein Konto ausgewählt",
+                "No recipient yet": "Kein Empfänger",
+                "No reply written yet": "Noch keine Antwort",
+                "No message text": "Kein Text",
+                "Edited": "Geändert",
+                "To": "An",
                 "Unsaved": "Ungespeichert",
                 "No drafts yet": "Noch keine Entwürfe",
                 "Choose Compose above to begin.": "Klicke oben auf „Verfassen“, um zu beginnen.",
@@ -2679,6 +2744,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "Back to drafts": "下書き一覧に戻る",
                 "Untitled draft": "無題の下書き",
                 "No account selected": "アカウント未選択",
+                "No recipient yet": "宛先未設定",
+                "No reply written yet": "返信は未記入です",
+                "No message text": "本文なし",
+                "Edited": "更新",
+                "To": "宛先",
                 "Unsaved": "未保存",
                 "No drafts yet": "下書きはまだありません",
                 "Choose Compose above to begin.": "上の「作成」を押して開始してください。",
@@ -3006,6 +3076,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "Back to drafts": "Voltar aos rascunhos",
                 "Untitled draft": "Rascunho sem título",
                 "No account selected": "Nenhuma conta selecionada",
+                "No recipient yet": "Sem destinatário",
+                "No reply written yet": "Resposta por escrever",
+                "No message text": "Sem texto",
+                "Edited": "Atualizado",
+                "To": "Para",
                 "Unsaved": "Não salvo",
                 "No drafts yet": "Ainda não há rascunhos",
                 "Choose Compose above to begin.": "Clique em “Redigir” acima para começar.",
@@ -3333,6 +3408,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 "Back to drafts": "Назад к черновикам",
                 "Untitled draft": "Черновик без названия",
                 "No account selected": "Аккаунт не выбран",
+                "No recipient yet": "Нет получателя",
+                "No reply written yet": "Ответ ещё не написан",
+                "No message text": "Нет текста",
+                "Edited": "Изменено",
+                "To": "Кому",
                 "Unsaved": "Не сохранено",
                 "No drafts yet": "Черновиков пока нет",
                 "Choose Compose above to begin.": "Нажмите «Написать» выше, чтобы начать.",
@@ -3764,6 +3844,65 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function rekeyRows(rows, oldKey, nextKey) {
             return rows.map((row) => (row.key === oldKey ? { id: row.id, key: nextKey } : row));
         }
+        function settingsLines(text) {
+            return String(text || "").split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+        }
+        function patchedNetwork(network, patch) {
+            const next = { ...(network || {}), ...patch };
+            if (!next.mode) delete next.mode;
+            return next;
+        }
+        function editedProxy(network, text, saved) {
+            if (!network && !text && saved === undefined) return undefined;
+            const next = { ...network };
+            if (text || saved !== undefined) next.proxyUrl = text || saved;
+            else delete next.proxyUrl;
+            return next;
+        }
+        // Stored proxy references stay in the draft, never in an input value.
+        function networkSettingsFields({ network, proxyText, hasProxy, legacyMode, disabled, onChange, onProxy, onClear }) {
+            const label = dt("连接方式", "Connection routing");
+            const proxyLabel = dt("代理地址", "Proxy URL");
+            return h("div", { className: "dshe-field" }, [
+                h("label", null, label),
+                h(W.SettingsChoice, null, h("select", { "aria-label": label, value: network?.mode || "", disabled, onChange: e => onChange({ mode: e.target.value }) }, [
+                    h("option", { value: "" }, dt("沿用既有设置", "Use existing settings")),
+                    h("option", { value: "direct" }, dt("直接连接", "Direct")),
+                    h("option", { value: "proxy" }, dt("使用代理", "Proxy")),
+                    h("option", { value: "auto" }, dt("自动选择", "Automatic")),
+                ])),
+                legacyMode && legacyMode !== "inherit" ? h("div", { className: "dshe-hint" }, legacyMode === "direct"
+                    ? dt("旧版连接：直连；单独选择后优先使用新设置。", "Legacy connection: direct; a new choice takes precedence.")
+                    : dt("旧版连接：代理；单独选择后优先使用新设置。", "Legacy connection: proxy; a new choice takes precedence.")) : null,
+                h("label", null, proxyLabel),
+                h("input", { type: "password", autoComplete: "new-password", "aria-label": proxyLabel, value: proxyText || "", disabled,
+                    placeholder: hasProxy ? dt("已保存，留空保持不变", "Saved; leave blank to retain") : dt("可选，沿用其他代理设置", "Optional; use other proxy settings"),
+                    onChange: e => onProxy(e.target.value) }),
+                h("button", { type: "button", className: "dshe-btn", disabled: disabled || !(hasProxy || proxyText), onClick: onClear }, dt("清除已存代理", "Clear saved proxy")),
+                h("div", { className: "dshe-hint" }, dt("未单独选择时沿用旧连接、服务商、全局或环境设置。支持 HTTP CONNECT、HTTPS 与 SOCKS；已存地址隐藏显示。清除仅移除这里的代理，其他代理设置仍可生效。", "An unset mode uses existing account, provider, global or environment settings. Supports HTTP CONNECT, HTTPS and SOCKS. Stored URLs stay hidden. Clearing removes this proxy; other proxy settings may still apply.")),
+            ]);
+        }
+        function agentPolicyFields({ policy, addressesText, disabled, account, globalPolicy, legacySendApproval, onMode, onAddresses }) {
+            const label = dt("助手发信", "Assistant sending");
+            const addressesLabel = dt("允许的邮箱地址（每行一个）", "Allowed email addresses (one per line)");
+            const source = policy ? (account ? dt("策略来源：此账号设置", "Policy source: this account") : dt("策略来源：全局设置", "Policy source: global settings"))
+                : account && globalPolicy ? dt("策略来源：全局设置", "Policy source: global settings")
+                : dt("策略来源：旧设置或默认（默认每次确认）", "Policy source: legacy settings or default (confirm each send by default)");
+            return h("div", { className: "dshe-field" }, [
+                h("label", null, label),
+                h(W.SettingsChoice, null, h("select", { "aria-label": label, value: policy?.mode || "", disabled, onChange: e => { if (e.target.value) onMode(e.target.value); } }, [
+                    h("option", { value: "", disabled: !!policy }, account ? dt("沿用全局或旧设置", "Use global or legacy settings") : dt("沿用旧设置（默认每次确认）", "Use legacy settings (confirm by default)")),
+                    h("option", { value: "approval" }, dt("每次确认", "Confirm each send")),
+                    h("option", { value: "exact-address" }, dt("仅限指定邮箱地址", "Only listed email addresses")),
+                    h("option", { value: "self-only" }, dt("仅限邮箱本人", "Only this mailbox")),
+                ])),
+                h("div", { className: "dshe-hint", role: "status" }, source),
+                !policy && !globalPolicy && legacySendApproval === false ? h("div", { className: "dshe-hint" }, dt("旧版发信确认已关闭；选择新策略后优先使用新策略。", "Legacy sending confirmation is off; a new policy takes precedence.")) : null,
+                policy?.mode === "exact-address" ? h("label", { className: "dshe-field" }, addressesLabel,
+                    h("textarea", { rows: 3, "aria-label": addressesLabel, value: addressesText, disabled, placeholder: "name@example.com", onChange: e => onAddresses(e.target.value) })) : null,
+                h("div", { className: "dshe-hint" }, dt("仅主动选择才保存新策略；旧收件人规则保持不变，域名规则不授予自动发信权限。可信回复仍需单独开启，草稿仍需核对后确认。", "A new policy is saved only when selected. Existing recipient rules stay in place; domains do not grant automatic sending. Trusted replies need their separate opt-in, and drafts still need review and confirmation.")),
+            ]);
+        }
         /** 新卡片的空草稿。账号只认服务商 + 凭证，端点由预设展开，草稿里不存端点。 */
         function emptyAccountDraft(name) {
             return {
@@ -3826,6 +3965,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function draftFromCard(card) {
             return {
                 proxy: "", proxyMode: card.proxyMode || "inherit", hasProxy: card.hasProxy === true, proxyDirty: false,
+                ...(card.network ? { network: { ...card.network } } : {}), networkProxyText: "", networkProxySaved: card.network?.proxyUrl, networkDirty: false,
+                ...(card.agentSendPolicy ? { agentSendPolicy: { ...card.agentSendPolicy, ...(card.agentSendPolicy.addresses ? { addresses: [...card.agentSendPolicy.addresses] } : {}) } } : {}),
+                agentAddressesText: (card.agentSendPolicy?.addresses || []).join("\n"), agentPolicyDirty: false,
+                ...(card.mailMode ? { mailMode: card.mailMode } : {}), mailModeDirty: false,
                 name: String(card.name || ""),
                 originalName: String(card.name || ""),
                 imap: card.imap,
@@ -3840,6 +3983,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 hasAuthPassword: card.hasAuthPassword === true,
                 senderName: card.senderName === undefined || card.senderName === null ? "" : String(card.senderName),
                 authUser: card.authUser === undefined || card.authUser === null ? "" : String(card.authUser),
+                sendTransport: card.sendTransport || 'smtp', graphState: card.graphState || 'none',
+                graphLoginUser: card.graphLoginUser || '',
                 clientId: card.clientId === undefined || card.clientId === null ? "" : String(card.clientId),
                 clientSecret: "", hasClientSecret: card.hasClientSecret === true,
                 oauthProvider: card.oauthProvider || (card.provider === 'gmail' ? 'google' : 'microsoft'),
@@ -3939,6 +4084,13 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const crossesExchange = (draft.provider === EXCHANGE_PROVIDER) !== exchange;
             return Object.assign({}, draft, {
                 provider: next,
+                // The backend preserves omitted fields. Explicitly clear Outlook-only
+                // settings when an existing account moves to another provider.
+                ...(next !== draft.provider && next !== 'outlook' ? {
+                    ...(draft.sendTransport === 'graph' ? { sendTransport: 'smtp', sendTransportDirty: true } : {}),
+                    ...(draft.graphLoginUser ? { graphLoginUser: '', graphLoginUserDirty: true } : {}),
+                    graphState: 'none',
+                } : {}),
                 authUser: crossesExchange ? "" : draft.authUser,
                 authPassword: crossesExchange ? "" : draft.authPassword,
                 receiveProtocol: custom || exchange || next.startsWith('agentmail')
@@ -4031,6 +4183,11 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 else if (draft.clearCredentials)
                     input.authPassword = "";
             }
+            if (draft.mailModeDirty) input.mailMode = draft.mailMode;
+            if (draft.sendTransportDirty) input.sendTransport = draft.sendTransport;
+            if (draft.graphLoginUserDirty) input.graphLoginUser = String(draft.graphLoginUser || '').trim();
+            if (draft.networkDirty) input.network = { ...draft.network };
+            if (draft.agentPolicyDirty) input.agentSendPolicy = { ...draft.agentSendPolicy };
             if (draft.proxyDirty) {
                 if (draft.proxyMode === 'custom' && !draft.proxy.trim() && !draft.hasProxy) throw new Error(dt('请填写自定义代理地址。', 'Enter the custom proxy URL.'));
                 if (draft.proxyMode !== 'custom' || draft.proxy.trim()) input.proxy = draft.proxyMode === 'direct' ? 'direct' : draft.proxyMode === 'custom' ? draft.proxy.trim() : '';
@@ -4360,6 +4517,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 isOauth: authKind === "oauth2",
                 oauthStorage: live?.oauthStorage || draft.oauthStorage,
                 oauthState: sameProvider && liveState !== "" ? liveState : draftState,
+                graphState: sameProvider ? live.graphState || "none" : "none",
                 oauthUser: sameProvider && live && typeof live.oauthUser === "string" ? live.oauthUser : String(draft.oauthUser || ""),
                 hasPassword: !draft.clearCredentials && live !== null && live.hasPassword === true,
                 hasAuthPassword: !draft.clearCredentials && live !== null && live.hasAuthPassword === true,
@@ -4411,9 +4569,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             const disabled = props.disabled === true;
             const label = props.providerLabel || draft.provider || "OAuth2";
             const google = draft.provider === 'gmail' || draft.oauthProvider === 'google';
-            const microsoftBrowser = !google && view.oauthFlow === "browser";
+            const microsoftBrowser = !google && (session?.flow !== undefined ? session.flow === "browser" : view.oauthFlow === "browser");
             const browserFlow = google || microsoftBrowser;
-            const builtInClientId = browserFlow ? "" : String(view.defaultClientId ?? draft.defaultClientId ?? "").trim();
+            const builtInClientId = props.purpose === "graph" || browserFlow ? "" : String(view.defaultClientId ?? draft.defaultClientId ?? "").trim();
             const sharedId = String(view.sharedClientId ?? draft.sharedClientId ?? "").trim();
             const needsClient = browserFlow && !String(draft.clientId || "").trim() && !sharedId;
             const clientIdField = () => h("div", { className: "dshe-field dshe-oauth-client" }, [
@@ -4430,7 +4588,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     onChange: (e) => { if (props.onClientId)
                         props.onClientId(e.target.value); },
                 }),
-                h("div", { className: "dshe-hint" }, google ? dt('在 Google Cloud 创建「桌面应用」OAuth 客户端，启用 Gmail 邮件授权并将自己的账号加入测试用户。登录会在浏览器完成，再自动回到本机；无需提供邮箱密码。','Create a Desktop app OAuth client in Google Cloud, enable Gmail mail consent and add your account as a test user. Complete sign-in in your browser; no mailbox password is needed.') : microsoftBrowser
+                h("div", { className: "dshe-hint" }, props.purpose === 'graph' ? dt('Graph 使用自己的应用 ID；添加 User.Read / Mail.Send 委托权限并启用公共客户端流。IMAP / SMTP 登录保持独立。','Graph uses your own app ID with delegated User.Read / Mail.Send and public client flow. IMAP / SMTP sign-in stays independent.') : google ? dt('在 Google Cloud 创建「桌面应用」OAuth 客户端，启用 Gmail 邮件授权并将自己的账号加入测试用户。登录会在浏览器完成，再自动回到本机；无需提供邮箱密码。','Create a Desktop app OAuth client in Google Cloud, enable Gmail mail consent and add your account as a test user. Complete sign-in in your browser; no mailbox password is needed.') : microsoftBrowser
                     ? dt('使用你或单位为此插件登记的 Microsoft Entra 桌面应用，重定向地址为 http://localhost。', 'Use the Microsoft Entra desktop app registered for this plugin. Its redirect URI is http://localhost.')
                     : t("oauth.clientIdHint")),
                 google ? h('label', null, dt('Google 客户端密钥（如注册信息提供）','Google client secret (if issued)')) : null,
@@ -4604,9 +4762,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
             orderRef.current = order;
             /**
              * 卡片的当前快照 -> 父级。顺序来自 order，内容来自 drafts（键已随改名同步）。
-             * 半填的账号照抛不误 —— 这正是草稿的意义；名字没填、重名、或「多账号却没指定
-             * 默认账号」是「还不能写进 YAML」，只提示、不抛给父级（否则一次半填就会把
-             * YAML 里的账号整片抹掉）。改名/删除这类中间态同理，等名字打完自然就存了。
+             * 名称、邮箱地址和服务商未填齐时保留编辑状态，避免空账号进入收件箱。
+             * 多账号还需指定默认账号。补齐字段后再自动保存整份配置。
              */
             const autoSave = (draftsNow, orderNow, defaultNow, immediate) => {
                 if (typeof props.onAutoSave !== "function")
@@ -4627,6 +4784,10 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 }
                 if (built.some((card) => String(card.name || "").trim() === "")) {
                     incomplete(t("card.errNoName"));
+                    return null;
+                }
+                if (built.some((card) => !String(card.user || "").trim())) {
+                    incomplete(dt("请填写邮箱地址或收件箱 ID，填完后会自动保存。", "Enter the email address or inbox ID to save this account."));
                     return null;
                 }
                 if (names.some((name) => !draftsNow[name].provider && !(draftsNow[name].imap?.host && draftsNow[name].smtp?.host))) {
@@ -4659,14 +4820,36 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     props.onDraftStatus(false);
                 // 返回值只给 OAuth 登录用：它必须等这份配置真的落盘（后端按账号名去读 provider
                 // 和端点）。其余调用方照旧忽略返回值。
-                return props.onAutoSave(built, String(defaultNow || ""), immediate === true);
+                const result = props.onAutoSave(built, String(defaultNow || ""), immediate === true);
+                const retainProxy = saved => {
+                    if (saved?.ok === true) {
+                        const next = { ...draftsRef.current };
+                        for (const name of names) {
+                            const sent = draftsNow[name];
+                            if (next[name] && sent.networkDirty && sent.network?.proxyUrl !== undefined)
+                                next[name] = { ...next[name], networkProxySaved: sent.network.proxyUrl };
+                        }
+                        draftsRef.current = next;
+                        setDrafts(next);
+                    }
+                    return saved;
+                };
+                return result && typeof result.then === "function" ? result.then(retainProxy) : retainProxy(result);
             };
             const patchDraft = (name, patch) => {
-                const next = Object.assign({}, draftsRef.current, { [name]: Object.assign({}, draftsRef.current[name], patch) });
+                const change = typeof patch === "function" ? patch(draftsRef.current[name]) : patch;
+                const next = Object.assign({}, draftsRef.current, { [name]: Object.assign({}, draftsRef.current[name], change) });
                 draftsRef.current = next;
                 setDrafts(next);
                 autoSave(next, orderRef.current, defaultAccount);
             };
+            const accountNetworkFields = (name, draft) => networkSettingsFields({
+                network: draft.network, proxyText: draft.networkProxyText, hasProxy: !!draft.network?.proxyUrl || draft.hasProxy,
+                legacyMode: draft.proxyMode, disabled: busy !== '',
+                onChange: patch => patchDraft(name, current => ({ network: patchedNetwork(current.network, patch), networkDirty: true })),
+                onProxy: text => patchDraft(name, current => ({ networkProxyText: text, network: editedProxy(current.network, text, current.networkProxySaved), networkDirty: current.networkDirty || !!text })),
+                onClear: () => patchDraft(name, current => ({ network: patchedNetwork(current.network, { proxyUrl: '' }), networkDirty: true, networkProxyText: '', networkProxySaved: '', hasProxy: false, proxy: '', proxyMode: 'inherit', proxyDirty: true })),
+            });
             // -------------------------------------------------------------------------
             // OAuth2 登录。会话只存在于内存（见 oauth state 的注释），三个动作：
             // startOauth 取设备码、pollOauth 轮询、cancelOauth 放弃。
@@ -4761,29 +4944,31 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
              */
             const ensureSaved = async () => {
                 const pending = autoSave(draftsRef.current, orderRef.current, defaultAccount, true);
-                if (pending && typeof pending.then === "function") {
-                    try {
-                        await pending;
-                    }
-                    catch (e) { /* 保存失败由父级的状态条报，这里不重复说 */ }
-                }
+                if (pending === null) return false;
+                try { return (await pending)?.ok !== false; }
+                catch { return false; }
             };
-            const startOauth = async (name) => {
+            const startOauth = async (name, purpose) => {
                 const draft = draftsRef.current[name];
                 if (draft === undefined)
                     return;
                 const seq = bumpOauth(name);
                 setRowStatus((cur) => Object.assign({}, cur, { [name]: { kind: "busy", oauth: true, text: t("oauth.requestingCode") } }));
-                setOauthOf(name, { state: "starting" });
-                await ensureSaved();
+                setOauthOf(name, { state: "starting", purpose });
+                const saved = await ensureSaved();
                 if (seq !== oauthCurrent(name))
                     return;
+                if (!saved) {
+                    setOauthOf(name, null);
+                    setRowStatus(cur => { const next = { ...cur }; delete next[name]; return next; });
+                    return;
+                }
                 try {
-                    const body = await apiOauth("oauthLogin", { account: name, force: draft.oauthState === 'logged-in' });
+                    const body = await apiOauth("oauthLogin", { account: name, force: draft.oauthState === 'logged-in', ...(purpose ? {purpose} : {}) });
                     if (seq !== oauthCurrent(name))
                         return;
                     if (!body.ok) {
-                        setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                        setOauthOf(name, { state: "error", purpose, message: oauthErrorMessage(body, t("oauth.loginFailed")) });
                         setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
                         return;
                     }
@@ -4791,6 +4976,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     if (body.status === "pending") {
                         setOauthOf(name, {
                             state: "pending",
+                            purpose,
                             // device | browser | google：决定面板给不给粘贴回调的入口。
                             flow: typeof body.flow === "string" ? body.flow : undefined,
                             url: String(body.url === undefined || body.url === null ? "" : body.url),
@@ -4809,7 +4995,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     if (seq !== oauthCurrent(name))
                         return;
                     setRowStatus((cur) => { const next = Object.assign({}, cur); delete next[name]; return next; });
-                    setOauthOf(name, { state: "error", message: emailError(e) });
+                    setOauthOf(name, { state: "error", purpose, message: emailError(e) });
                 }
             };
             /** 轮询一次。pending 就等下一轮（定时器由 effect 按会话自己排），ok 就收尾。 */
@@ -4817,12 +5003,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 const seq = oauthCurrent(name);
                 let body;
                 try {
-                    body = await apiOauth("oauthPoll", { account: name });
+                    body = await apiOauth("oauthPoll", { account: name, ...(oauth[name]?.purpose ? {purpose:oauth[name].purpose} : {}) });
                 }
                 catch (e) {
                     if (seq !== oauthCurrent(name))
                         return;
-                    setOauthOf(name, { state: "error", message: emailError(e) });
+                    setOauthOf(name, { state: "error", purpose: oauth[name]?.purpose, message: emailError(e) });
                     return;
                 }
                 if (seq !== oauthCurrent(name))
@@ -4833,9 +5019,12 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     await finishOauth(name, String(body.user === undefined || body.user === null ? "" : body.user));
                     return;
                 }
+                if (body.ok && body.status === "pending" && typeof body.interval === "number" && isFinite(body.interval) && body.interval > 0) {
+                    setOauthOf(name, Object.assign({}, oauth[name], { interval: body.interval }));
+                }
                 if (!body.ok) {
                     bumpOauth(name);
-                    setOauthOf(name, { state: "error", message: oauthErrorMessage(body, t("oauth.loginFailed")) });
+                    setOauthOf(name, { state: "error", purpose: oauth[name]?.purpose, message: oauthErrorMessage(body, t("oauth.loginFailed")) });
                 }
             };
             /**
@@ -5034,8 +5223,24 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                 setDrafts(nextDrafts);
                 setOrder(nextOrder);
                 setOpen(row.id);
-                autoSave(nextDrafts, nextOrder, defaultAccount);
+                // A blank form is a local draft. Only edits start validation and saving.
+                props.onDraftStatus?.(true);
+                return row.id;
             };
+            const pendingAddressFocus = React.useRef(false);
+            const addressInput = React.useRef(null);
+            React.useEffect(() => {
+                if (!props.setupRequest || detail.error || busy) return;
+                pendingAddressFocus.current = true;
+                const id = orderRef.current[0]?.id || addAccount();
+                setOpen(id);
+            }, [props.setupRequest]);
+            React.useEffect(() => {
+                if (pendingAddressFocus.current && open && addressInput.current) {
+                    addressInput.current.focus();
+                    pendingAddressFocus.current = false;
+                }
+            }, [open, props.setupRequest]);
             const removeAccount = (id) => {
                 const row = orderRef.current.filter((item) => item.id === id)[0];
                 if (row === undefined)
@@ -5180,7 +5385,9 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                     const busyHere = busy === name;
                     const view = oauthViewOf(draft, cards);
                     const oauthCard = view.isOauth;
-                    const oauthSession = oauthCard ? (oauth[name] || null) : null;
+                    const activeOauthSession = oauthCard ? (oauth[name] || null) : null;
+                    const graphSession = activeOauthSession?.purpose === 'graph' ? activeOauthSession : null;
+                    const oauthSession = activeOauthSession?.purpose === 'graph' ? null : activeOauthSession;
                     const oauthLive = oauthLoginState(draft, oauthSession, view);
                     /** 卡片的登录态显示：服务端字段说了算，进行中的会话盖过它。 */
                     const oauthLabel = oauthLive === "pending"
@@ -5188,7 +5395,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                         : (view.oauthState === "logged-in"
                             ? t("card.loggedInAs", { user: view.oauthUser || draft.user || t("oauth.unknownUser") })
                             : t("card.notLoggedIn"));
-                    const oauthBusy = oauthSession !== null && oauthSession.state === "starting";
+                    const oauthBusy = activeOauthSession !== null && activeOauthSession.state === "starting";
                     return h("div", { key: id, className: "dshe-acc-card", "data-dsh-card": "" }, [
                         h("div", { className: "dshe-acc-head" }, [
                             h("span", { className: "dshe-acc-name" }, draft.name || t("card.unnamed")),
@@ -5254,6 +5461,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         h("div", { className: "dshe-endpoint-row" }, [
                                             h("input", {
                                                 id: cardIdPrefix + "-addr-" + id,
+                                                ref: addressInput,
                                                 type: "email",
                                                 autoComplete: "username",
                                                 autoCorrect: "off",
@@ -5406,6 +5614,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                 disabled: busy !== "",
                                                 onChange: (e) => patchDraft(name, {
                                                     authKindSetting: e.target.value,
+                                                    ...(e.target.value === 'password' && draft.sendTransport === 'graph' ? {sendTransport:'smtp',sendTransportDirty:true} : {}),
                                                     // 「自动」= 不钉住：把裁决交回派生，isOauthDraft 会按
                                                     // provider 立刻切回对应的凭证区。
                                                     authKind: e.target.value === "" ? undefined : e.target.value,
@@ -5464,13 +5673,27 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         draft.provider === "outlook" && h("details", { className: "dshe-details" }, [
                                             h("summary", null, dt("公司 Exchange 邮箱怎么连？", "How do I connect a work Exchange mailbox?")),
                                             h("p", { className: "dshe-hint" }, dt(
-                                                "Microsoft 365（Exchange Online）选 Outlook；如果组织限制收发邮件，请让管理员确认 IMAP 和 SMTP AUTH 权限。公司自己部署的 Exchange 选「Exchange（公司自建，EWS）」，填网页版 Outlook 的地址和公司账号密码即可；管理员开放了 IMAP/SMTP 的，也可以选「自定义服务器」。",
-                                                "Choose Outlook for Microsoft 365 (Exchange Online). If your organization restricts mail access, ask your administrator to check IMAP and SMTP AUTH permissions. For an on-premises Exchange server choose “Exchange (on-premises, EWS)” and enter the Outlook on the web address with your work password; if your administrator enabled IMAP/SMTP, Custom server works too."
+                                                "Microsoft 365（Exchange Online）选 Outlook；如果组织限制收发邮件，请让管理员确认 IMAP 和 SMTP AUTH 权限。公司自己部署的 Exchange 选「Exchange（公司自建，EWS）」，填网页版 Outlook 的地址和公司账号密码即可；管理员开放了 IMAP/SMTP 的，也可以选「自定义服务器」。本插件不使用 MAPI。",
+                                                "Choose Outlook for Microsoft 365 (Exchange Online). If your organization restricts mail access, ask your administrator to check IMAP and SMTP AUTH permissions. For an on-premises Exchange server choose “Exchange (on-premises, EWS)” and enter the Outlook on the web address with your work password; if your administrator enabled IMAP/SMTP, Custom server works too. The plugin does not use MAPI."
                                             )),
                                         ]),
                                     ]),
+                                    oauthCard && draft.provider === 'outlook' && draft.oauthProvider !== 'google' && h('div', {className:'dshe-field',style:{gridColumn:'1 / -1'}}, [
+                                        h('label',null,dt('Outlook 发信通道','Outlook sending channel')),
+                                        h(W.SettingsChoice,null,h('select',{'aria-label':dt('Outlook 发信通道','Outlook sending channel'),value:draft.sendTransport || 'smtp',disabled:busy!=='' || oauthBusy,onChange:e=>{if(graphSession) cancelOauth(name);patchDraft(name,{sendTransport:e.target.value,sendTransportDirty:true});}},[
+                                            h('option',{value:'smtp'},'SMTP'),h('option',{value:'graph'},'Microsoft Graph')
+                                        ])),
+                                        draft.sendTransport==='graph' && h('p',{className:'dshe-hint'},dt('收信仍用 IMAP。请为自己的应用添加 Microsoft Graph 的 User.Read 和 Mail.Send 委托权限，再单独授权发信。附件单个小于 3 MiB，整封编码后小于约 4 MiB。','Receiving still uses IMAP. Add delegated Microsoft Graph User.Read and Mail.Send to your app, then authorize sending separately. Each attachment must be under 3 MiB; the encoded request must be under about 4 MiB.')),
+                                        draft.sendTransport==='graph' && h('label',null,dt('微软登录邮箱（可选）','Microsoft sign-in email (optional)')),
+                                        draft.sendTransport==='graph' && h('input',{type:'email','aria-label':dt('微软登录邮箱（可选）','Microsoft sign-in email (optional)'),value:draft.graphLoginUser || '',disabled:busy!=='' || oauthBusy,placeholder:draft.user,onChange:e=>{if(graphSession) cancelOauth(name);patchDraft(name,{graphLoginUser:e.target.value,graphLoginUserDirty:true});}}),
+                                        draft.sendTransport==='graph' && h('p',{className:'dshe-hint'},dt('用 QQ、Gmail 等地址注册微软账号时，在这里填写微软登录地址；上方邮箱仍填写 Outlook 收发地址。留空表示两者相同。修改后请重新授权 Graph。','If your Microsoft account uses QQ, Gmail or another address to sign in, enter that address here. Keep your Outlook mailbox above. Leave blank when both addresses are the same. Reauthorize Graph after changing it.')),
+                                        draft.sendTransport==='graph' && h('p',{className:'dshe-hint'},view.graphState==='logged-in'?dt('Graph 发信已授权；202 仅代表已受理。','Graph sending is authorized; 202 confirms acceptance only.'):dt('Graph 发信尚未授权。','Graph sending needs authorization.')),
+                                        draft.sendTransport==='graph' && h('button',{type:'button',disabled:busy!=='' || oauthBusy,onClick:()=>startOauth(name,'graph')},dt('授权 Graph 发信','Authorize Graph sending'))
+                                    ]),
+                                    oauthCard && draft.provider !== 'gmail' && draft.oauthProvider !== 'google' && h('div',{className:'dshe-hint',style:{gridColumn:'1 / -1'}},dt('IMAP / SMTP 登录（与 Graph 授权独立）','IMAP / SMTP sign-in (independent of Graph)')),
                                     // OAuth2 的服务商没有密码可填：登录面板占满整行。
                                     oauthCard && h(OauthLoginPanel, {
+                                        purpose: 'mail',
                                         draft: draft,
                                         view: view,
                                         session: oauthSession,
@@ -5484,11 +5707,51 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         onSubmitCallback: (text) => submitOauthCallback(name, text),
                                         onClientSecret: v=>patchDraft(name,{clientSecret:v,clientSecretDirty:true}),
                                     }),
+                                    oauthCard && draft.sendTransport === 'graph' && graphSession && h('div', {className:'dshe-field',style:{gridColumn:'1 / -1'}}, [
+                                        h('label',null,dt('Graph 发信授权','Graph sending authorization')),
+                                        h(OauthLoginPanel, {
+                                            purpose:'graph', draft,
+                                            view:{...view,oauthState:view.graphState,oauthUser:draft.user,oauthFlow:'device',defaultClientId:''},
+                                            session:graphSession,providerLabel:'Microsoft Graph',
+                                            disabled:busy !== '' || oauthBusy,starting:oauthBusy,restarting:oauthBusy,
+                                            onStart:()=>startOauth(name,'graph'),onCancel:()=>cancelOauth(name),
+                                            onClientId:v=>patchDraft(name,{clientId:v}),
+                                        }),
+                                    ]),
+                                    draft.provider?.startsWith("agentmail") ? accountNetworkFields(name, draft) : null,
+                                    h('div', { className: 'dshe-field' }, h('label', null, dt('邮箱模式', 'Mail mode')),
+                                        h(W.SettingsChoice, null, h('select', { 'aria-label': dt('邮箱模式', 'Mail mode'), value: draft.mailMode || '', disabled: busy !== '' || oauthBusy,
+                                            onChange: e => patchDraft(name, { mailMode: e.target.value, mailModeDirty: true }) },
+                                            h('option', {value:'', disabled:true}, dt('沿用当前设置','Inherit current setting')),
+                                            h('option', {value:'send-receive'}, dt('收发邮件','Send and receive')),
+                                            h('option', {value:'receive-only'}, dt('只收邮件','Receive only'))))),
+                                    view.capability ? (() => {
+                                        const capability = rowStatus[name]?.capability || view.capability;
+                                        const label = state => ({ ready: dt('已验证','Verified'), unknown: dt('未验证','Not checked'), unavailable: dt('当前不可用','Unavailable'), 'receive-only': dt('仅收信','Receive only'), supported: dt('支持','Supported'), unsupported: dt('暂不支持','Unsupported') })[state] || state;
+                                        return h('div', {className:'dshe-hint',role:'status'},
+                                            dt('收信：','Receive: ') + label(capability.receive.state) + ' · ' + dt('发信：','Send: ') + label(capability.send.state) + ' · Bcc: ' + label(capability.bcc),
+                                            capability.send.reason ? h('p',null,capability.send.reason) : null,
+                                            capability.send.checkedAt ? h('p',null,dt('最近检测：','Last checked: ') + capability.send.checkedAt) : null,
+                                            view.networkStatus?.actualRoute ? h('p',null,dt('最近连接：','Last connection: ') + view.networkStatus.actualRoute) : null,
+                                            h('button',{type:'button',className:'dshe-btn',disabled:busy !== '',onClick:async()=>{
+                                                setBusy(name);
+                                                try { const next=await api('resetCapability',{account:view.name}); const current=next.accountsDetail.list.find(card=>card.name===view.name); setRowStatus(rows=>({...rows,[name]:{kind:'success',text:dt('实测记录已清除，下次操作重新验证。','Observed status cleared; the next operation will check again.'),capability:current?.capability}})); }
+                                                catch(error) { setRowStatus(rows=>({...rows,[name]:{kind:'error',text:emailError(error)}})); }
+                                                finally { setBusy(''); }
+                                            }},dt('解除实测锁定','Clear observed lock')));
+                                    })() : null,
+                                    agentPolicyFields({
+                                        policy: draft.agentSendPolicy, addressesText: draft.agentAddressesText || "", account: true,
+                                        globalPolicy: props.globalPolicy, legacySendApproval: props.legacySendApproval, disabled: busy !== "" || oauthBusy,
+                                        onMode: mode => patchDraft(name, current => ({ agentSendPolicy: { ...current.agentSendPolicy, mode }, agentPolicyDirty: true })),
+                                        onAddresses: text => patchDraft(name, current => ({ agentAddressesText: text, agentSendPolicy: { ...current.agentSendPolicy, addresses: settingsLines(text) }, agentPolicyDirty: true })),
+                                    }),
                                     // Row 4 (折叠高级区)：收信协议、代理、发信别名与收件文件夹。
                                     !draft.provider?.startsWith("agentmail") && (() => {
                                         const exchangeCard = draft.provider === EXCHANGE_PROVIDER;
                                         const hasAdv = draft.receiveProtocol === "pop3"
                                             || (draft.proxyMode && draft.proxyMode !== "inherit")
+                                            || Boolean(draft.network?.mode || draft.network?.proxyUrl)
                                             || (!exchangeCard && Boolean(draft.authUser))
                                             || view.hasAuthPassword
                                             || draft.saveSent
@@ -5522,15 +5785,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                                         h('option',{value:'imap'},'IMAP'),h('option',{value:'pop3',disabled:oauthCard},'POP3')])),
                                                     draft.receiveProtocol === 'pop3' && h('p',{className:'dshe-hint',role:'note'},dt('POP3 只读取收件箱，发送使用 SMTP。无服务器已读、星标或已发送文件夹；搜索会说明扫描范围。','POP3 reads the inbox and uses SMTP for sending. Server read/star flags and a Sent folder are unavailable; search shows its scan coverage.')),
                                                 ]),
-                                                h('div', { className: 'dshe-field' }, [
-                                                    h('label', null, dt('连接方式', 'Connection routing')),
-                                                    h(W.SettingsChoice, null, h('select', { value: draft.proxyMode || 'inherit', 'aria-label': dt('连接方式', 'Connection routing'), disabled: busy !== '', onChange: e => patchDraft(name, { proxyMode: e.target.value, proxyDirty: true }) },
-                                                        h('option', { value: 'inherit' }, dt('跟随全局或环境设置', 'Follow global or environment settings')),
-                                                        h('option', { value: 'direct' }, dt('直接连接（不使用代理）', 'Connect directly (ignore proxies)')),
-                                                        h('option', { value: 'custom' }, dt('自定义代理', 'Custom proxy')))),
-                                                    draft.proxyMode === 'custom' && h('input', { type: 'password', autoComplete: 'new-password', value: draft.proxy || '', 'aria-label': dt('自定义代理地址', 'Custom proxy URL'), placeholder: draft.hasProxy ? dt('已保存，留空保持不变', 'Saved; leave blank to retain') : 'http://127.0.0.1:7897', disabled: busy !== '', onChange: e => patchDraft(name, { proxy: e.target.value, proxyDirty: true }) }),
-                                                    h('div', { className: 'dshe-hint' }, dt('用于 IMAP、SMTP 与 OAuth 登录，支持 HTTP CONNECT / HTTPS / SOCKS。代理地址可能含密码，保存后不会回显。POP3 收信仍直接连接。', 'Applies to IMAP, SMTP and OAuth sign-in. Supports HTTP CONNECT, HTTPS and SOCKS. Saved URLs may contain passwords and are not displayed. POP3 receiving still connects directly.')),
-                                                ]),
+                                                accountNetworkFields(name, draft),
                                                 !oauthCard && !exchangeCard && h("div", { className: "dshe-field" }, [
                                                     h("label", null, t("card.authUserLabel")),
                                                     fieldInput("text", draft.authUser, (v) => patchDraft(name, { authUser: v }), t("card.authUserPlaceholder")),
@@ -5853,7 +6108,7 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
                 event.returnValue = "";
             } }; window.addEventListener("beforeunload", guard); return () => window.removeEventListener("beforeunload", guard); }, [dirty]);
             const policy = () => ({ skipApproval: form.skipApproval, ...Object.fromEntries(['addresses', 'domains', 'denyAddresses', 'denyDomains'].map(key => [key, (form[key] || '').split(/\r?\n/).map(row => row.trim()).filter(Boolean)])) });
-            const save = async () => { const next = await draftApi("saveRules", { account, policy: policy(), revision: data.revision }); setData(next); choose(next, account); onSaved(next.revision); setNotice(dt("此账号规则已保存。", "Rules saved for this account.")); return next; };
+            const save = async () => { const next = await draftApi("saveRules", { account, policy: policy(), revision: data.revision }); setData(next); choose(next, account); onSaved(next.revision, data.revision); setNotice(dt("此账号规则已保存。", "Rules saved for this account.")); return next; };
             const change = patch => { setForm(current => ({ ...current, ...patch })); setMatch(null); setNotice(""); };
             const request = target => { if (dirty)
                 setPending(target);
@@ -5972,6 +6227,7 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
             );
         }
         function EmailSettingsSection({workbench=false}={}) {
+            const [setupRequest, setSetupRequest] = useState(0);
             const [composeAccount, setComposeAccount] = useState("");
             const [composeRequest, setComposeRequest] = useState(null);
             const requestId = useRef(0);
@@ -5987,21 +6243,39 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
                 };
             }, []);
             const [tab, setTab] = useState(workbench ? emailActiveTab : emailSettingsActiveTab);
+            const [jumpRequest, setJumpRequest] = useState(null);
+            useEffect(() => {
+                if (!workbench) return;
+                const receive = () => {
+                    if (!pendingJump) return;
+                    setJumpRequest(pendingJump);
+                    pendingJump = null;
+                    setTab("mailbox");
+                };
+                openJumpInWorkbench = receive;
+                receive();
+                return () => { if (openJumpInWorkbench === receive) openJumpInWorkbench = null; };
+            }, [workbench]);
             const openMailboxDraft = draftId => setComposeRequest({ id: ++requestId.current, draftId });
             const finishCompose = useCallback(() => setComposeRequest(null), []);
             useEffect(() => { if(workbench) emailActiveTab=tab;else emailSettingsActiveTab=tab; }, [tab]);
             useEffect(() => {
-                openEmailInbox = () => setTab("mailbox");
-                return () => { if (openEmailInbox) openEmailInbox = null; };
-            }, []);
+                if (!workbench && openEmailWorkbench) return;
+                const open = () => setTab("mailbox");
+                openEmailInbox = open;
+                return () => { if (openEmailInbox === open) openEmailInbox = null; };
+            }, [workbench]);
             const [draft, setDraft] = useState(null);
-            useEffect(() => {
-                if (draft === null)
-                    return undefined;
-                updateWhalePreference?.(draft.newMailPopup !== false);
-                return () => updateWhalePreference?.(null);
-            }, [draft?.newMailPopup]);
             const [snapshot, setSnapshot] = useState(undefined);
+            // A clean, mounted workbench must not pin a stale copy of another tab's preference.
+            const savedPopup = snapshot?.settings?.value?.newMailPopup !== false;
+            useEffect(() => {
+                if (!draft)
+                    return undefined;
+                const selected = draft.newMailPopup !== false;
+                updateWhalePreference?.(selected, selected !== savedPopup);
+                if (selected !== savedPopup) return () => updateWhalePreference?.(null);
+            }, [draft?.newMailPopup, savedPopup]);
             const [busy, setBusy] = useState(false);
             const [error, setError] = useState("");
             /** 自动保存的可见状态：null 视同「已保存」（刚加载完、什么都没改）。 */
@@ -6009,7 +6283,7 @@ __stardustUpdatesGuard(React, "dsh-email.rules", { dirty: !!dirty, busy, retainO
             const [incompleteDrafts, setIncompleteDrafts] = useState({ accounts: false, presets: false });
             const hasIncompleteDraft = incompleteDrafts.accounts || incompleteDrafts.presets;
 // Update protection: dsh-email.settings
-__stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraft || !!saveState && saveState.kind !== "saved", busy: saveState?.kind === "saving" });
+__stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraft || !!saveState && saveState.kind !== "saved", busy: saveState?.kind === "busy" });
 
             /** 卡片级提示（注释丢失、序列化失败…）：走卡片自己的 notice 位，不打断顶部状态。 */
             const [cardsNotice, setCardsNotice] = useState(null);
@@ -6019,6 +6293,11 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
              * 密码）。编辑期的卡片状态由卡片自己持有，要按 YAML 重建就点那个按钮。
              */
             const [cardsDetail, setCardsDetail] = useState(undefined);
+            const [networkProxyText, setNetworkProxyText] = useState("");
+            const networkProxySavedRef = useRef(undefined);
+            const [policyAddressesText, setPolicyAddressesText] = useState(null);
+            const [invalidDraftLimit, setInvalidDraftLimit] = useState(false);
+            const [directoryText, setDirectoryText] = useState(null);
             /**
              * 服务器预设的初始快照（同样只在 load 时取一次）。预设编辑器的卡片列表由它派生：
              * 自动保存的往返若让列表跟着快照重建，用户正在填的那张卡会被收起、未提交的字段
@@ -6039,17 +6318,32 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             /** 已排队/正在飞的签名：防止「刚 flush 完，effect 又排一次同样的值」。 */
             const pendingSignatureRef = useRef(null);
             const saveTimerRef = useRef(0);
+            const saveQueue = useRef(null);
+            const needsReload = useRef(false);
+            const [editorEpoch, setEditorEpoch] = useState(0);
+            const cardsSeqRef = useRef(0);
             /** 每次「改动 / 开始保存」都 +1：结果回来时对不上就说明用户又改过了。 */
             const seqRef = useRef(0);
             const draftRef = useRef(null);
             const snapshotRef = useRef(undefined);
             draftRef.current = draft;
             snapshotRef.current = snapshot;
-            const load = useCallback(async () => {
+            const load = useCallback(async (discard = false) => {
+                if (needsReload.current && discard !== true) return;
+                const version = seqRef.current;
                 setBusy(true);
                 setError("");
                 try {
                     const snap = await api();
+                    if (version !== seqRef.current || (needsReload.current && discard !== true)) return;
+                    if (discard === true) {
+                        // Account names can stay the same while fields change. A deliberate
+                        // reload must also reset the card editors' private input buffers.
+                        setEditorEpoch(n => n + 1);
+                        needsReload.current = false;
+                    }
+                    cardsSeqRef.current++;
+                    pendingSignatureRef.current = null;
                     setSnapshot(snap);
                     const value = (snap && snap.settings && snap.settings.value) || EMPTY;
                     const next = {
@@ -6060,6 +6354,11 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     };
                     applyUiLocale(value.uiLocale);
                     setDraft(next);
+                    setNetworkProxyText("");
+                    networkProxySavedRef.current = next.network?.proxyUrl;
+                    setPolicyAddressesText(null);
+                    setDirectoryText(null);
+                    setInvalidDraftLimit(false);
                     // 新快照 = 新的 accountsYaml 基线：卡片产物作废，签名对齐，免得回存一次。
                     savedYamlRef.current = next.accountsYaml || "";
                     accountsYamlRef.current = next.accountsYaml || "";
@@ -6081,7 +6380,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             useEffect(() => { load(); }, [load]);
             const update = (patch) => {
                 if (Object.prototype.hasOwnProperty.call(patch, 'uiLocale')) applyUiLocale(patch.uiLocale);
-                setDraft((cur) => Object.assign({}, cur, patch));
+                setDraft((cur) => Object.assign({}, cur, typeof patch === "function" ? patch(cur) : patch));
             };
             /**
              * 防抖排期。immediate = 明确动作（确认删除 / 登录前落盘），立刻落盘、不等那 800ms。
@@ -6089,6 +6388,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
              * 防抖那条路交不出 promise（定时器还没到点），返回 null。
              */
             const scheduleSave = (immediate) => {
+                if (needsReload.current) return immediate ? Promise.resolve(false) : null;
                 setSaveState({ kind: "busy" });
                 // 用户又改了：还在飞的那次保存结果就作废，别拿旧结果盖住新状态。
                 seqRef.current += 1;
@@ -6107,58 +6407,59 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             /**
              * 落盘。读到的是 ref 里的最新值，所以「最后一次防抖周期」写的一定是用户最新的字。
              */
-            const flushSave = async () => {
+            const flushSave = () => {
                 const cur = draftRef.current;
-                if (cur === null)
-                    return;
-                if (snapshotRef.current && snapshotRef.current.writable === false)
-                    return;
+                if (cur === null || needsReload.current || snapshotRef.current?.writable === false)
+                    return Promise.resolve(false);
                 const seq = ++seqRef.current;
-                const value = settingsValueOf(cur, accountsYamlRef.current === null ? (cur.accountsYaml || "") : accountsYamlRef.current);
-                pendingSignatureRef.current = signatureOf(cur, value.accountsYaml);
+                const value = settingsValueOf(cur, accountsYamlRef.current ?? cur.accountsYaml ?? "");
+                const signature = signatureOf(cur, value.accountsYaml);
+                pendingSignatureRef.current = signature;
                 setSaveState({ kind: "busy" });
-                try {
-                    const rev = snapshotRef.current && snapshotRef.current.settings ? snapshotRef.current.settings.revision : 0;
-                    let snap;
+                // Serialize writes from this editor. A queued edit can use the previous
+                // save's revision, but never a revision fetched over another writer's edit.
+                const run = async () => {
+                    if (seq !== seqRef.current || needsReload.current) return false;
                     try {
-                        snap = await api("save", { value, expectedRevision: rev });
+                        const rev = snapshotRef.current?.settings?.revision ?? 0;
+                        const snap = await api("save", { value, expectedRevision: rev });
+                        networkProxySavedRef.current = snap?.settings?.value?.network?.proxyUrl;
+                        savedYamlRef.current = value.accountsYaml;
+                        savedSignatureRef.current = signature;
+                        snapshotRef.current = { ...snapshotRef.current, settings: snap.settings, writable: snap.writable };
+                        if (seq !== seqRef.current) {
+                            // A newer edit owns the form and status. Only advance the revision.
+                            setSnapshot(snapshotRef.current);
+                            return false;
+                        }
+                        setSnapshot(snap);
+                        setSaveState({ kind: "saved" });
+                        const nextNames = presetNamesOf(value.serverPresets);
+                        setCustomNames(old => old.join("|") === nextNames.join("|") ? old : nextNames);
+                        return true;
                     }
                     catch (e) {
-                        // Another writer moved the revision. Re-read it — and only it: the
-                        // snapshot's draft fields are somebody else's truth, while the keystrokes
-                        // in `value` are the user's. Retrying with the stale revision, which is
-                        // what a bare retry button does, would conflict forever.
-                        if (!e || e.code !== "settings-conflict")
-                            throw e;
-                        const fresh = await api();
-                        const rebased = fresh && fresh.settings ? fresh.settings.revision : rev;
-                        snap = await api("save", { value, expectedRevision: rebased });
+                        if (e?.code === "settings-conflict" || e?.code === "settings-reload-required") {
+                            // This is a full settings document, including opaque account and
+                            // proxy references. Replaying it over a fresh revision loses edits.
+                            needsReload.current = true;
+                            cardsSeqRef.current++;
+                            clearTimeout(saveTimerRef.current);
+                            saveTimerRef.current = 0;
+                            pendingSignatureRef.current = null;
+                            setSaveState({ kind: "conflict" });
+                        } else if (seq === seqRef.current) {
+                            setSaveState({ kind: "error", text: emailError(e) });
+                        }
+                        return false;
                     }
-                    savedYamlRef.current = value.accountsYaml;
-                    savedSignatureRef.current = signatureOf(cur, value.accountsYaml);
-                    pendingSignatureRef.current = savedSignatureRef.current;
-                    if (seq !== seqRef.current) {
-                        // 保存期间又改过：只吸收新 revision（否则下一次保存会拿旧 revision 撞车），
-                        // 其余一律不动 —— 快照里的 accountsDetail / presets 是「上一次的值」，
-                        // 用它重建会把用户正在打的字盖掉。状态指示交给新一轮防抖周期。
-                        setSnapshot((old) => Object.assign({}, old, {
-                            settings: snap.settings,
-                            writable: snap.writable,
-                        }));
-                        return;
+                    finally {
+                        if (pendingSignatureRef.current === signature)
+                            pendingSignatureRef.current = null;
                     }
-                    setSnapshot(snap);
-                    setSaveState({ kind: "saved" });
-                    const nextNames = presetNamesOf(value.serverPresets);
-                    setCustomNames((old) => (old.join("|") === nextNames.join("|") ? old : nextNames));
-                }
-                catch (e) {
-                    if (seq !== seqRef.current)
-                        return;
-                    // 失败时清掉「正在飞」的签名，否则同一个值再也不会被重排（点重试即可再存）。
-                    pendingSignatureRef.current = null;
-                    setSaveState({ kind: "error", text: emailError(e) });
-                }
+                };
+                saveQueue.current = (saveQueue.current ?? Promise.resolve()).then(run, run);
+                return saveQueue.current;
             };
             // 唯一的自动保存触发点：draft 变了就排一次防抖（不含 revision，不会自激）。
             useEffect(() => {
@@ -6169,8 +6470,14 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 const text = accountsYamlRef.current === null ? (draft.accountsYaml || "") : accountsYamlRef.current;
                 const signature = signatureOf(draft, text);
                 // 已落盘、或正在飞的就是这份值 → 不重复提交。
-                if (signature === savedSignatureRef.current)
+                if (signature === savedSignatureRef.current && pendingSignatureRef.current === null) {
+                    if (saveTimerRef.current) {
+                        clearTimeout(saveTimerRef.current);
+                        saveTimerRef.current = 0;
+                        setSaveState({ kind: "saved" });
+                    }
                     return undefined;
+                }
                 if (signature === pendingSignatureRef.current)
                     return undefined;
                 scheduleSave(false);
@@ -6178,6 +6485,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 // eslint-disable-next-line
             }, [draft]);
             useEffect(() => () => {
+                seqRef.current++;
+                cardsSeqRef.current++;
                 if (saveTimerRef.current)
                     clearTimeout(saveTimerRef.current);
             }, []);
@@ -6193,8 +6502,6 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 window.addEventListener("beforeunload", guard);
                 return () => window.removeEventListener("beforeunload", guard);
             }, [saveState, hasIncompleteDraft]);
-            /** 卡片序列化的往返序号：打字快时多个 serializeAccounts 会并发，只认最后一个。 */
-            const cardsSeqRef = useRef(0);
             /**
              * 卡片快照 -> YAML 文本。种子用最近一次落盘的原文，注释能保就保。
              *
@@ -6223,6 +6530,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
              * 而又没有任何地方需要为一个后台保存失败去 catch（失败由状态条 / 卡片提示说）。
              */
             const onCardsAutoSave = async (cards, defaultAccount, immediate) => {
+                if (needsReload.current) return { ok: false, reason: "settings-conflict" };
                 const seq = ++cardsSeqRef.current;
                 setSaveState({ kind: "busy" });
                 try {
@@ -6242,8 +6550,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         : null);
                     // immediate 时 scheduleSave 把落盘的 promise 交出来，等它才算「写完了」。
                     const flushed = scheduleSave(immediate === true);
-                    if (flushed && typeof flushed.then === "function")
-                        await flushed;
+                    if (flushed && !(await flushed))
+                        return { ok: false, reason: "save-failed" };
                     return { ok: true };
                 }
                 catch (e) {
@@ -6272,7 +6580,10 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             }
             const accounts = snapshot && snapshot.accounts ? snapshot.accounts : [];
             const presetsMerged = presetsWithNames((snapshot && snapshot.presets) || undefined, customNames);
-            const statusText = hasIncompleteDraft ? t("status.draft") : saveState === null
+            const statusText = saveState?.kind === "conflict" ? t("status.conflict")
+                : incompleteDrafts.accounts && !accounts.length
+                ? dt("填写邮箱地址并选择服务商，设置完成后可测试连接。", "Enter your email and choose a provider, then test the connection.")
+                : hasIncompleteDraft ? t("status.draft") : saveState === null
                 ? t("status.saved")
                 : saveState.kind === "busy"
                     ? t("status.saving")
@@ -6282,7 +6593,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             const status = h("span", {
                 role: "status",
                 "aria-live": "polite",
-                className: "dshe-auto-status" + (hasIncompleteDraft ? " is-draft" : saveState === null ? "" : " is-" + saveState.kind),
+                className: "dshe-auto-status" + (saveState?.kind === "conflict" ? " is-error" : hasIncompleteDraft ? " is-draft" : saveState === null ? "" : " is-" + saveState.kind),
             }, statusText);
             const defaultAccount = snapshot?.accountsDetail?.defaultAccount || (accounts.length === 1 ? accounts[0] : "");
             const tabs = [
@@ -6343,6 +6654,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 },
             ];
             return h(W.Page, { workbench, lang: uiLanguage(), title: dt("邮件", "Email"), className: settingsCss.root, showUpdates: tab === "accounts",
+                autoTour: accounts.length > 0 && tab === "mailbox",
                 tourSteps: mailTourSteps,
                 onTourCopyPrompt: writeClipboardText,
                 onTourOpen: () => { if (accounts.length > 0 && tab !== "mailbox") setTab("mailbox"); },
@@ -6354,15 +6666,45 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         onClick: () => setComposeRequest({ id: ++requestId.current, account: accounts.includes(composeAccount) ? composeAccount : defaultAccount }) }, dt("写邮件", "Compose")),
                 ],
             },
-                h("div", panel("mailbox"), h(MailboxWorkbench, { active: tab === "mailbox", onConfigure: () => setTab("accounts"), onDraft: openMailboxDraft, onAccountChange: setComposeAccount })),
+                h("div", panel("mailbox"), h(MailboxWorkbench, {
+                    active: tab === "mailbox", jumpRequest, onJumpHandled: setJumpRequest, onConfigure: () => setTab("accounts"),
+                    onSetup: snapshot?.writable === false || cardsDetail?.error || snapshot?.configurationManagedAccounts?.length
+                        ? undefined : () => { setTab("accounts"); setSetupRequest(n => n + 1); },
+                    hasDraft: incompleteDrafts.accounts, onContacts: () => setTab("contacts"),
+                    onDraft: openMailboxDraft, onAccountChange: setComposeAccount,
+                })),
                 h("div", panel("drafts"), h(DraftWorkbench, { active: tab === "drafts", defaultAccount, composeRequest, onComposeFinished: finishCompose })),
                 h("div", panel("contacts"), h("div", { className: settingsCss.content }, h(ContactWorkbench, { active: tab === "contacts" }))),
-                h("div", panel("rules"), h("div", { className: settingsCss.content }, h(RecipientRules, { active: tab === "rules", onSaved: revision => { setSnapshot(old => ({ ...old, settings: { ...old.settings, revision } })); } }))),
+                h("div", panel("rules"), h("div", { className: settingsCss.content }, h(RecipientRules, { active: tab === "rules", onSaved: (revision, previous) => {
+                    // Rules only advance the revision of the snapshot they actually edited.
+                    setSnapshot(old => old?.settings?.revision === previous ? { ...old, settings: { ...old.settings, revision } } : old);
+                } }))),
                 h("div", panel("tasks"), h("div", { className: settingsCss.content }, h(MailTaskWorkbench, { active: tab === "tasks", accounts }))),
                 h("div", panel("accounts"), h("div", { className: settingsCss.content },
                     saveState !== null || hasIncompleteDraft ? h("div", { className: settingsCss.accountStatus }, status,
+                        saveState?.kind === "conflict" ? h(W.Button, {
+                            disabled: busy,
+                            onClick: () => { if (window.confirm?.(t("status.confirmReload"))) return load(true); },
+                        }, t("status.reload")) :
                         !hasIncompleteDraft && saveState?.kind === "error" ? h(W.Button, { onClick: () => flushSave() }, dt("重试保存", "Retry save")) : null) : null,
-                    h("section", { className: "dshe-panel" },
+                    h("section", { className: "dshe-panel", key: editorEpoch, inert: busy && saveState?.kind === "conflict" ? true : undefined },
+                    snapshot?.configurationManagedAccounts?.length ? h('div', { className: 'dshe-alert info', role: 'status' },
+                        h('p', null, dt('以下账号由配置文件管理：', 'These accounts are managed in the configuration file: '), snapshot.configurationManagedAccounts.join('、')),
+                        h('p', null, dt('可以在这里保存通用设置。账号及其授权码保持原样；如需新增或编辑账号，请修改配置文件中的 accounts。', 'You can save general settings here. Accounts and credentials are preserved; add or edit accounts in the configuration accounts map.')))
+                    : h(AccountCardsEditor, {
+                        setupRequest,
+                        detail: cardsDetail,
+                        globalPolicy: draft.agentSendPolicy,
+                        legacySendApproval: draft.sendApproval,
+                        presets: presetsMerged,
+                        extraNotice: cardsNotice,
+                        onAutoSave: onCardsAutoSave,
+                        onDraftStatus: (blocked) => setIncompleteDrafts((current) => ({ ...current, accounts: blocked })),
+                        onTest: onCardTest,
+                        // OAuth2 登录成功后重拉整份快照：卡片的 authKind/oauthState/oauthUser 是
+                        // 服务端算出来的，只有新快照才拿得到（和加载走同一条路径）。
+                        onReload: load,
+                    }),
                     // 全局设置：发信确认和下载目录对所有账号一视同仁，不属于任何一张卡片，
                     // 所以摆在卡片列表上方，而不是塞进某一张卡里。
                     h("div", { className: "dshe-global" }, [
@@ -6404,10 +6746,47 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         h('label',{className:'dshe-check'},h('input',{type:'checkbox',checked:draft.allowTrustedReply===true,disabled:snapshot?.writable===false,onChange:e=>update({allowTrustedReply:e.target.checked})}),dt('允许可信回复免审（默认关闭）','Allow trusted replies without confirmation (off by default)')),
                         h('p',{className:'dshe-hint'},dt('开启后，仅当回复、回复全部或转发的所有实际 To/Cc 都匹配该账号可信规则时免审；禁止规则和宿主权限继续生效。','When enabled, every actual To/Cc in a reply, reply-all or forward must match that account’s trusted rules. Block rules and host permissions still apply.')),
                         h('label',{className:'dshe-field'},dt('引用日期时区（可选）','Quote date timezone (optional)'),h('input',{value:draft.replyTimeZone||'',placeholder:'Asia/Shanghai · Europe/Paris',disabled:snapshot?.writable===false,onChange:e=>update({replyTimeZone:e.target.value})})),
+                        networkSettingsFields({
+                            network: draft.network, proxyText: networkProxyText, hasProxy: !!draft.network?.proxyUrl || !!draft.proxy,
+                            legacyMode: draft.proxy ? "custom" : "inherit", disabled: snapshot?.writable === false,
+                            onChange: patch => update(current => ({ network: patchedNetwork(current.network, patch) })),
+                            onProxy: text => { setNetworkProxyText(text); update(current => ({ network: editedProxy(current.network, text, networkProxySavedRef.current) })); },
+                            onClear: () => { setNetworkProxyText(""); networkProxySavedRef.current = ""; update(current => ({ network: patchedNetwork(current.network, { proxyUrl: "" }), ...(current.proxy !== undefined ? { proxy: "" } : {}) })); },
+                        }),
+                        agentPolicyFields({
+                            policy: draft.agentSendPolicy, addressesText: policyAddressesText === null ? (draft.agentSendPolicy?.addresses || []).join("\n") : policyAddressesText,
+                            legacySendApproval: draft.sendApproval, disabled: snapshot?.writable === false,
+                            onMode: mode => update(current => ({ agentSendPolicy: { ...current.agentSendPolicy, mode } })),
+                            onAddresses: text => { setPolicyAddressesText(text); update(current => ({ agentSendPolicy: { ...current.agentSendPolicy, addresses: settingsLines(text) } })); },
+                        }),
+                        h("label", { className: "dshe-field" }, dt("允许访问的文件夹（每行一个绝对路径）", "Allowed folders (one absolute path per line)"),
+                            h("textarea", { rows: 3, "aria-label": dt("允许访问的文件夹（每行一个绝对路径）", "Allowed folders (one absolute path per line)"),
+                                value: directoryText === null ? (draft.allowedDirectories || []).join("\n") : directoryText, disabled: snapshot?.writable === false,
+                                onChange: e => { setDirectoryText(e.target.value); update({ allowedDirectories: settingsLines(e.target.value) }); } })),
+                        h("div", { className: "dshe-hint" }, dt("仅使用已保存的绝对路径；输入不会改变工作目录。清空可移除已存目录列表。", "Use saved absolute paths. Editing does not change the working directory. Clear to remove the saved folder list.")),
                         h("div", { className: "dshe-field" }, [
                             h("label", null, t("global.downloadDirLabel")),
                             fieldInput("text", draft.downloadDir, (v) => update({ downloadDir: v }), t("global.downloadDirPlaceholder")),
                         ]),
+                        h("label", { className: "dshe-field" }, t("global.maxDrafts"),
+                            h("input", {
+                                key: draft.maxDrafts ?? 50, type: "number", min: 1, max: 300, step: 1, required: true,
+                                defaultValue: draft.maxDrafts ?? 50, disabled: snapshot?.writable === false,
+                                "aria-label": t("global.maxDrafts"), "aria-invalid": invalidDraftLimit || undefined,
+                                onInput: () => setInvalidDraftLimit(false),
+                                onBlur: event => {
+                                    const maxDrafts = event.currentTarget.valueAsNumber;
+                                    const valid = Number.isInteger(maxDrafts) && maxDrafts >= 1 && maxDrafts <= 300;
+                                    setInvalidDraftLimit(!valid);
+                                    if (valid && maxDrafts !== (draft.maxDrafts ?? 50)) update({ maxDrafts });
+                                },
+                                onKeyDown: event => {
+                                    if (event.key === "Enter") { event.preventDefault(); event.currentTarget.blur(); }
+                                },
+                            })),
+                        h("div", { className: "dshe-hint" }, invalidDraftLimit
+                            ? h("span", { role: "alert" }, t("global.maxDraftsRange"))
+                            : t("global.maxDraftsHint") + " " + t("global.maxDraftsRange")),
                         h(AttachmentLimitField, {
                             bytes: draft.maxAttachmentBytes,
                             disabled: snapshot?.writable === false,
@@ -6415,20 +6794,6 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         }),
                         h("div", { className: "dshe-hint" }, t("global.hint")),
                     ]),
-                    snapshot?.configurationManagedAccounts?.length ? h('div', { className: 'dshe-alert info', role: 'status' },
-                        h('p', null, dt('以下账号由配置文件管理：', 'These accounts are managed in the configuration file: '), snapshot.configurationManagedAccounts.join('、')),
-                        h('p', null, dt('可以在这里保存通用设置。账号及其授权码保持原样；如需新增或编辑账号，请修改配置文件中的 accounts。', 'You can save general settings here. Accounts and credentials are preserved; add or edit accounts in the configuration accounts map.')))
-                    : h(AccountCardsEditor, {
-                        detail: cardsDetail,
-                        presets: presetsMerged,
-                        extraNotice: cardsNotice,
-                        onAutoSave: onCardsAutoSave,
-                        onDraftStatus: (blocked) => setIncompleteDrafts((current) => ({ ...current, accounts: blocked })),
-                        onTest: onCardTest,
-                        // OAuth2 登录成功后重拉整份快照：卡片的 authKind/oauthState/oauthUser 是
-                        // 服务端算出来的，只有新快照才拿得到（和加载走同一条路径）。
-                        onReload: load,
-                    }),
                     h("details", { className: "dshe-details dshe-prst-section" }, [
                         h("summary", null, t("preset.sectionTitle")),
                         h(ServerPresetsEditor, {
@@ -6453,6 +6818,60 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
         let toggleWhaleWidget = null;
         let openEmailInbox = null;
         let openEmailWorkbench = null;
+        // ---- Locate and open one message on behalf of another plugin (dsh-email:jump event) ----
+        const EMAIL_JUMP_EVENT = "dsh-email:jump";
+        let pendingJump = null;
+        // Window events are untrusted hints. Never use a caller-supplied source
+        // name for authorization or return message data through the event.
+        let openJumpInWorkbench = null;
+        function normalizeJumpTarget(detail) {
+            if (!detail || typeof detail !== "object" || Array.isArray(detail)) return null;
+            const { uid, account, folder, subject, uidValidity } = detail;
+            const validText = (value, limit) => typeof value === "string" && !!value.trim() &&
+                value.length <= limit && !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(value);
+            const uint32 = value => Number.isInteger(value) && value > 0 && value <= 0xffffffff;
+            if (!uint32(uid) && !validText(uid, 998)) return null;
+            if (account !== undefined && !validText(account, 256)) return null;
+            if (folder !== undefined && !validText(folder, 1024)) return null;
+            if (uidValidity !== undefined && !uint32(uidValidity)) return null;
+            if (subject !== undefined && typeof subject !== "string") return null;
+            const target = { uid };
+            if (account !== undefined) target.account = account;
+            if (folder !== undefined) target.folder = folder;
+            if (uidValidity !== undefined) target.uidValidity = uidValidity;
+            if (subject?.trim()) target.subject = subject.trim().slice(0, 200);
+            return target;
+        }
+        function normalizeUidForAccount(uid, acc) {
+            if (acc?.incoming === "imap") {
+                if (!/^[1-9]\d{0,9}$/.test(String(uid)) || Number(uid) > 0xffffffff) return null;
+                return Number(uid);
+            }
+            if (acc?.incoming !== "pop3" && acc?.incoming !== "agentmail") return null;
+            return typeof uid === "string" && uid.trim() && uid.length <= 998 && !/[\r\n\0]/.test(uid) ? uid : null;
+        }
+        function subjectMatchesHint(actual, hint) {
+            const norm = s => String(s || "").toLowerCase().replace(/\s+/g, " ").trim();
+            const a = norm(actual), b = norm(hint);
+            return !b || a === b || (hint.length === 200 && a.startsWith(b));
+        }
+        function requestMailJump(detail) {
+            const target = normalizeJumpTarget(detail);
+            if (!target || typeof openEmailWorkbench !== "function" || typeof window.confirm !== "function") return false;
+            const prompt = [
+                dt("有插件请求在邮件工作台预览邮件，是否继续？", "A plugin wants to preview a message in the Email workbench. Continue?"),
+                dt("账号：", "Account: ") + (target.account || dt("默认账号", "Default account")),
+                dt("文件夹：", "Folder: ") + (target.folder || dt("账号收件箱", "Account inbox")),
+                "UID: " + target.uid,
+                dt("旧编号可能对应另一封邮件，请核对来源。", "Old identifiers can refer to another message. Check the request before continuing."),
+            ].join("\n");
+            if (!window.confirm(prompt)) return true; // Handled, including a user cancellation.
+            pendingJump = target;
+            emailActiveTab = "mailbox";
+            try { openEmailWorkbench(); } catch { pendingJump = null; return false; }
+            openJumpInWorkbench?.();
+            return true;
+        }
         function startWhaleWidget() {
             if (document.querySelector("#dsh-email-whale-root"))
                 return () => { };
@@ -6473,10 +6892,22 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
             let enabled = true;
             let localPreference = null;
             let disposed = false;
-            let running = false;
-            let generation = 0;
             let seedBaseline = true;
-            let watchAbort = null;
+            let poll = null;
+            let manual = null;
+            const cancelPoll = () => {
+                poll?.controller.abort();
+                poll = null;
+            };
+            const notificationState = async (signal) => {
+                const state = await api("notificationState", undefined, signal);
+                if (!signal.aborted && state?.whale) {
+                    whaleUrl = (state.whale.url || "").replace(/^\/+/, "");
+                    whaleCredit = state.whale.credit || "";
+                    whaleSkin = Boolean(state.whale.skin);
+                }
+                return state;
+            };
             let patCount = 0;
             let patIndex = 0;
             let activeMood = "deliver";
@@ -6496,6 +6927,8 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 particleTimers.clear();
             };
             const closePopup = () => {
+                manual?.abort();
+                manual = null;
                 if (hideTimer) {
                     clearTimeout(hideTimer);
                     hideTimer = 0;
@@ -6519,7 +6952,7 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 const keepBubble = opts.preserveInteraction ? lastBubbleText : "";
                 const keepMood = opts.preserveInteraction ? activeMood : "deliver";
                 closePopup();
-                if (disposed || (!enabled && !opts.force))
+                if (disposed || document.hidden || (!enabled && !opts.force))
                     return;
                 current = value;
                 activeMood = keepMood;
@@ -6541,6 +6974,13 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 card.setAttribute("data-window-drag-exclude", "");
                 card.setAttribute("role", "region");
                 card.setAttribute("aria-labelledby", "dsh-email-whale-title");
+                card.onkeydown = e => {
+                    if (e.key === "Escape") {
+                        e.preventDefault();
+                        e.stopPropagation?.();
+                        closePopup();
+                    }
+                };
 
                 let imgEl = null;
                 if (whaleUrl) {
@@ -6577,6 +7017,14 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     row.className = settingsCss.whaleItem;
                     row.setAttribute("data-whale", "item");
                     row.setAttribute("data-whale-clickable", "true");
+                    row.setAttribute("role", "button");
+                    row.setAttribute("tabindex", "0");
+                    row.onkeydown = e => {
+                        if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            jumpToMailbox();
+                        }
+                    };
                     const who = (m.from || []).map((a) => a.name || a.address).filter(Boolean).join(", ") || t("whale.unknownSender");
                     row.textContent = t("whale.row", { who, subject: m.subject || t("whale.noSubject") });
                     row.onclick = () => jumpToMailbox();
@@ -6734,27 +7182,31 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                     armDismiss();
                 };
                 const triggerCheckMail = async () => {
-                    if (disposed || checkBtn.disabled) return;
+                    if (disposed || document.hidden || checkBtn.disabled || root.children[0] !== card) return;
+                    // A watch advances the Web cursor. Hand its result to the button
+                    // instead of starting a second check that could report an empty inbox.
+                    const shared = poll?.watch ? poll : null;
+                    if (poll) {
+                        if (shared) poll = null;
+                        else cancelPoll();
+                        schedule();
+                    }
+                    const request = manual = shared?.controller ?? new AbortController();
                     if (moodTimer) { clearTimeout(moodTimer); moodTimer = 0; }
                     checkBtn.disabled = true;
                     checkBtn.textContent = t("whale.checking");
                     setMood("check");
                     armDismiss();
                     try {
-                        const snap = await api();
-                        if (disposed) return;
-                        if (snap?.whale) {
-                            whaleUrl = (snap.whale.url || "").replace(/^\/+/, "");
-                            whaleCredit = snap.whale.credit || "";
-                            whaleSkin = Boolean(snap.whale.skin);
-                        }
-                        if (!snap?.accounts?.length) {
+                        const snap = shared ? null : await notificationState(request.signal);
+                        if (request.signal.aborted) return;
+                        if (!shared && !snap?.hasAccounts) {
                             setBubble(t("whale.checkNoAccount"));
                             moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                             return;
                         }
-                        const res = await api("watch", { limit: 5 });
-                        if (disposed) return;
+                        const res = await (shared?.watch ?? api("watch", { limit: 5 }, request.signal));
+                        if (request.signal.aborted) return;
                         if (res && res.newCount > 0) {
                             const foundText = t("whale.checkFound", { count: res.newCount });
                             lastBubbleText = foundText;
@@ -6765,12 +7217,13 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                         setBubble(t("whale.checkEmpty"));
                         moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                     } catch (err) {
-                        if (!disposed) {
+                        if (!request.signal.aborted) {
                             setBubble(t("whale.checkError", { message: err?.message || String(err || "unknown") }));
                             moodTimer = setTimeout(() => { moodTimer = 0; if (activeMood === "check") setMood("deliver"); }, 2400);
                         }
                     } finally {
-                        if (!disposed) {
+                        if (manual === request) {
+                            manual = null;
                             checkBtn.disabled = false;
                             checkBtn.textContent = "\uD83D\uDD0D " + t("whale.check");
                         }
@@ -6804,27 +7257,23 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 armDismiss();
             };
             toggleWhaleWidget = async () => {
-                if (disposed) return;
-                if (root.childElementCount > 0) {
+                if (disposed || document.hidden) return;
+                if (root.childElementCount > 0 || manual) {
                     closePopup();
                     return;
                 }
                 if (!whaleUrl) {
+                    const request = manual = new AbortController();
                     try {
-                        const snap = await api();
-                        if (disposed) return;
-                        if (snap?.whale) {
-                            whaleUrl = (snap.whale.url || "").replace(/^\/+/, "");
-                            whaleCredit = snap.whale.credit || "";
-                            whaleSkin = Boolean(snap.whale.skin);
-                        }
+                        await notificationState(request.signal);
                     } catch { /* fallback to card without image if offline */ }
+                    if (request.signal.aborted) return;
+                    manual = null;
                 }
-                if (disposed) return;
                 showPopup({ newCount: 0, messages: [], manual: true }, { force: true });
             };
             // 轮询策略：页面不可见时完全不打扰邮箱服务器；失败指数退避（上限 10 分钟），
-            // 成功立刻回到 30s；本地设置快照同样刷新，以便跨页面的通知开关生效。
+            // 成功立刻回到 30s；只刷新通知状态，以便跨页面的通知开关生效。
             const POLL_MS = 30000;
             const MAX_BACKOFF_MS = 600000;
             let failures = 0;
@@ -6832,41 +7281,41 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 if (value === enabled)
                     return;
                 enabled = value;
-                generation++;
                 seedBaseline = true;
-                watchAbort?.abort();
                 if (!enabled)
                     closePopup();
             };
-            updateWhalePreference = value => {
-                localPreference = value;
-                if (value !== null)
+            updateWhalePreference = (value, preview = true) => {
+                localPreference = preview ? value : null;
+                if (value !== null && value !== enabled) {
+                    cancelPoll();
                     setEnabled(value);
+                    failures = 0;
+                    schedule();
+                }
             };
             const tick = async () => {
-                if (disposed || document.hidden || running)
+                if (disposed || document.hidden || poll)
                     return;
-                running = true;
+                const request = poll = { controller: new AbortController(), watch: null };
                 try {
-                    // Refresh the small local snapshot even when disabled so another tab's
+                    // Refresh the live notification state even when disabled so another tab's
                     // saved preference takes effect. This does not contact the mail server.
-                    const snap = await api();
-                    if (disposed)
+                    const snap = await notificationState(request.controller.signal);
+                    if (poll !== request)
                         return;
-                    setEnabled(localPreference ?? (snap?.settings?.value?.newMailPopup !== false));
-                    if (snap && snap.whale) {
-                        whaleUrl = (snap.whale.url || "").replace(/^\/+/, "");
-                        whaleCredit = snap.whale.credit || "";
-                        whaleSkin = Boolean(snap.whale.skin);
+                    setEnabled(localPreference ?? (snap?.newMailPopup !== false));
+                    if (!snap?.hasAccounts) {
+                        seedBaseline = true;
+                        if (current && !current.manual) closePopup();
                     }
-                    if (!enabled || !snap?.accounts?.length || document.hidden) {
+                    if (!enabled || !snap?.hasAccounts || document.hidden || manual) {
                         failures = 0;
                         return;
                     }
-                    const version = generation;
-                    watchAbort = new AbortController();
-                    const value = await api("watch", { limit: 5 }, watchAbort.signal);
-                    if (disposed || !enabled || version !== generation || document.hidden)
+                    request.watch = api("watch", { limit: 5 }, request.controller.signal);
+                    const value = await request.watch;
+                    if (poll !== request || document.hidden)
                         return;
                     if (!seedBaseline && value && value.newCount > 0)
                         showPopup(value);
@@ -6875,11 +7324,16 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 }
                 catch (e) {
                     // Not configured or transient error: stay silent and back off.
-                    failures = Math.min(failures + 1, 8);
+                    if (poll === request)
+                        failures = Math.min(failures + 1, 8);
                 }
                 finally {
-                    running = false;
-                    watchAbort = null;
+                    // An earlier visibility epoch may finish after a new one started.
+                    // Only the owner can clear the current request and arm a timer.
+                    if (poll === request) {
+                        poll = null;
+                        schedule();
+                    }
                 }
             };
             const schedule = () => {
@@ -6887,17 +7341,17 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 if (disposed || document.hidden)
                     return;
                 const delay = failures === 0 ? POLL_MS : Math.min(POLL_MS * Math.pow(2, failures - 1), MAX_BACKOFF_MS);
-                pollTimer = setTimeout(() => { void tick().then(schedule); }, delay);
+                pollTimer = setTimeout(() => { void tick(); }, delay);
             };
             const onVisibility = () => {
                 clearTimeout(pollTimer);
                 if (disposed || document.hidden) {
-                    watchAbort?.abort();
+                    cancelPoll();
                     closePopup();
                     return;
                 }
                 failures = 0;
-                void tick().then(schedule);
+                void tick();
             };
             document.addEventListener("visibilitychange", onVisibility);
             const offStyle = W.subscribeStyle((next) => {
@@ -6908,21 +7362,18 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 const openCard = root.children && root.children[0];
                 if (openCard) openCard.setAttribute("data-dsh-font", next);
             });
-            void tick().then(schedule);
+            void tick();
             // 弹窗是命令式 DOM，没有 React 那层重渲染：语言切换后自己重画一次（开着的才重画）。
             relocalize = () => { if (current !== null && root.childElementCount > 0)
                 showPopup(current, { force: Boolean(current?.manual), preserveInteraction: true }); };
             return () => {
                 disposed = true;
-                generation++;
-                watchAbort?.abort();
+                cancelPoll();
+                closePopup();
                 clearTimeout(pollTimer);
                 document.removeEventListener("visibilitychange", onVisibility);
                 offStyle();
                 offFont();
-                if (hideTimer)
-                    clearTimeout(hideTimer);
-                clearInteractiveTimers();
                 relocalize = null;
                 updateWhalePreference = null;
                 toggleWhaleWidget = null;
@@ -6946,6 +7397,17 @@ __stardustUpdatesGuard(React, "dsh-email.settings", { dirty: !!hasIncompleteDraf
                 openEmailWorkbench = () => layout.selectPanel(EMAIL_WORKBENCH_ID);
                 host.effect?.(() => () => { openEmailWorkbench = null; });
             });
+            ctx.effect(() => {
+                const onJump = (event) => {
+                    if (event.target !== window || !event.cancelable || event.defaultPrevented) return;
+                    if (requestMailJump(event.detail)) event.preventDefault();
+                };
+                window.addEventListener?.(EMAIL_JUMP_EVENT, onJump);
+                return () => {
+                    window.removeEventListener?.(EMAIL_JUMP_EVENT, onJump);
+                    pendingJump = null;
+                };
+            }, "dsh-email: mail jump");
             W.register(ctx, { id: EMAIL_WORKBENCH_ID, label: () => dt("邮件", "Email"), icon: "mail", component: EmailSettingsSection, order: 54 });
 
             // 语言要在任何 t() 之前定下来：槽位的 label thunk 和鲸鱼娘都在挂载时就取文案。

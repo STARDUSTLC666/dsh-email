@@ -2,8 +2,9 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
+import { buildReplyMessage } from '../lib/mail-client.js'
 
-function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, cached = null } = {}) {
+function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, cached = null, language = 'en' } = {}) {
   const source = readFileSync(new URL('../templates/panels/drafts.js', import.meta.url), 'utf8')
     .replace('let draftUiCache = null;', `let draftUiCache = ${cached ? JSON.stringify(cached) : 'null'};`)
     .replace('async function draftApi(', 'async function _unusedDraftApi(') + '\nthis.DraftWorkbench = DraftWorkbench;'
@@ -63,7 +64,8 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, ca
     emailUi: { richEmailBody: () => ({ nodes: [], images: [] }) },
     renderMailNodes: () => null,
     RecipientField: 'RecipientField',
-    dt: (_zh, en) => en,
+    dt: (zh, en) => language === 'zh' ? zh : en,
+    uiLanguage: () => language,
     t: key => key,
     emailError: err => err instanceof Error ? err.message : String(err),
     clsx: (...values) => values.filter(Boolean).join(' '),
@@ -558,4 +560,160 @@ test('DraftWorkbench restores indeterminate after tab switch, clears stale shift
   await ui.flush()
   assert.equal(ui.findAll(n => n.type === 'div' && n.props['data-dsh-row'] !== undefined).length, 4, 'optimistic filter removed deleted draft #3 despite reload failure')
   assert.match(ui.textOf(ui.getView()), /transient list refresh error/)
+})
+
+test('same-subject replies stay distinguishable in the list, checkbox labels and deletion preview', async () => {
+  const quote = '\n\nOn 1 December 2026, Pat wrote:\n> Original private text'
+  const same = { subject: 'Re: Update', reply: { uid: 7 }, to: 'pat@example.test' }
+  const ui = mountDraftWorkbench({ initialDrafts: [
+    makeDraft(1, { ...same, text: quote }),
+    makeDraft(2, { ...same, text: 'Send Thursday.\nThanks!' + quote }),
+  ] })
+  await ui.flush()
+  const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '')
+  assert.equal(rows.length, 2)
+  assert.match(ui.textOf(rows[0]), /No reply written yet/)
+  assert.match(ui.textOf(rows[1]), /Send Thursday\. Thanks!/)
+  assert.ok(rows.every(row => !ui.textOf(row).includes('Original private text')))
+  const [, first, second] = ui.findAll(n => n.type === 'Checkbox')
+  assert.notEqual(first.props.label, second.props.label)
+  assert.match(second.props.label, /pat@example\.test/)
+  second.props.onChange(true)
+  await ui.flush()
+  ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Delete selected (1)')[0].props.onClick()
+  await ui.flush()
+  const dialog = ui.findAll(n => n.type === 'Dialog')[0]
+  assert.match(ui.textOf(dialog), /#0002/)
+  assert.match(ui.textOf(dialog), /Send Thursday/)
+  assert.doesNotMatch(ui.textOf(dialog), /#0001/)
+})
+
+test('draft summaries handle translated quote headers, forwards, HTML-only content and exact copies', async () => {
+  const ui = mountDraftWorkbench({ initialDrafts: [
+    makeDraft(1, { reply: {}, text: '周五开会。\n\n在 今天，李 写道：\n> 机密原文' }),
+    makeDraft(2, { reply: {}, text: '\nLe 1 mai, Lee a écrit :\n> Ancien texte' }),
+    makeDraft(3, { reply: { mode: 'forward' }, text: '\n---------- Forwarded message ----------\nFrom: someone' }),
+    makeDraft(4, { text: '', html: '<b>markup</b>', to: '', cc: 'copy@example.test' }),
+    ...[5, 6].map(i => makeDraft(i, { id: String(i) + 'c0ffee', subject: '', to: '', text: 'identical', updatedAt: 'bad' })),
+  ] })
+  await ui.flush()
+  const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '').map(ui.textOf)
+  assert.match(rows[0], /周五开会。/)
+  assert.match(rows[1], /No reply written yet/)
+  assert.match(rows[2], /No message text/)
+  assert.match(rows[3], /copy@example\.test.*Formatted HTML/)
+  assert.match(rows[4], /Untitled draft.*No recipient yet/)
+  assert.notEqual(rows[4], rows[5])
+  assert.doesNotMatch(rows.join(' '), /机密原文|Ancien texte|someone|markup|Invalid Date/)
+})
+
+
+test('markup-only HTML replies use localized summaries without exposing automatic quotes', async () => {
+  const original = {
+    from: [{ name: 'Pat', address: 'pat@example.test' }], to: [{ address: 'me@example.test' }], cc: [],
+    subject: 'Update', date: '2026-12-15T10:00:00.000Z', text: 'PRIVATE ORIGINAL QUOTE',
+    messageId: 'original@example.test', references: '',
+  }
+  const htmlDrafts = ['en', 'fr', 'zh'].flatMap(locale => ['reply', 'reply-all', 'forward'].map(mode => {
+    const built = buildReplyMessage(original, mode, 'me@example.test', '', 'target@example.test', { html: '<hr>', locale, timeZone: 'UTC' })
+    return { ...built, reply: { uid: 42, folder: 'INBOX', mode } }
+  }))
+  const quoteOnly = buildReplyMessage(original, 'reply', 'me@example.test', '', '', { locale: 'en', timeZone: 'UTC' })
+  const written = buildReplyMessage(original, 'reply', 'me@example.test', '', '', { html: '<b>Thanks Pat</b>', locale: 'en', timeZone: 'UTC' })
+  const drafts = [
+    ...htmlDrafts.map((draft, i) => makeDraft(i + 1, draft)),
+    makeDraft(20, { text: '', html: '<b>private html reply</b>', reply: { uid: 42 } }),
+    makeDraft(21, { ...quoteOnly, reply: { uid: 42 } }),
+    makeDraft(22, { ...written, reply: { uid: 42 } }),
+  ]
+  for (const language of ['en', 'zh']) {
+    const ui = mountDraftWorkbench({ initialDrafts: drafts, language })
+    await ui.flush()
+    const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '').map(ui.textOf)
+    for (const row of rows.slice(0, 10)) assert.ok(row.includes(language === 'zh' ? 'HTML 排版' : 'Formatted HTML'), row)
+    assert.ok(rows[10].includes(language === 'zh' ? '还没写回复' : 'No reply written yet'))
+    assert.match(rows[11], /Thanks Pat/)
+    assert.doesNotMatch(rows.join(' '), /PRIVATE ORIGINAL QUOTE|private html reply|本邮件为 HTML 正文|<hr>|<b>/)
+    assert.equal(ui.calls.some(call => ['send', 'confirm', 'schedule'].includes(call.action)), false)
+  }
+})
+
+test('matching subjects keep distinct submission labels and recipient details', async () => {
+  const same = { subject: 'Weekly update', state: 'sent' }
+  const ui = mountDraftWorkbench({ initialDrafts: [
+    makeDraft(1, { ...same, to: 'g@example.test', receipt: { submission: { transport: 'graph' } } }),
+    makeDraft(2, { ...same, to: 's@example.test' }),
+  ] })
+  await ui.flush()
+  const rows = ui.findAll(n => n.props?.['data-draft-summary'] === '').map(row => ui.textOf(row))
+  assert.equal(rows.length, 2)
+  assert.match(rows[0], /#0001.*g@example\.test.*Submitted to Microsoft Graph/)
+  assert.match(rows[1], /#0002.*s@example\.test.*Server receipt saved/)
+  assert.doesNotMatch(rows[1], /Graph/)
+  assert.equal(ui.calls.filter(call => call.action === 'send').length, 0)
+})
+
+test('Graph receipts use neutral submission status with collapsed trace details for old and new receipts', async () => {
+ for(const accepted of [[],['u83@example.test']]) {
+  const draft=makeDraft(83,{state:'sent',requestId:'10000000-0000-4000-8000-000000000073',receipt:{account:'default',messageId:'',accepted,rejected:[],response:'Microsoft Graph: 202 Accepted (submission only)',submission:{transport:'graph',status:202,recipients:['u83@example.test'],requestId:'20000000-0000-4000-8000-000000000074',date:'2026-12-11T13:30:58.000Z'}}})
+  const ui=mountDraftWorkbench({initialDrafts:[draft]});await openDraft(ui,draft)
+  const status=ui.findAll(n=>n.type==='Status' && ui.textOf(n).includes('Graph'))[0]
+  assert.ok(status);assert.equal(status.props.tone,'info')
+  assert.match(ui.textOf(status),/Submitted to Microsoft Graph/)
+  assert.doesNotMatch(ui.textOf(status),/delivery.*unconfirmed|Server accepted:|Server rejected:/i)
+  const details=ui.findAll(n=>n.type==='details' && ui.textOf(n).includes('Submission details'))[0]
+  assert.ok(details,'diagnostics remain available on demand');assert.ok(!details.props.open)
+  assert.match(ui.textOf(details),/20000000-0000-4000-8000-000000000074/)
+  assert.match(ui.textOf(details),/10000000-0000-4000-8000-000000000073/)
+  assert.match(ui.textOf(details),/202.*accepted|accepted.*202/i)
+  assert.match(ui.textOf(details),/does not confirm delivery/i)
+  assert.equal(ui.findAll(n=>n.type==='Status' && ['warn','error'].includes(n.props.tone) && ui.textOf(n)).length,0)
+  assert.equal(ui.findAll(n=>n.type==='p' && /Request ID:/.test(ui.textOf(n))).length,0)
+  assert.equal(ui.findAll(n=>n.type==='Button' && /Confirm send|Review before sending/.test(ui.textOf(n))).length,0)
+  assert.equal(ui.calls.filter(c=>c.action==='send').length,0)
+ }
+})
+test('DraftWorkbench edits Bcc and saves it before the reviewed submission', async () => {
+  const draft = makeDraft(81, { bcc: '' })
+  const ui = mountDraftWorkbench({ initialDrafts: [draft] })
+  await openDraft(ui, draft)
+  const bcc = ui.findAll(n => n.type === 'RecipientField' && n.props.label === 'Blind copy Bcc')[0]
+  assert.ok(bcc, 'Bcc uses the existing recipient editor')
+  bcc.props.onChange('hidden@example.test')
+  await ui.flush()
+  await reviewButton(ui).props.onClick()
+  await ui.flush()
+  assert.equal(ui.calls.find(c => c.action === 'update').payload.bcc, 'hidden@example.test')
+  const review = ui.findAll(n => typeof n.type === 'function' && n.type.name === 'DraftSendReview')[0]
+  assert.equal(review.props.preview.draft.bcc, 'hidden@example.test')
+})
+
+test('DraftWorkbench forwards the exact reviewed nonce on explicit send confirmation', async () => {
+  const draft = makeDraft(82)
+  const ui = mountDraftWorkbench({ initialDrafts: [draft], onAction(action, payload) {
+    if (action === 'preview') return { id: 'review-proof', nonce: 'one-use-fixture-nonce', draft, from: { address: 'sender@example.test' }, matching: { blocked: false, rows: [] }, attachments: [] }
+    if (action === 'send') return { draft: { ...draft, state: 'sent' } }
+  } })
+  await openDraft(ui, draft)
+  await reviewButton(ui).props.onClick()
+  await ui.flush()
+  const review = ui.findAll(n => typeof n.type === 'function' && n.type.name === 'DraftSendReview')[0]
+  review.props.onAcknowledge(true)
+  await ui.flush()
+  await ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Confirm send')[0].props.onClick()
+  await ui.flush()
+  assert.equal(ui.calls.find(c => c.action === 'send').payload.nonce, 'one-use-fixture-nonce')
+})
+
+test('the draft list shows the live capacity and prevents copying over the limit without blocking edits', async () => {
+  const first = makeDraft(1)
+  const ui = mountDraftWorkbench({
+    initialDrafts: [first, makeDraft(2)],
+    onList: drafts => ({ drafts: structuredClone(drafts), accounts: ['default'], maxDrafts: 1 }),
+  })
+  await ui.flush()
+  assert.equal(ui.findAll(n => n.type === 'h2' && ui.textOf(n) === 'Local drafts · 2 / 1').length, 1)
+  await openDraft(ui, first)
+  assert.equal(ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Copy to a new draft')[0].props.disabled, true)
+  assert.ok(!composerSubject(ui).props.disabled)
 })

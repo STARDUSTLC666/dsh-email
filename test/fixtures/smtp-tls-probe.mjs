@@ -2,6 +2,7 @@ import { createServer as createNetServer } from 'node:net'
 import { createServer as createTlsServer, TLSSocket, createSecureContext } from 'node:tls'
 import { readFileSync } from 'node:fs'
 import { EmailPool, resolveEmailSettings } from '../../lib/index.js'
+import { authenticatedClient } from '../authenticated-send-fixture.mjs'
 
 const certPath = process.argv[2]
 const keyPath = process.argv[3]
@@ -98,10 +99,10 @@ function fixture(mode, holdGreeting = false) {
 async function sendCase(mode, cancel) {
   const smtp = fixture(mode, cancel)
   await smtp.listen()
-  const pool = new EmailPool(resolveEmailSettings({
+  const pool = authenticatedClient(new EmailPool(resolveEmailSettings({
     provider: 'qq', user: 'fixture@example.com', password: 'fixture-only',
     smtp: { host: 'localhost', port: smtp.port, secure: mode === 'implicit' },
-  }))
+  })))
   const controller = new AbortController()
   const pending = pool.send(undefined, 'recipient@example.com', `${mode}-${cancel ? 'cancel' : 'success'}`, 'local tls fixture', undefined, [], controller.signal)
   try {

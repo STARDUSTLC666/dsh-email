@@ -5,9 +5,8 @@
  *   dsh-rss, dsh-ppt, dsh-remotion, dsh-hyperframes
  *
  * Design Principles:
- * 1. NEVER TOO DARK: Airy daylight defaults; when host `body[data-ds-dark-theme]`
- *    is active under `harness`, soften to breathable slate (#1f232b / #272c36),
- *    never pitch black (#000 / #090a0f / #151517).
+ * 1. The harness preset uses daylight defaults and inherits the host palette
+ *    when body[data-ds-dark-theme] is active.
  * 2. 13 SWITCHABLE PRESETS via `[data-dsh-style]` + 8 FONT PAIRINGS via `[data-dsh-font]`:
  *    - `harness`   (原生清透 / Native Airy)
  *    - `cream`     (米白纸感 / Warm Cream — stacked paper, dashed rows, bookmark tab)
@@ -115,50 +114,11 @@ body:not([data-ds-dark-theme]) [data-dsh-style="harness"] {
   --dsh-surface-spotlight: rgba(65, 118, 230, 0.06);
 }
 
-/* NEVER TOO DARK: Soft breathable slate when host dark mode is active in `harness` mode */
+/* Harness dark mode follows the host's dark theme variables (no hard-coded palette here). */
 body[data-ds-dark-theme] [data-dsh-style="harness"],
 body[data-ds-dark-theme] :where([role="dialog"], [role="alertdialog"], [role="menu"], dialog):where([data-dsh-style="harness"], :has([data-dsh-style="harness"])) {
   color-scheme: dark;
-  accent-color: #7aaaff;
-  --dsw-alias-bg-base: #1f232b;
-  --dsw-alias-bg-layer-1: #272c36;
-  --dsw-alias-bg-layer-2: #2f3542;
-  --dsw-alias-bg-layer-3: #373e4d;
-  --dsw-alias-bg-overlay: #2a303c;
-  --dsw-alias-bg-module-platform: #2c323e;
-  --dsw-alias-settings-card-fill: #262b35;
-  --dsw-alias-settings-card-stroke: rgba(226, 232, 240, 0.12);
-  --dsw-specific-menu: rgba(39, 44, 54, 0.96);
-  --dsw-alias-border-l1: rgba(226, 232, 240, 0.09);
-  --dsw-alias-border-l2: rgba(226, 232, 240, 0.15);
-  --dsw-alias-border-l3: rgba(226, 232, 240, 0.22);
-  --dsw-alias-border-l4: rgba(226, 232, 240, 0.28);
-  --dsw-alias-label-primary: #eef2f7;
-  --dsw-alias-label-secondary: #b6c0cf;
-  --dsw-alias-label-tertiary: #8d98ab;
-  --dsw-alias-label-dimmed: #737e91;
-  --dsw-alias-brand-primary: #7aaaff;
-  --dsw-alias-brand-text: #eef2f7;
-  --dsw-alias-state-business-primary: #7aaaff;
-  --dsw-alias-state-business-tertiary: rgba(122, 170, 255, 0.16);
-  --dsw-alias-link: #8bb6ff;
-  --dsw-alias-button-primary-fill: #5b8def;
-  --dsw-alias-button-primary-hover: #6f9cf4;
-  --dsw-alias-button-primary-ink: #ffffff;
-  --dsw-alias-interactive-bg-hover: rgba(226, 232, 240, 0.07);
-  --dsw-alias-interactive-bg-active: rgba(226, 232, 240, 0.13);
-  --dsw-alias-interactive-bg-hover-accent: rgba(122, 170, 255, 0.15);
-  --dsw-alias-interactive-bg-hover-danger: rgba(248, 113, 113, 0.16);
-  --dsw-alias-state-error-primary: #f87171;
-  --dsw-alias-state-warn-primary: #fbbf24;
-  --dsw-alias-state-warn-label: #fcd34d;
-  --dsw-alias-state-warn-tertiary: rgba(251, 191, 36, 0.15);
-  --dsw-alias-state-success-primary: #4ade80;
-  --dsw-elevation-panel: 0 4px 16px rgba(10, 14, 22, 0.28), 0 0 0 1px rgba(226, 232, 240, 0.12);
-  --dsw-elevation-prominent: 0 14px 38px rgba(10, 14, 22, 0.42), 0 0 0 1px rgba(226, 232, 240, 0.16);
-  --dsh-button-hover-shadow: 0 2px 8px rgba(10, 14, 22, 0.25);
-  --dsh-card-hover-shadow: 0 8px 22px rgba(10, 14, 22, 0.32);
-  --dsh-surface-spotlight: rgba(122, 170, 255, 0.10);
+  accent-color: var(--dsw-alias-state-business-primary, #4176e6);
 }
 
 /* --------------------------------------------------------------------------

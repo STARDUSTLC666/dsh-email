@@ -10,6 +10,9 @@ import { EmailSettingsSchema, validateSettingsValue } from '../lib/settings.js'
 import { openSettingsText } from '../lib/settings-secrets.js'
 import { EmailSettingsBackend, SETTINGS_API_ROUTE } from '../lib/web.js'
 import { renderSearch } from '../lib/tool-contract.js'
+import { createEmailRuntime } from '../lib/runtime.js'
+import { DraftStore } from '../lib/draft-store.js'
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import { FIXTURE_CERT, mime, startEwsPeer } from './helpers/ews-peer.mjs'
 
 // Exchange (EWS) accounts against test/helpers/ews-peer.mjs, a local EWS server
@@ -22,7 +25,7 @@ async function fixture(t, peerOptions = {}, account = {}, settings = {}) {
   const resolved = resolveEmailSettings({ accounts: { corp: { ...ACCOUNT, ewsUrl: peer.url, ...account } }, ...settings })
   const service = new EmailService(resolved, { ews: { tls: { ca: FIXTURE_CERT } } })
   t.after(() => service.dispose())
-  return { peer, service, settings: resolved }
+  return { peer, service: authenticatedClient(service), rawService: service, settings: resolved }
 }
 const subjects = page => page.messages.map(message => message.subject)
 const operations = peer => peer.state.requests.map(request => request.operation)
@@ -433,4 +436,81 @@ test('a message over the organization size limit is refused before it is uploade
   await service.send('corp', 'li@corp.example', 'Small', 'fits', undefined, undefined)
   assert.equal(peer.state.sent.length, 1)
   assert.equal(operations(peer).filter(operation => operation === 'GetServiceConfiguration').length, 1, 'the limit is asked once')
+})
+
+test('legacy entry points cannot submit EWS mail without a current invocation', async t => {
+  const { peer, rawService } = await fixture(t)
+  await assert.rejects(rawService.send('corp', 'li@corp.example', 'x', 'body'), { code: 'AUTHORIZATION_REQUIRED' })
+  await assert.rejects(rawService.reply('corp', 'INBOX', 'item', 'reply', 'body', ''), { code: 'AUTHORIZATION_REQUIRED' })
+  await assert.rejects(rawService.sendPrepared('corp', 'li@corp.example', 'x', 'body', '', []), { code: 'AUTHORIZATION_REQUIRED' })
+  assert.deepEqual(operations(peer), [])
+})
+
+async function runtimeFixture(t, options = {}) {
+  const peer = await startEwsPeer(options)
+  const home = await mkdtemp(join(tmpdir(), 'ews-entry-'))
+  const account = { ...ACCOUNT, ewsUrl: peer.url, network: { mode: 'direct' } }
+  const ctx = { settings: {}, effect() {}, get: () => ({ request: async () => 'allowed-once' }) }
+  const runtime = createEmailRuntime(ctx, { accounts: { corp: account } }, undefined, { store: new DraftStore(home) })
+  t.after(async () => { runtime.dispose(); await peer.close(); await rm(home, { recursive: true, force: true }) })
+  const args = Object.freeze({ account: 'corp', to: 'li@corp.example', subject: 'Approved EWS test', text: 'Reviewed text', requestId: '10000000-0000-4000-8000-000000000074' })
+  async function gate(input = args) {
+    return runtime.broker.run({ name: input.uid ? 'email_reply' : 'email_send', arguments: input, agent: { session: { header: { cwd: home } } } }, async () => ({ kind: 'allow' }))
+  }
+  async function submit() {
+    assert.deepEqual(await gate(), { kind: 'allow' })
+    return runtime.getPool().sendIntent(args, runtime.broker.take(args))
+  }
+  return { peer, account, runtime, args, gate, submit }
+}
+
+test('EWS rejects hidden recipients and receive-only accounts, then submits an approved intent just once', async t => {
+  const f = await runtimeFixture(t)
+  assert.equal(f.runtime.capability('corp').bcc, 'unsupported')
+  await assert.rejects(f.gate(Object.freeze({ ...f.args, bcc: 'hidden@corp.example' })), { code: 'BCC_UNSUPPORTED' })
+  f.account.mailMode = 'receive-only'
+  await assert.rejects(f.gate(), { code: 'ACCOUNT_CANNOT_SEND' })
+  assert.deepEqual(operations(f.peer), [])
+  f.account.mailMode = 'send-receive'
+  const sent = await f.submit()
+  assert.equal(sent.state, 'submitted')
+  assert.deepEqual(sent.accepted, ['li@corp.example'])
+  const duplicate = await f.submit()
+  assert.equal(duplicate.receipt.messageId, sent.receipt.messageId)
+  assert.equal(f.peer.state.sent.length, 1)
+})
+
+test('changing the EWS endpoint during size discovery invalidates the approval before CreateItem', async t => {
+  const options = {}
+  const f = await runtimeFixture(t, options)
+  const before = f.runtime.identity('corp')
+  Object.defineProperty(options, 'maxMessageSize', { get() {
+    f.account.ewsUrl = f.peer.url.replace('Exchange.asmx', 'Other.asmx')
+    return 10485760
+  } })
+  const result = await f.submit()
+  const after = f.runtime.identity('corp')
+  assert.notEqual(after.accountIdentity, before.accountIdentity)
+  assert.notEqual(after.identityRevision, before.identityRevision)
+  assert.equal(result.state, 'blocked')
+  assert.deepEqual(operations(f.peer), ['GetServiceConfiguration'])
+  assert.equal(f.peer.state.sent.length, 0)
+})
+
+test('EWS uses the account network mode ahead of a legacy proxy and global settings', async t => {
+  const { service, peer } = await fixture(t, {}, { network: { mode: 'direct' }, proxy: 'http://127.0.0.1:1' }, { network: { mode: 'proxy' } })
+  peer.addItem({ subject: 'Direct connection' })
+  assert.deepEqual(subjects(await service.list('corp', 'INBOX', 10, 0, false)), ['Direct connection'])
+})
+
+test('the runtime can recheck EWS reply content on the same connection before submission', { timeout: 10000 }, async t => {
+  const f = await runtimeFixture(t)
+  const uid = f.peer.addItem({ subject: 'Budget', raw: mime({ subject: 'Budget', messageId: 'budget-2@corp.example', text: 'Please review' }) })
+  const args = Object.freeze({ account: 'corp', folder: 'INBOX', uid, mode: 'reply', text: 'Approved reply' })
+  assert.deepEqual(await f.gate(args), { kind: 'allow' })
+  const sent = await f.runtime.getPool().sendIntent(args, f.runtime.broker.take(args))
+  assert.equal(sent.state, 'submitted')
+  assert.equal(f.peer.state.sent.length, 1)
+  assert.match(f.peer.state.sent[0].raw, /^In-Reply-To: <budget-2@corp\.example>\r?$/mi)
+  assert.equal(f.peer.items.find(row => row.id === uid).read, false)
 })

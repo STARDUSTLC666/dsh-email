@@ -1,3 +1,7 @@
+import fs from 'node:fs/promises'
+import { dirname } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
 import { registerUpdates } from '@stardustlc/dsh-updates'
 import { installSendApproval } from './approval.js'
 import type { EmailConfig } from './config.js'
@@ -32,6 +36,7 @@ export function apply(ctx: any, config: Config = {}): void {
 export function installEmailApplication(ctx:any,config:Config={},dependencies:MailDependencies={}):void {
   config = liveConfig(config)
   normalizeMailConsumers(config.consumers)
+  installEmailSkills(ctx)
   installLegacySettingsImport(ctx, config, SETTINGS_NAMESPACE, 'tool-email', Object.keys(EmailSettingsSchema.dict!))
   if (typeof ctx.settings.configure === 'function' && typeof ctx.inject === 'function') {
     ctx.inject(['settings'], (settingsCtx: any) => {
@@ -42,9 +47,10 @@ export function installEmailApplication(ctx:any,config:Config={},dependencies:Ma
     try { const locale=ctx.settings.describe?.().find((row:any)=>row.ns==='locale');return locale?.user?.preference||locale?.base?.preference } catch { return undefined }
   })}))
   const backend = new EmailSettingsBackend(ctx, runtime.settingsScope, config,dependencies.fetch)
+  backend.runtime = runtime
   backend.watchImpl = runtime.watch
   installEmailSettingsWeb(ctx, backend)
-  const drafts = new EmailDraftBackend(runtime, backend)
+  const drafts = new EmailDraftBackend(runtime, backend, {store:runtime.store})
   ctx.inject?.(['appReady'],(host:any)=>{
     if(typeof host.appReady?.onReady!=='function')return
     if(typeof host.effect==='function')host.effect(()=>{
@@ -75,8 +81,153 @@ export function installEmailApplication(ctx:any,config:Config={},dependencies:Ma
     const off = ctx.tools.register(definition)
     if (typeof off === 'function') toolDisposers.push(off)
   }
-  installSendApproval(ctx, runtime)
+  // Keep accepted folder approvals; outgoing tools use the authenticated broker.
+  installSendApproval({ ...ctx, get:ctx.get?.bind(ctx), on:(event,listener,options)=>ctx.on(event,(exec:any,next:any)=>
+    exec?.name==='email_send'||exec?.name==='email_reply' ? next() : listener(exec,next),options) }, runtime)
+  ctx.on?.('tools/pre-execute',(exec:any,next:any)=>exec?.name==='email_send'||exec?.name==='email_reply'
+    ? runtime.broker.run(exec,next) : next(),{prepend:true})
   installScheduleApproval(ctx,drafts)
+}
+
+
+type EmailSkillDefinition = {
+  name: string
+  description: string
+  whenToUse?: string
+  invocation: { modelInvocable: true; userInvocable: true }
+  source: 'custom'
+  provider: string
+  rank: number
+  locator: string
+  path: string
+  metadata: Record<string, unknown>
+  content: string
+  resourceBase: { kind: 'directory'; path: string }
+}
+
+const emailSkillFiles = ['send-email', 'check-email'].map(name => {
+  const path = fileURLToPath(new URL('../skills/' + name + '/SKILL.md', import.meta.url))
+  return { name, path, locator: dirname(path) }
+})
+
+/** Optional skill scopes own their cache and registration, independently of email tools. */
+function installEmailSkills(ctx: any): void {
+  let disposed = false
+  let available = false
+  let warned = false
+  let currentScope: any
+  let currentCleanup: (() => void) | undefined
+  const unavailable = () => {
+    if (warned || disposed) return
+    warned = true
+    ctx.logger?.warn?.('[dsh-email] skills unavailable; email tools remain available.')
+  }
+  const dispose = () => {
+    if (disposed) return
+    disposed = true
+    currentCleanup?.()
+    currentCleanup = undefined
+    currentScope = undefined
+    available = false
+  }
+  ctx.effect?.(() => dispose)
+  ctx.on?.('dispose', dispose)
+  try {
+    ctx.inject?.(['skills'], (scope: any) => {
+      if (disposed) return
+      if (currentScope === scope && currentCleanup) return currentCleanup
+      currentCleanup?.()
+      if (typeof scope?.skills?.registerProvider !== 'function') {
+        unavailable()
+        return
+      }
+      let active = true
+      let unregister: (() => void) | undefined
+      const cache = new Map<string, EmailSkillDefinition>()
+      const stopped = (options?: { signal?: AbortSignal }) => !active || options?.signal?.aborted === true
+      const cleanup = () => {
+        if (!active) return
+        active = false
+        cache.clear()
+        const off = unregister
+        unregister = undefined
+        if (currentCleanup === cleanup) {
+          currentCleanup = undefined
+          currentScope = undefined
+          available = false
+          unavailable()
+        }
+        try { off?.() } catch { unavailable() }
+      }
+      currentScope = scope
+      currentCleanup = cleanup
+      available = true
+      scope.effect?.(() => cleanup)
+      scope.on?.('dispose', cleanup)
+      const load = async (file: typeof emailSkillFiles[number], options?: { signal?: AbortSignal }): Promise<EmailSkillDefinition | undefined> => {
+        if (stopped(options)) return
+        const retained = cache.get(file.name)
+        if (retained) return retained
+        try {
+          const content = await fs.readFile(file.path, { encoding: 'utf8', signal: options?.signal })
+          if (stopped(options)) return
+          const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)
+          if (!frontmatter) return
+          const metadata: unknown = parseYaml(frontmatter[1])
+          if (!metadata || typeof metadata !== 'object' || Array.isArray(metadata)) return
+          const fields = metadata as Record<string, unknown>
+          if (fields.name !== file.name || typeof fields.description !== 'string' || !fields.description.trim()) return
+          const definition: EmailSkillDefinition = {
+            ...file, description: fields.description.trim(),
+            ...(typeof fields.whenToUse === 'string' && fields.whenToUse.trim() ? { whenToUse: fields.whenToUse.trim() } : {}),
+            invocation: { modelInvocable: true, userInvocable: true },
+            source: 'custom', provider: 'dsh-email', rank: 550, metadata: fields, content,
+            resourceBase: { kind: 'directory', path: file.locator },
+          }
+          cache.set(file.name, definition)
+          return definition
+        } catch { return }
+      }
+      const copy = (definition: EmailSkillDefinition) => ({
+        ...definition, invocation: { ...definition.invocation }, metadata: { ...definition.metadata },
+        resourceBase: { ...definition.resourceBase },
+      })
+      try {
+        const registration = scope.skills.registerProvider(() => ({
+          name: 'dsh-email',
+          async list(options?: { signal?: AbortSignal }) {
+            const candidates = []
+            for (const file of emailSkillFiles) {
+              const definition = await load(file, options)
+              if (stopped(options)) return []
+              if (definition) {
+                const { content, resourceBase, ...candidate } = copy(definition)
+                candidates.push(candidate)
+              }
+            }
+            return candidates
+          },
+          async get(candidate: any, options?: { signal?: AbortSignal }) {
+            if (stopped(options) || !candidate || candidate.provider !== 'dsh-email' || candidate.source !== 'custom') return
+            const file = emailSkillFiles.find(file => file.name === candidate.name && file.path === candidate.path && file.locator === candidate.locator)
+            if (!file) return
+            const definition = await load(file, options)
+            if (definition && !stopped(options)) return copy(definition)
+          },
+        }))
+        const retain = (off: unknown) => {
+          if (typeof off !== 'function') return
+          if (active) unregister = off as () => void
+          else { try { off() } catch { unavailable() } }
+        }
+        if (registration && typeof registration.then === 'function') {
+          Promise.resolve(registration).then(retain, () => { cleanup(); unavailable() })
+        } else retain(registration)
+      } catch { cleanup(); unavailable() }
+      return cleanup
+    })
+  } catch { currentCleanup?.(); unavailable() }
+  if (!available) unavailable()
 }
 
 export { clampInt, defaultDownloadDir, EMAIL_PASSWORD_ENV, isOAuth2Account, OUTLOOK_OAUTH2_CLIENT_ID, OUTLOOK_PROVIDER, parseAccountsYaml, parseServerPresets, presetNamesIn, providerNames, PROVIDER_NAMES, resolveEmailConfig, resolveEmailSettings, serializeAccountsYaml } from './config.js'

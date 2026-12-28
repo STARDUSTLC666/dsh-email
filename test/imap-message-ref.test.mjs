@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, readFile, rm } from 'node:fs/promises'
@@ -6,13 +7,14 @@ import { Readable } from 'node:stream'
 import { EmailPool, EmailService, resolveEmailSettings } from '../lib/index.js'
 import { buildEmailTools } from '../lib/tools.js'
 import { createAgentMailPeer } from './helpers/agentmail-peer.mjs'
+import { takeOutgoingSendPermit } from '../lib/approval.js'
 
 const settings = () => resolveEmailSettings({ provider: 'qq', user: 'fixture@qq.com', password: 'synthetic-password' })
 
 test('tool read, mark and attachment accept the same decimal-string IMAP UID as list returns', async t => {
   const root = await mkdtemp(join(import.meta.dirname, '.uid-fixture-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const config = settings(), service = new EmailService(config), calls = [], flags = new Set()
+  const config = settings(), service = authenticatedClient(new EmailService(config)), calls = [], flags = new Set()
   service.withImap = async (_account, _folder, run) => run({
     mailbox: { exists: 1, uidValidity: 1 },
     async fetchOne(uid) {
@@ -44,16 +46,21 @@ test('tool read, mark and attachment accept the same decimal-string IMAP UID as 
 
 test('IMAP replies and prepared draft replies normalize decimal-string UIDs at the transport boundary', async t => {
   const calls = []
-  t.mock.method(EmailPool.prototype, 'reply', async (...args) => { calls.push(args[2]); return { originalUid: args[2] } })
-  t.mock.method(EmailPool.prototype, 'sendPrepared', async (...args) => { calls.push(args[7].uid); return { messageId: 'synthetic' } })
-  const service = new EmailService(settings())
-  assert.equal((await service.reply(undefined, 'INBOX', '2302', 'reply', 'Body', '', '')).originalUid, 2302)
+  // Only the final SMTP sink normalizes the reviewed reply reference now; the
+  // old pool.reply/sendPrepared entry points fail closed behind the permit.
+  t.mock.method(EmailPool.prototype, 'dispatchOutgoing', async (_account, dispatch, permit, signal) => {
+    calls.push(Number((await takeOutgoingSendPermit(permit, dispatch, signal)).reply?.uid))
+    return { state: 'submitted', accepted: [], rejected: [], receipt: { messageId: 'synthetic' } }
+  })
+  const service = authenticatedClient(new EmailService(settings()))
+  service.imap.read = async (_account, uid) => ({ uid, folder: 'INBOX', uidValidity: 1, from: [{ address: 'other@example.invalid' }], to: [], cc: [], subject: 'S', date: '2026-01-01T00:00:00Z', text: 't' })
+  await service.reply(undefined, 'INBOX', '2302', 'reply', 'Body', '', '')
   await service.sendPrepared('default', 'human@example.invalid', 'Reply', 'Body', '', [], undefined, { uid: '2302', folder: 'INBOX', uidValidity: 1 })
   assert.deepEqual(calls, [2302, 2302])
 })
 
 test('invalid and unsafe IMAP identifiers fail before opening any connection', async () => {
-  const service = new EmailService(settings())
+  const service = authenticatedClient(new EmailService(settings()))
   let calls = 0
   service.withImap = async () => { calls++; throw new Error('unexpected connection') }
   for (const uid of ['0', '-1', '+1', '1.5', '1e3', ' 2302', '2302 ', '2302\n', '<api-message>', '9007199254740993', '', 0, -1, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
@@ -71,7 +78,7 @@ test('AgentMail numeric-looking message IDs remain opaque and retain leading zer
   const peer = await createAgentMailPeer()
   t.after(() => peer.close())
   peer.messages[0].message_id = '002302'
-  const service = new EmailService(resolveEmailSettings({ provider: 'agentmail', user: 'assistant@agentmail.to', apiKey: 'synthetic-agentmail-key' }), { fetch: peer.fetcher })
+  const service = authenticatedClient(new EmailService(resolveEmailSettings({ provider: 'agentmail', user: 'assistant@agentmail.to', apiKey: 'synthetic-agentmail-key' }), { fetch: peer.fetcher }))
   const message = await service.read('default', '002302', 'INBOX')
   assert.equal(message.uid, '002302')
 })

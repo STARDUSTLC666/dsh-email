@@ -11,13 +11,27 @@ function fakeCtx(scopeValue = {}) {
     get(name) { if (name === 'approval') return this.approval; return undefined },
     tools: { register(def) { this.defs.push(def) }, defs: [] },
     listeners: [],
-    on(event, fn, opts) { this.listeners.push({ event, fn, opts }) },
+    on(event, fn, opts) {
+      if (event !== 'tools/pre-execute') { this.listeners.push({ event, fn, opts }); return }
+      let chain = this.listeners.find(row => row.event === event)
+      if (!chain) {
+        const handlers = []
+        chain = { event, opts, handlers, fn: async (exec, next) => {
+          if (exec.arguments && typeof exec.arguments === 'object') Object.freeze(exec.arguments)
+          const dispatch = index => index < handlers.length ? handlers[index](exec, () => dispatch(index + 1)) : next()
+          return dispatch(0)
+        } }
+        this.listeners.push(chain)
+      }
+      if (opts?.prepend) chain.handlers.unshift(fn); else chain.handlers.push(fn)
+    },
     effect(fn) { this.effects.push(fn()) },
     effects: [],
     inject() {},
     logger: { warn() {} },
     settings: {
       registered: [],
+      describe: () => [{ ns: 'dsh-email', user: scopeValue }],
       register(ns, schema, opts) {
         this.registered.push({ ns, opts })
         const defaults = {
@@ -128,7 +142,7 @@ test('email_send runs the approval round-trip with recipient, subject and attach
   assert.equal(out, 'PASSED-THROUGH')
   assert.equal(seen.length, 1)
   assert.equal(seen[0].toolName, 'email_send')
-  assert.equal(seen[0].reason, '发送邮件给 boss@corp.com，主题「周报」，附件 2 个')
+  for (const part of ['boss@corp.com', '周报', '附件 2 个', 'a.txt', 'b.txt']) assert.ok(seen[0].reason.includes(part))
 })
 
 test('other tools pass through the gate untouched', async () => {
@@ -142,7 +156,7 @@ test('other tools pass through the gate untouched', async () => {
 })
 
 test('email_reply goes through the same approval gate with actual recipients and a mode-aware reason', async t => {
-  t.mock.method(EmailService.prototype,'prepareReply',async(_a,_f,_uid,mode,_text,to)=>({account:'default',to:mode==='forward'?to:'sender@example.test',cc:'',subject:'fixture',text:'body'}))
+  t.mock.method(EmailService.prototype,'prepareReply',async(_a,_f,_uid,mode,_text,to)=>({account:'default',to:mode==='forward'?to:'sender@example.test',cc:'',subject:'fixture',text:'body',reply:{mode,uid:_uid,folder:'INBOX'}}))
   const ctx = fakeCtx()
   const seen = []
   ctx.approval.request = async (req) => { seen.push(req); return 'allowed-once' }
@@ -154,7 +168,7 @@ test('email_reply goes through the same approval gate with actual recipients and
   )
   assert.equal(out, 'PASSED-THROUGH')
   assert.equal(seen.length, 1)
-  assert.match(seen[0].reason, /转发邮件.*账号 default.*收件人 boss@corp.com.*fixture/)
+  assert.match(seen[0].reason, /转发邮件.*账号 default.*boss@corp.com.*fixture/)
   const denied = await gate.fn(
     { name: 'email_reply', arguments: { uid: 7, text: 'x' } },
     async () => 'PASSED-THROUGH',
@@ -170,12 +184,11 @@ test('sendApproval: false in the live settings skips the ask', async () => {
   assert.equal(out, 'PASSED-THROUGH')
 })
 
-test('gate passes through when the account is not configured', async () => {
+test('an unconfigured account reports a setup hint before requesting confirmation', async () => {
   const ctx = fakeCtx()
   apply(ctx, {})
   const gate = ctx.listeners.find(l => l.event === 'tools/pre-execute')
-  const out = await gate.fn({ name: 'email_send', arguments: { to: 'x@y.z', subject: 's', text: '正文' } }, async () => 'PASSED-THROUGH')
-  assert.equal(out, 'PASSED-THROUGH')
+  await assert.rejects(gate.fn({ name: 'email_send', arguments: { to: 'x@y.z', subject: 's', text: '正文' } }, async () => assert.fail('unconfigured send')), /邮件账号配置不完整/)
 })
 
 test('settings namespace is registered with the row config as base', () => {

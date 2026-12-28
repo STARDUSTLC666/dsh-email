@@ -12,6 +12,17 @@ export declare const PROXY_SCHEMES: readonly ["http", "https", "socks", "socks4"
  */
 export declare function parseProxyUrl(value: string | null | undefined): URL | undefined;
 /**
+ * A target that only exists on this machine. An env-configured proxy cannot
+ * reach it: a CONNECT to 127.0.0.1 or ::1 would ask the *proxy host* for its own
+ * loopback, which is wrong at best and blocked at worst. A local SMTP relay or
+ * test fixture must therefore stay direct even when HTTPS_PROXY is set.
+ *
+ * An explicit per-account `proxy` still wins — resolveProxyUrl returns before
+ * consulting this, so a user who really means to tunnel keeps that choice.
+ */
+export declare function isLoopbackTarget(host: string): boolean;
+export declare function noProxyBypassed(host: string, env: NodeJS.ProcessEnv): boolean;
+/**
  * The proxy this account should use, or undefined for a direct connection.
  *
  * An explicit `proxy` wins even when `NO_PROXY` matches: the user typed it for
@@ -35,6 +46,8 @@ export interface FetchWithProxyOptions {
     tls?: Pick<ConnectionOptions, 'ca' | 'rejectUnauthorized'>;
     timeoutMs?: number;
 }
+/** One request on an already-connected plain/TLS socket; never dials or selects a route. */
+export declare function requestWithSocket(url: URL, init: RequestInit | undefined, socket: Socket, options?: FetchWithProxyOptions): Promise<Response>;
 /**
  * Fetch an HTTP(S) URL while honouring the same proxy rules as IMAP/SMTP:
  * account/global `proxy` first, `'direct'` to bypass, then `HTTPS_PROXY` /
