@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { Readable } from 'node:stream'
 import { EmailSettingsBackend, installEmailSettingsWeb, SETTINGS_API_ROUTE, WHALE_API_ROUTE } from '../lib/web.js'
 import { EmailSettingsSchema } from '../lib/settings.js'
+import { createEmailRuntime } from '../lib/runtime.js'
 import { openSettingsText } from '../lib/settings-secrets.js'
 
 const host = '10.0.0.10:3080'
@@ -19,6 +20,84 @@ function request(method = 'GET', extra = {}, body) {
     headers: { host, origin: 'http://' + host, 'x-dsh-email-settings': '1', ...(method === 'POST' ? { 'content-type': 'application/json' } : {}), ...extra },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
 }
+
+test('notification state sees live changes without describing the host or exposing the editor (#81)', async () => {
+  let descriptions = 0
+  const ctx = { settings: { describe() { descriptions++; return [{ ns: 'dsh-email', revision: 17 }] } } }
+  const config = { newMailPopup: false, accounts: {} }
+  const scope = { config, get() { throw new Error('notification polling must skip the editor') } }
+  const backend = new EmailSettingsBackend(ctx, scope, {}, undefined, async () => {})
+  const state = async () => {
+    const res = await backend.fetch(request('POST', {}, { action: 'notificationState' }))
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('cache-control'), 'no-store')
+    const { value } = await res.json()
+    assert.deepEqual(Object.keys(value).sort(), ['hasAccounts', 'newMailPopup', 'whale'])
+    assert.deepEqual(Object.keys(value.whale).sort(), ['credit', 'skin', 'url'])
+    assert.doesNotMatch(JSON.stringify(value), /private-account|secret-password|example\.test/)
+    return [value.newMailPopup, value.hasAccounts]
+  }
+  assert.deepEqual(await state(), [false, false])
+  config.accounts['private-account'] = { provider: 'qq', user: 'me@example.test', password: 'secret-password' }
+  delete config.newMailPopup
+  assert.deepEqual(await state(), [true, true])
+  config.accountsYaml = 'bad: ['
+  assert.deepEqual(await state(), [true, false])
+  config.accountsYaml = 'private-account: {provider: qq, user: me@example.test, password: secret-password}'
+  config.newMailPopup = false
+  assert.deepEqual(await state(), [false, true])
+  assert.equal(descriptions, 0)
+  assert.equal((await backend.fetch(request('POST', { origin: 'https://other.test' }, { action: 'notificationState' }))).status, 403)
+  scope.get = () => EmailSettingsSchema({ newMailPopup: false, accountsYaml: config.accountsYaml })
+  const editor = await (await backend.fetch(request())).json()
+  assert.equal(editor.value.settings.revision, 17)
+  assert.equal(descriptions, 1)
+})
+
+test('native polling with watch uses live references and never describes the host (#81)', async t => {
+  let describes = 0, watches = 0
+  const value = { provider: 'qq', user: 'me@example.test', password: 'pw', newMailPopup: true }
+  const refs = Object.fromEntries(Object.keys(value).map(key => [key, { get: () => value[key] }]))
+  const ctx = { settings: { describe() { describes++; return [] } }, effect: fn => fn() }
+  const runtime = createEmailRuntime(ctx, refs, () => ({
+    startIdleSweep() {}, dispose() {},
+    watchApi() { watches++; return { newCount: 0, messages: [] } },
+  }))
+  t.after(() => runtime.dispose())
+  const backend = new EmailSettingsBackend(ctx, runtime.settingsScope, refs)
+  backend.watchImpl = runtime.watch
+  const post = async action => {
+    const response = await backend.fetch(request('POST', {}, { action }))
+    assert.equal(response.status, 200)
+    return (await response.json()).value
+  }
+  for (const enabled of [true, true, false, true]) {
+    value.newMailPopup = enabled
+    const state = await post('notificationState')
+    assert.equal(state.newMailPopup, enabled)
+    assert.equal(state.hasAccounts, true)
+    if (state.newMailPopup) await post('watch')
+  }
+  assert.equal(watches, 3)
+  assert.equal(describes, 0)
+})
+
+test('legacy notification state checks scoped accounts and row defaults without a global description', async () => {
+  const ctx = { settings: { describe: () => assert.fail('unexpected global settings read') } }
+  const saved = { newMailPopup: false }
+  const row = { accounts: { default: { provider: 'qq', user: 'me@example.test', password: 'pw' } } }
+  const backend = new EmailSettingsBackend(ctx, { get: () => saved }, row)
+  const state = async () => (await (await backend.fetch(request('POST', {}, { action: 'notificationState' }))).json()).value
+  assert.equal((await state()).newMailPopup, false)
+  assert.equal((await state()).hasAccounts, true)
+  saved.accountsYaml = 'bad: ['
+  assert.equal((await state()).hasAccounts, false)
+  saved.accountsYaml = ''
+  row.accounts = {}
+  assert.equal((await state()).hasAccounts, false)
+  saved.user = 'me@example.test'
+  assert.equal((await state()).hasAccounts, true)
+})
 
 test('authenticated carrier accepts LAN hosts despite internal URL reconstruction and persists a full form', async () => {
   const f = fixture(), value = { ...f.value(), newMailPopup: false, accountsYaml: 'work: {provider: qq, user: ui@example.test, password: fixture-only}\n' }

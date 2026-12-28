@@ -1,5 +1,6 @@
 import { type OAuthFlow, type ResolvedEmailConfig } from './config.js';
 export { OAUTH2_SCOPES, OAUTH2_SCOPE_TEXT } from './microsoft-mailbox.js';
+import { type NetworkInput, type OAuthHttpDependencies } from './network.js';
 /** The authority that serves both endpoints. `common` accepts any work/school/personal tenant. */
 export declare const OAUTH2_TENANT = "common";
 export declare const DEVICE_CODE_URL: string;
@@ -36,7 +37,11 @@ export interface OAuth2TokenStore {
     accounts: Record<string, OAuth2TokenEntry>;
 }
 /** The part of a resolved account this module needs. */
-export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'>;
+export type OAuth2AccountConfig = Pick<ResolvedEmailConfig, 'user' | 'clientId' | 'clientSecret' | 'oauthProvider' | 'oauthFlow' | 'proxy'> & {
+    network?: NetworkInput;
+};
+/** Explicit backend HTTP injection; an omitted fetch always uses account-owned sockets. */
+export declare const oauth2Http: OAuthHttpDependencies;
 export declare function disposeOAuthFlows(): void;
 export declare function cancelOAuthFlow(name: string): void;
 /** Raised for every expected OAuth2 failure; the message is already user-facing Chinese. */
@@ -97,7 +102,7 @@ export declare function clientIdOf(cfg: OAuth2AccountConfig): string;
  * Step 1: ask for a device code. One flow per account is kept in memory; two
  * concurrent calls share the same request instead of creating two codes.
  */
-export declare function startDeviceFlow(name: string, cfg: OAuth2AccountConfig): Promise<DeviceFlowStart>;
+export declare function startDeviceFlow(name: string, cfg: OAuth2AccountConfig, dependencies?: OAuthHttpDependencies): Promise<DeviceFlowStart>;
 export type OAuth2PollResult = {
     status: 'ok';
     user: string;
@@ -108,7 +113,7 @@ export type OAuth2PollResult = {
  * Step 2: one poll. `pending` is the ordinary answer until the user finishes in
  * the browser; on success the token is persisted before this returns.
  */
-export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy'>): Promise<OAuth2PollResult>;
+export declare function pollDeviceFlow(name: string, cfg?: Pick<OAuth2AccountConfig, 'proxy' | 'network'>, dependencies?: OAuthHttpDependencies): Promise<OAuth2PollResult>;
 /** Choose the provider and authorization method from the effective account settings. */
 export type OAuthLoginFlow = 'device' | 'browser' | 'google';
 export declare function oauthLoginFlowOf(cfg: Pick<OAuth2AccountConfig, 'oauthProvider' | 'oauthFlow'>): OAuthLoginFlow;
@@ -155,4 +160,5 @@ export declare function submitOAuthCallback(name: string, cfg: OAuth2AccountConf
  */
 export declare function getFreshAccessToken(name: string, cfg: OAuth2AccountConfig, options?: {
     force?: boolean;
+    transport?: OAuthHttpDependencies;
 }): Promise<string>;

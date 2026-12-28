@@ -7,7 +7,7 @@
  * warns that `localhost` "may cause issues with client firewalls".
  */
 import type { OAuth2TokenEntry, OAuth2TokenStore } from './oauth2.js';
-import { fetchWithProxy } from './proxy.js';
+import { createOAuthFetcher, oauthNetworkContext, type NetworkInput, type NetworkContext } from './network.js';
 import { BoundedReadError, LoopbackOAuth, readBoundedText, type PastedCallbackResult } from './loopback-oauth.js';
 export const GOOGLE_AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth';
 export const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token';
@@ -20,6 +20,7 @@ export interface GoogleAccount {
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
     proxy?: string;
+    network?: NetworkInput;
 }
 interface Repository {
     read(): OAuth2TokenStore;
@@ -44,11 +45,10 @@ const UNREACHABLE = '无法连接 Google 登录服务，请检查网络后重试
 export class GoogleOAuth {
     private readonly loop: LoopbackOAuth<GoogleAccount>;
     private readonly refreshing = new Map<string, Promise<string>>();
-    private readonly fetcher: (input: string | URL, init?: RequestInit, proxy?: string) => Promise<Response>;
+    private readonly fetcher: ReturnType<typeof createOAuthFetcher>;
     private now: () => number;
     constructor(private readonly repo: Repository, dependencies: Dependencies = {}) {
-        this.fetcher = dependencies.proxyFetch
-            ?? (dependencies.fetch ? ((input, init) => dependencies.fetch!(input, init)) : ((input, init, proxy) => fetchWithProxy(input, init, proxy)));
+        this.fetcher = createOAuthFetcher(dependencies);
         this.now = dependencies.now ?? Date.now;
         this.loop = new LoopbackOAuth<GoogleAccount>({
             callbackPath: GOOGLE_CALLBACK_PATH,
@@ -87,18 +87,18 @@ export class GoogleOAuth {
         expiresIn: number;
     }> {
         client(cfg);
-        return this.loop.start(name, cfg, current);
+        return this.loop.start(name, { ...cfg, network: oauthNetworkContext(name, cfg).input }, current);
     }
     submitCallback(name: string, cfg: GoogleAccount, text: unknown): Promise<PastedCallbackResult> {
         return this.loop.submitCallback(name, cfg, text);
     }
-    private async json(url: string, init?: RequestInit, proxy?: string): Promise<{
+    private async json(ctx: NetworkContext, url: string, init?: RequestInit, proxy?: string): Promise<{
         response: Response;
         doc: Record<string, unknown>;
     }> {
         let result: Response;
         try {
-            result = await this.fetcher(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) }, proxy);
+            result = await this.fetcher(ctx, url, { ...init, redirect: 'error', signal: AbortSignal.timeout(15000) }, proxy);
         }
         catch {
             throw new GoogleOAuthError(UNREACHABLE);
@@ -130,12 +130,12 @@ export class GoogleOAuth {
     }
     /** Exchange the code, verify the mailbox, and return the store write. */
     private async redeem(input: { name: string; code: string; redirect: string; verifier: string; cfg: GoogleAccount; proxy?: string }): Promise<() => void> {
-        const cfg = input.cfg;
+        const cfg = input.cfg, network = oauthNetworkContext(input.name, cfg);
         const parameters = { grant_type: 'authorization_code', client_id: client(cfg), code: input.code, redirect_uri: input.redirect, code_verifier: input.verifier, ...(cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}) };
-        const { response: result, doc } = await this.json(GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(parameters) }, input.proxy);
+        const { response: result, doc } = await this.json(network, GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams(parameters) }, input.proxy);
         if (!result.ok)
             throw new GoogleOAuthError('Google 授权码交换失败，请核对 Desktop app 客户端配置后重新登录 / Google code exchange failed; check Desktop app credentials');
-        const accessToken = this.validAccess(doc), identity = await this.json(GOOGLE_USERINFO_URL, { headers: { authorization: 'Bearer ' + accessToken } }, input.proxy);
+        const accessToken = this.validAccess(doc), identity = await this.json(network, GOOGLE_USERINFO_URL, { headers: { authorization: 'Bearer ' + accessToken } }, input.proxy);
         if (!identity.response.ok || identity.doc.email_verified !== true || typeof identity.doc.email !== 'string' || identity.doc.email.toLowerCase() !== cfg.user.trim().toLowerCase())
             throw new GoogleOAuthError('登录邮箱与该账号不一致，未保存令牌 / Signed-in mailbox differs from this account; tokens were not saved');
         return () => {
@@ -169,8 +169,9 @@ export class GoogleOAuth {
         const key = name + '|' + binding(cfg), running = this.refreshing.get(key);
         if (running)
             return running;
+        const network = oauthNetworkContext(name, cfg);
         const generation = this.loop.generationOf(name), task = (async () => {
-            const { response: result, doc } = await this.json(GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', client_id: client(cfg), refresh_token: entry.refreshToken, ...(cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}) }) }, cfg.proxy);
+            const { response: result, doc } = await this.json(network, GOOGLE_TOKEN_URL, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'refresh_token', client_id: client(cfg), refresh_token: entry.refreshToken, ...(cfg.clientSecret ? { client_secret: cfg.clientSecret } : {}) }) }, cfg.proxy);
             const store = this.repo.read(), current = store.accounts[name];
             if (generation !== this.loop.generationOf(name) || !matches(current, cfg) || current.refreshToken !== entry.refreshToken)
                 throw new GoogleOAuthError('Google 登录已改变，请重新操作 / Google login changed');

@@ -2,9 +2,9 @@
 
 # Email
 
-> **在 DeepSeek Harness 中安全收发多账号邮件，核对草稿后再立即或定时发送。**
+> **在一个工作台里收信、回复和安排发送时间。**
 
-默认进入 **「信桌」实体航空书信分拣台**（1 键切回经典三栏），支持全协议多账号、本地 SQLite 通讯录拼音补全、互动鲸鱼娘「信使」与 13 套风格 / 8 套双层字体。
+在 DeepSeek Harness 中接入多个邮箱，搜索往来邮件，用拼音查找联系人。几封草稿主题相同时，可按收件人、正文摘要和修改时间找回要发的那一封。支持 IMAP、POP3 和 SMTP。Outlook 默认用 SMTP 发信，也可选用 [Microsoft Graph](docs/GRAPH-1.3.0.md)。需要 DSH `>=0.2.2-rc.1`。
 
 [![npm](https://img.shields.io/npm/v/dsh-email)](https://www.npmjs.com/package/dsh-email) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-downloads.svg)](https://www.npmjs.com/package/dsh-email) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-total-downloads.svg)](https://www.npmjs.com/package/dsh-email)
 
@@ -39,6 +39,7 @@
 | :--- | :--- |
 | **全协议多账号** | 支持 IMAP / POP3 / SMTP、Google / Outlook OAuth、AgentMail、腾讯企业邮预设、**按域名一键自动识别服务器**（离线库 / MX 反查 / SRV / Autoconfig / ISPDB）与内网自定义端点 |
 | **「信桌」叠卡分拣** | 3 层航空信纸叠卡（左滑跳过、右滑展开全文、`Space`/`F` 3D 翻面看信封头）；1 键切回经典「三栏」并保留层级未读角标，另可切到 Gmail 式「列表」单行视图（无第三栏，点开邮件整块阅读） |
+| **区分同名草稿** | 按收件人、正文摘要和修改时间找回草稿。回复摘要略过原文，同名草稿的短编号也会出现在批量删除确认框中。 |
 | **安全读信与草稿发送** | 默认拦截外部追踪图，支持 HTML/纯文本草稿核对后立即发送或定时发送，收件人禁止规则优先；支持 IMAP 文件夹管理与撤销删信 |
 | **本地拼音通讯录** | 读信自动收集往来地址，写信 To/Cc 支持姓名、邮箱、全拼、拼音首字母与工号补全，数据仅保存在本机 SQLite |
 | **信使互动与扩展能力** | 顶栏可召唤互动鲸鱼娘「信使」一键查新信；支持 8 种界面语言、13 套风格 × 8 套字体、进程内 `emailTasks` 订阅与可选「邮件任务」（默认关闭） |
@@ -92,7 +93,7 @@ dsh plugin --profile desktop add dsh-email
 
 ## 开始使用
 
-1. **连接邮箱**：打开「邮件 → 邮箱账号」，选择内置服务商、OAuth、AgentMail 或自定义服务器，先「测试连接」再保存启用。 Outlook 可在登录区选择继承全局设置、设备码或浏览器登录。浏览器登录使用你或管理员登记的应用；本地部署的 Exchange 如已启用 IMAP/SMTP，可选择「自定义服务器」。
+1. **连接邮箱**　首次打开「邮件」时点「添加邮箱账号」，填写邮箱地址并选择服务商。配置会自动保存，填好后请点「测试连接」。暂时不添加账号也能打开本地通讯录。Outlook 支持设备码或浏览器登录，浏览器登录需要已登记的应用。本地部署的 Exchange 如已启用 IMAP/SMTP，可选择「自定义服务器」。
 2. **「信桌」分拣与读信**：切到「收发邮件」按账号/文件夹/未读/附件筛选；左滑跳过、右滑展开全文，按 `Space`/`F` 查看原始信封头，随时 1 键切回经典「三栏」。
 3. **AI 协同起草**：点顶栏「信使」一键查新信，或在对话中让助手汇总未读与起草回复存入「草稿」（绝不越权直接发信）。
 4. **核对与发送**：在「写邮件」或「草稿」中借助拼音通讯录补全收件人，核对正文与附件后确认**立即发送**或**定时发送**。

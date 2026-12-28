@@ -196,6 +196,16 @@ export declare const sendSchema: {
         messageId: {
             type: string;
         };
+        requestId: {
+            type: string;
+        };
+        state: {
+            type: string;
+            enum: string[];
+        };
+        reason: {
+            type: string;
+        };
         accepted: {
             type: string;
             items: {
@@ -343,6 +353,16 @@ export declare const replySchema: {
             }[];
         };
         messageId: {
+            type: string;
+        };
+        requestId: {
+            type: string;
+        };
+        state: {
+            type: string;
+            enum: string[];
+        };
+        reason: {
             type: string;
         };
         accepted: {

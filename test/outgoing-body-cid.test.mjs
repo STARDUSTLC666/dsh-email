@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -45,7 +46,7 @@ test('email_send 真正发信时只给被引用的附件挂 cid，并把图改�
   await writeFile(chart, PNG)
   await writeFile(extra, 'synthetic')
   const settings = resolveEmailSettings({ provider: 'exmail', user: 'me@example.test', password: 'synthetic' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let mail = null
   pool.transporter = () => ({
     async sendMail(options) {
@@ -81,7 +82,7 @@ test('非光栅附件（.svg/.html/.txt）不能被当作内联图发出', async
   await writeFile(vector, '<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><script>alert(1)</script></svg>')
   await writeFile(page, '<p>hi</p>')
   const settings = resolveEmailSettings({ provider: 'exmail', user: 'me@example.test', password: 'synthetic' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let mail = null
   pool.transporter = () => ({
     async sendMail(options) {
@@ -110,7 +111,7 @@ test('非光栅附件排在图片前面时，下标不偏移且不会误给非�
   await writeFile(vector, '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
   await writeFile(chart, PNG)
   const settings = resolveEmailSettings({ provider: 'exmail', user: 'me@example.test', password: 'synthetic' })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   let mail = null
   pool.transporter = () => ({
     async sendMail(options) {
@@ -158,7 +159,7 @@ test('经真实本地 SMTP 发送时，非光栅附件前置仍生成正确的 m
     imap: { host: '127.0.0.1', port: 993, secure: true },
     smtp: { host: '127.0.0.1', port: smtp.port, secure: false },
   })
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   t.after(() => pool.dispose())
   await pool.send(undefined, 'to@example.test', 'MIME E2E', undefined, undefined, [notes, chart], undefined, '<p>周报</p><img src="cid:chart.png" width="320">')
   assert.equal(smtp.messages.length, 1)

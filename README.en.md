@@ -2,9 +2,11 @@
 
 # Email
 
-> **Manage multi-account mail in DeepSeek Harness and review every draft before immediate or scheduled delivery.**
+> **Read, reply to and schedule email across multiple accounts.**
 
-Opens in the tactile **Letter Desk (`Desk`)** airmail stack with 1-click switch to classic **3-Pane**, featuring full-protocol accounts, local SQLite pinyin Contacts autocomplete, interactive Whale-Girl **Courier**, and 13 bright styles × 8 fonts.
+Search messages in DeepSeek Harness and look up contacts by pinyin. When drafts share a subject, compare recipients, body previews and edit times to find the right one. Supports IMAP, POP3 and SMTP. Requires DSH `>=0.2.2-rc.1`.
+
+Outlook uses SMTP by default. You can also send Outlook mail through [Microsoft Graph](docs/GRAPH-1.3.0.md).
 
 [![npm](https://img.shields.io/npm/v/dsh-email)](https://www.npmjs.com/package/dsh-email) [![downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-downloads.svg)](https://www.npmjs.com/package/dsh-email) [![total downloads](https://raw.githubusercontent.com/STARDUSTLC666/dsh-suite/npm-downloads/assets/dsh-email-total-downloads.svg)](https://www.npmjs.com/package/dsh-email)
 
@@ -39,6 +41,7 @@ Opens in the tactile **Letter Desk (`Desk`)** airmail stack with 1-click switch 
 | :--- | :--- |
 | **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
 | **Letter Desk (`Desk`) Triage** | Stacked airmail cards (drag left to skip, right to unfold, `Space`/`F` 3D-flip to raw headers) with 1-click switch to classic **3-Pane** folder trees & unread badges, plus a Gmail-style one-line **List** view that reads in place without a third pane |
+| **Find a draft** | Check the recipient, excerpt and edit time. Replies omit quoted text in the list. Matching subjects carry a short ID through to the batch delete dialog. |
 | **Safe Reading & Delivery** | Blocks external tracking images by default; preview HTML/plain drafts, recipients & attachments before immediate or scheduled send, with undoable IMAP Trash |
 | **Local Contacts Autocomplete** | Learns correspondents locally in SQLite and autocompletes To/Cc by name, email, full pinyin, pinyin initials, or employee ID |
 | **Courier, Locales & Hooks** | Interactive Whale-Girl **Courier** for live mail checks; 8 UI languages, 13 styles × 8 fonts, in-process `emailTasks` arrivals & opt-in mail-triggered DSH tasks |
@@ -92,7 +95,7 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 
 ## Start using it
 
-1. **Connect mailbox**: Open **Email → Accounts**, pick a provider, OAuth, AgentMail, or custom server, run **Test connection**, and save. In the Outlook sign-in panel, keep the global setting or choose device code or browser sign-in. Browser sign-in uses a registered app. For on-premises Exchange with IMAP/SMTP enabled, use Custom server.
+1. **Connect a mailbox** — On first launch, choose **Add email account**, enter your address and pick a provider. Settings save automatically. Run **Test connection** when ready. Local contacts work before setup. Outlook supports device codes and browser sign-in with a registered app. For on-premises Exchange with IMAP/SMTP enabled, use **Custom server**.
 2. **Triage on Letter Desk**: Filter by account, folder, unread, or attachments; drag left to skip, right to unfold, or press `Space`/`F` to inspect raw headers (toggle to **3-Pane** anytime).
 3. **Draft with Courier & Chat**: Summon **Courier** to check mail or ask Chat to summarize unread tasks and save reply drafts without sending prematurely.
 4. **Review & deliver**: Compose with local Contacts autocomplete, verify HTML/plain preview, recipients, and attachments, then confirm **immediate** or **scheduled** send.

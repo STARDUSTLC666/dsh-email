@@ -1,3 +1,27 @@
+
+
+export type RecipientField = 'to' | 'cc' | 'bcc'
+export type AgentSendMode = 'approval' | 'exact-address' | 'self-only'
+export interface AgentSendPolicy { mode: AgentSendMode; addresses?: readonly string[] }
+export interface NormalizedRecipient { field: RecipientField; address: string; name?: string }
+export interface SendIntent {
+  requestId: string; account?: string; to: string; cc?: string; bcc?: string; subject: string
+  text?: string; html?: string; textFile?: string; htmlFile?: string
+  attachments?: readonly string[]; attachmentNames?: readonly string[]; reply?: import('./mail-service.js').ReplyReference
+}
+export interface SendOutcome {
+  requestId: string; account: string; state: 'blocked' | 'failed' | 'submitting' | 'submitted' | 'uncertain'
+  accepted: readonly string[]; rejected: readonly string[]; receipt?: EmailSendResult; reason?: string
+}
+export interface AccountCapability {
+  identityRevision: string
+  receive: { state: 'unknown' | 'ready' | 'disabled' | 'unavailable'; checkedAt?: string; reason?: string }
+  send: { state: 'unknown' | 'ready' | 'receive-only' | 'unavailable'; checkedAt?: string; reason?: string; source: 'config' | 'observed' }
+  bcc: 'supported' | 'unsupported' | 'unknown'
+}
+export interface FileSnapshot { filename: string; content: Buffer; sha256: string; size: number }
+export interface FileReadPolicy { workspace?: string; allowedDirectories: readonly string[]; maxBytes: number; maxFiles: number }
+
 /** One address entry as IMAP/MIME expose it. */
 export interface AddressEntry {
   name?: string
@@ -136,12 +160,26 @@ export interface EmailSearchResult {
   bodyScan?: { scanned: number; scanLimit: number }
 }
 
+/** Graph accepts a request as a whole; it provides no per-recipient SMTP acceptance. */
+export interface GraphSubmissionReceipt {
+  transport: 'graph'
+  status: 202
+  recipients?: readonly string[]
+  requestId?: string
+  clientRequestId?: string
+  date?: string
+}
+
 export interface EmailSendResult {
+  requestId?: string
+  state?: SendOutcome['state']
+  reason?: string
   account: string
   messageId: string
   accepted: string[]
   rejected: string[]
   response: string
+  submission?: GraphSubmissionReceipt
   /** SMTP success is final even when storing the optional Sent copy fails. Never resend to retry this step. */
   sentCopy?: { status: 'saved' | 'exists' | 'failed'; folder?: string; error?: string }
 }
@@ -207,6 +245,8 @@ export interface EmailSearchArgs extends AccountArg {
 }
 
 export interface EmailSendArgs extends AccountArg {
+  bcc?: string
+  requestId?: string
   to: string
   subject: string
   text?: string
@@ -281,6 +321,8 @@ export interface EmailMarkResult {
 export type EmailReplyMode = 'reply' | 'reply-all' | 'forward'
 
 export interface EmailReplyArgs extends AccountArg {
+  bcc?: string
+  requestId?: string
   uid: number | string
   /** The new text to write; the original is quoted below it automatically. */
   text?: string
@@ -295,6 +337,9 @@ export interface EmailReplyArgs extends AccountArg {
 }
 
 export interface EmailReplyResult {
+  requestId?: string
+  state?: SendOutcome['state']
+  reason?: string
   account: string
   mode: EmailReplyMode
   /** uid of the original message that was answered/forwarded. */
@@ -303,6 +348,7 @@ export interface EmailReplyResult {
   accepted: string[]
   rejected: string[]
   response: string
+  submission?: GraphSubmissionReceipt
   sentCopy?: EmailSendResult['sentCopy']
   to: string[]
   cc?: string

@@ -130,6 +130,7 @@ test('Graph migration works independently and protects each account file from mi
   const args = windows ? ['--input-type=module', '-e', `Object.defineProperty(process,'platform',{value:'linux'}); await import('./lib/migrate-oauth2.js')`, 'cli'] : ['lib/migrate-oauth2.js']
   const migrate = target => spawnSync(process.execPath, [...args, 'migrate', target], { timeout: 15000, windowsHide: true }).status
   assert.equal(migrate('../' + name), 2)
+  assert.equal(migrate(name.replace('.', '/')), 2)
   assert.equal(migrate(name), 0)
   assert.deepEqual(readOAuth2Document(join(graph, name)), doc)
   assert.deepEqual(readFileSync(file), main)

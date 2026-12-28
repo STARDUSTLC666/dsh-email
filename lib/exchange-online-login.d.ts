@@ -1,17 +1,19 @@
-import { fetchWithProxy } from './proxy.js';
+import type { ResolvedEmailConfig } from './config.js';
+import { type NetworkInput, type OAuthHttpDependencies } from './network.js';
 type Config = {
     user: string;
     clientId?: string;
     proxy?: string;
+    network?: NetworkInput;
     write?: boolean;
 };
 export declare class ExchangeOnlineLogin {
     private readonly directory;
-    private readonly fetcher;
+    private readonly proxyFetch?;
     private readonly refreshed;
     private readonly readFlow;
     private readonly writeFlow;
-    constructor(directory: () => string, fetcher?: typeof fetchWithProxy);
+    constructor(directory: () => string, proxyFetch?: OAuthHttpDependencies['proxyFetch']);
     private createFlow;
     private file;
     private flow;
@@ -32,4 +34,12 @@ export declare class ExchangeOnlineLogin {
     token(name: string, config: Config): Promise<string>;
     private refresh;
 }
+export declare const graphLogin: ExchangeOnlineLogin;
+export declare const graphAuth: (cfg: ResolvedEmailConfig) => {
+    user: string;
+    clientId: string | undefined;
+    proxy: string | undefined;
+    network: NetworkInput;
+    write: boolean | undefined;
+};
 export {};

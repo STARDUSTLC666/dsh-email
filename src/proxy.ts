@@ -86,7 +86,7 @@ export function parseProxyUrl(value: string | null | undefined): URL | undefined
  * An explicit per-account `proxy` still wins — resolveProxyUrl returns before
  * consulting this, so a user who really means to tunnel keeps that choice.
  */
-function isLoopbackTarget(host: string): boolean {
+export function isLoopbackTarget(host: string): boolean {
   const bare = host.trim().toLowerCase().replace(/^\[(.*)\]$/, '$1')
   if (bare === '' ) return false
   if (bare === 'localhost' || bare.endsWith('.localhost')) return true
@@ -94,7 +94,7 @@ function isLoopbackTarget(host: string): boolean {
   return /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(bare)
 }
 
-function noProxyBypassed(host: string, env: NodeJS.ProcessEnv): boolean {
+export function noProxyBypassed(host: string, env: NodeJS.ProcessEnv): boolean {
   const raw = NO_PROXY_ENV_NAMES.map(name => env[name]).find(value => typeof value === 'string' && value.trim() !== '')
   if (raw === undefined) return false
   const target = host.trim().toLowerCase().replace(/^\[(.*)\]$/, '$1')
@@ -257,11 +257,18 @@ async function connectHttpProxy(url: URL, host: string, port: number, timeoutMs:
 }
 
 /** SOCKS4/4a/5/5h through the `socks` package: it owns the handshake and its variants. */
-async function connectSocksProxy(url: URL, host: string, port: number, timeoutMs: number): Promise<Socket> {
+async function connectSocksProxy(url: URL, host: string, port: number, timeoutMs: number, signal?: AbortSignal): Promise<Socket> {
   const type = url.protocol.startsWith('socks4') ? 4 : 5
   const decode = (value: string): string => { try { return decodeURIComponent(value) } catch { return value } }
+  const deadline = Date.now() + timeoutMs
+  let socket: Socket | undefined
+  const onAbort = (): void => { socket?.destroy() }
   try {
-    const { socket } = await SocksClient.createConnection({
+    // Own the TCP leg before handing it to socks, so cancellation stops every handshake stage.
+    socket = await connectToProxy(url, timeoutMs, signal)
+    signal?.addEventListener('abort', onAbort, { once: true })
+    signal?.throwIfAborted()
+    const { socket: tunnel } = await SocksClient.createConnection({
       proxy: {
         host: url.hostname.replace(/^\[(.*)\]$/, '$1'),
         port: proxyPort(url),
@@ -273,12 +280,18 @@ async function connectSocksProxy(url: URL, host: string, port: number, timeoutMs
       // hostnames are resolved by the proxy (socks4a/5/5h) which is what makes
       // socks5h honest: the local resolver never sees the mail host.
       destination: { host, port },
-      timeout: timeoutMs,
+      existing_socket: socket,
+      timeout: Math.max(1, deadline - Date.now()),
     })
-    return socket
+    signal?.throwIfAborted()
+    return tunnel
   } catch (error) {
+    socket?.destroy()
+    if (signal?.aborted) throw signal.reason
     const reason = error instanceof Error ? error.message : String(error)
     throw proxyError(`SOCKS 代理连接 ${authority(host, port)} 失败：${reason}`, 'PROXY_UNREACHABLE')
+  } finally {
+    signal?.removeEventListener('abort', onAbort)
   }
 }
 
@@ -301,7 +314,7 @@ export async function openProxiedSocket(
   const timeoutMs = Math.max(1000, options.timeoutMs ?? 30000)
   const pending = url.protocol === 'http:' || url.protocol === 'https:'
     ? connectHttpProxy(url, host, port, timeoutMs, options.signal, options.tls)
-    : connectSocksProxy(url, host, port, timeoutMs)
+    : connectSocksProxy(url, host, port, timeoutMs, options.signal)
   const socket = options.signal ? await new Promise<Socket>((resolve, reject) => {
     const signal = options.signal!; let settled = false
     const abort = () => { if (!settled) { settled = true; signal.removeEventListener('abort', abort); reject(signal.reason) } }
@@ -521,8 +534,6 @@ async function sendSingleProxiedRequest(
   if (proxyUrl === undefined) throw proxyError('代理地址为空', 'PROXY_INVALID')
   const targetHost = url.hostname.replace(/^\[(.*)\]$/, '$1')
   const targetPort = url.port !== '' ? Number(url.port) : (url.protocol === 'https:' ? 443 : 80)
-  const method = (init?.method ?? 'GET').toUpperCase()
-  const { buffer, contentType } = serializeRequestBody(init?.body)
 
   const isHttpProxy = proxyUrl.protocol === 'http:' || proxyUrl.protocol === 'https:'
   let socket: Socket
@@ -551,65 +562,94 @@ async function sendSingleProxiedRequest(
     requestPath = url.pathname + url.search
   }
 
-  const headers = normalizeRequestHeaders(init?.headers, contentType, buffer?.byteLength, extraHeaders)
-  return new Promise<Response>((resolve, reject) => {
-    if (signal?.aborted) { socket.on('error', () => {}); socket.destroy(); reject(signal.reason); return }
-    let settled = false
-    // Always use http.request on the already-established socket (plain TCP or
-    // already-upgraded TLSSocket) WITHOUT `agent: false`: passing `agent: false`
-    // creates a default Agent whose own `createConnection` ignores our custom
-    // `createConnection` callback and bypasses the proxy tunnel.
-    const req = requestHttp({
-      protocol: 'http:',
-      hostname: requestHost,
-      port: requestPort,
-      path: requestPath,
-      method,
-      headers,
-      createConnection: () => socket,
-    })
-    const timer = setTimeout(() => fail(proxyError(`通过代理请求 ${url.host} 超时`, 'PROXY_TIMEOUT')), remainingMs())
-    const cleanup = (): void => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', onAbort)
-      req.removeListener('response', onResponse)
-      req.removeListener('error', onError)
-    }
-    const fail = (error: unknown): void => {
-      if (settled) return
-      settled = true
-      cleanup()
-      req.on('error', () => {})
-      socket.on('error', () => {})
-      req.destroy()
-      socket.destroy()
-      reject(error)
-    }
-    const onError = (error: Error): void => fail(error)
-    const onAbort = (): void => fail(signal?.reason ?? new Error('Request aborted'))
-    const onResponse = (res: IncomingMessage): void => {
-      if (settled) { res.destroy(); return }
-      if (signal?.aborted) { res.destroy(); fail(signal.reason); return }
-      const status = res.statusCode ?? 0
-      if (REDIRECT_STATUSES.has(status) && init?.redirect === 'error') {
-        res.destroy()
-        fail(new TypeError('Unexpected redirect'))
-        return
-      }
-      settled = true
-      cleanup()
-      // Keep an error listener on the request after headers arrive so late socket errors cannot go unhandled.
-      req.on('error', () => {})
-      resolve(incomingToResponse(res, method, signal))
-    }
-    req.once('response', onResponse)
-    req.once('error', onError)
-    signal?.addEventListener('abort', onAbort, { once: true })
-    if (buffer !== undefined) req.end(buffer)
-    else req.end()
-  })
+  return requestOnSocket(url, init, socket, { host: requestHost, port: requestPort, path: requestPath, headers: extraHeaders }, remainingMs)
 }
 
+/** One request on an already-connected plain/TLS socket; never dials or selects a route. */
+export async function requestWithSocket(url: URL, init: RequestInit | undefined, socket: Socket, options: FetchWithProxyOptions = {}): Promise<Response> {
+  try {
+    const deadline = Date.now() + Math.max(1, options.timeoutMs ?? 30000)
+    const targetHost = url.hostname.replace(/^\[(.*)\]$/, '$1')
+    const targetPort = Number(url.port || (url.protocol === 'https:' ? 443 : 80))
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new TypeError('Unsupported protocol')
+    return await requestOnSocket(url, init, socket, { host: targetHost, port: targetPort, path: url.pathname + url.search, headers: { host: url.host } }, () => Math.max(1, deadline - Date.now()))
+  } catch (error) {
+    socket.on('error', () => {})
+    socket.destroy()
+    throw error
+  }
+}
+
+async function requestOnSocket(url: URL, init: RequestInit | undefined, socket: Socket, request: { host: string; port: number; path: string; headers: Record<string, string> }, remainingMs: () => number): Promise<Response> {
+  try {
+    const signal = init?.signal ?? undefined
+    const method = (init?.method ?? 'GET').toUpperCase()
+    const body = serializeRequestBody(init?.body)
+    const headers = normalizeRequestHeaders(init?.headers, body.contentType, body.buffer?.byteLength, request.headers)
+    const { buffer } = body
+    return await new Promise<Response>((resolve, reject) => {
+      if (signal?.aborted) { socket.on('error', () => {}); socket.destroy(); reject(signal.reason); return }
+      let settled = false
+      // Always use http.request on the already-established socket (plain TCP or
+      // already-upgraded TLSSocket) WITHOUT `agent: false`: passing `agent: false`
+      // creates a default Agent whose own `createConnection` ignores our custom
+      // `createConnection` callback and bypasses the proxy tunnel.
+      const req = requestHttp({
+        protocol: 'http:',
+        hostname: request.host,
+        port: request.port,
+        path: request.path,
+        method,
+        headers,
+        createConnection: () => socket,
+      })
+      const timer = setTimeout(() => fail(proxyError(`通过代理请求 ${url.host} 超时`, 'PROXY_TIMEOUT')), remainingMs())
+      const cleanup = (): void => {
+        clearTimeout(timer)
+        signal?.removeEventListener('abort', onAbort)
+        req.removeListener('response', onResponse)
+        req.removeListener('error', onError)
+      }
+      const fail = (error: unknown): void => {
+        if (settled) return
+        settled = true
+        cleanup()
+        req.on('error', () => {})
+        socket.on('error', () => {})
+        req.destroy()
+        socket.destroy()
+        reject(error)
+      }
+      const onError = (error: Error): void => fail(error)
+      const onAbort = (): void => fail(signal?.reason ?? new Error('Request aborted'))
+      const onResponse = (res: IncomingMessage): void => {
+        if (settled) { res.destroy(); return }
+        if (signal?.aborted) { res.destroy(); fail(signal.reason); return }
+        const status = res.statusCode ?? 0
+        if (REDIRECT_STATUSES.has(status) && init?.redirect === 'error') {
+          res.destroy()
+          fail(new TypeError('Unexpected redirect'))
+          return
+        }
+        settled = true
+        cleanup()
+        // Keep an error listener on the request after headers arrive so late socket errors cannot go unhandled.
+        req.on('error', () => {})
+        resolve(incomingToResponse(res, method, signal))
+      }
+      req.once('response', onResponse)
+      req.once('error', onError)
+      signal?.addEventListener('abort', onAbort, { once: true })
+      if (buffer !== undefined) req.end(buffer)
+      else req.end()
+    })
+  } catch (error) {
+    // The socket is already ours even if normalization or ClientRequest throws.
+    socket.on('error', () => {})
+    socket.destroy()
+    throw error
+  }
+}
 /**
  * Fetch an HTTP(S) URL while honouring the same proxy rules as IMAP/SMTP:
  * account/global `proxy` first, `'direct'` to bypass, then `HTTPS_PROXY` /

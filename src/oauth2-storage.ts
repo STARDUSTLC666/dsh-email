@@ -49,7 +49,7 @@ function checked(file: string, value: unknown): Record<string, unknown> {
   const doc = value as Record<string, unknown>
   if (doc.version !== 1 || 'protection' in doc || 'ciphertext' in doc || 'nonce' in doc || 'tag' in doc) throw storageError()
   // Graph uses a separate per-account document, not the shared IMAP map.
-  if (/^[0-9a-f]{64}.json$/.test(basename(file))) {
+  if (/^[0-9a-f]{64}\.json$/.test(basename(file))) {
     if (typeof doc.access !== 'string' || !doc.access || typeof doc.refresh !== 'string' || !doc.refresh
       || typeof doc.scope !== 'string' || !Number.isFinite(doc.expiresAt)) throw storageError()
     return doc

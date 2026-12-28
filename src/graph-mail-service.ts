@@ -1,16 +1,13 @@
-import { homedir } from 'node:os'
-import { mkdir, open, unlink } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { writeDownloadedAttachment } from './mail-client.js'
 import { join } from 'node:path'
-import nodemailer from 'nodemailer'
+import { createOAuthFetcher, oauthNetworkContext } from './network.js'
+import { graphHttp } from './microsoft-graph.js'
 import { ExchangeOnlineGraph } from './exchange-online-graph.js'
-import { ExchangeOnlineLogin } from './exchange-online-login.js'
+import { graphAuth, graphLogin } from './exchange-online-login.js'
 import { sanitizeFilename, truncateText } from './parse.js'
 import type { ResolvedEmailConfig, ResolvedEmailSettings } from './config.js'
-import type { EmailAttachmentResult, EmailFoldersResult, EmailListResult, EmailMarkAction, EmailMarkResult, EmailReadResult, EmailSearchResult, EmailSendResult, AddressEntry, ListedMessage } from './types.js'
+import type { EmailAttachmentResult, EmailFoldersResult, EmailListResult, EmailMarkAction, EmailMarkResult, EmailReadResult, EmailSearchResult, AddressEntry, ListedMessage } from './types.js'
 
-export const graphLogin = new ExchangeOnlineLogin(() => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'data', 'dsh-email', 'graph-oauth'))
-export const graphAuth = (cfg: ResolvedEmailConfig) => ({ user: cfg.user, clientId: cfg.clientId, proxy: cfg.proxy, write: cfg.graphWrite })
 const folderNames: Record<string, string> = { INBOX: 'inbox', Sent: 'sentitems', Trash: 'deleteditems', Drafts: 'drafts', Junk: 'junkemail' }
 const optional = (v: unknown) => v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : {}
 const str = (v: unknown) => typeof v === 'string' ? v : ''
@@ -37,7 +34,10 @@ export class GraphMailService {
   }
   client(account: string) {
     const cfg = this.config(account)
-    return new ExchangeOnlineGraph(() => graphLogin.token(account, graphAuth(cfg)), !!cfg.graphWrite, cfg.proxy)
+    const fetcher = createOAuthFetcher(graphHttp)
+    const context = oauthNetworkContext(account, cfg)
+    return new ExchangeOnlineGraph(() => graphLogin.token(account, graphAuth(cfg)), cfg.graphWrite === true, cfg.proxy,
+      (url, init, proxy) => fetcher(context, url, init, proxy))
   }
   async list(account: string, folder: string, limit: number, offset: number, unread: boolean, since?: Date, until?: Date, signal?: AbortSignal): Promise<EmailListResult> {
     const doc = await this.client(account).list(Object.hasOwn(folderNames, folder) ? folderNames[folder]! : folder, limit, offset, unread, signal, since, until)
@@ -87,22 +87,7 @@ export class GraphMailService {
     const filename = sanitizeFilename(str(metadata.name) || 'attachment')
     const bytes = await c.download(key, str(metadata.id), Math.min(limit ?? Infinity, this.settings.maxAttachmentBytes), signal)
     const dir = this.settings.downloadDirExplicit || !workspace ? this.settings.downloadDir : join(workspace, '.dsh-email-downloads')
-    await mkdir(dir, { recursive: true, mode: 0o700 })
-    const path = join(dir, randomUUID() + '-' + filename)
-    const file = await open(path, 'wx', 0o600)
-    try { signal?.throwIfAborted(); await file.writeFile(bytes); await file.close() } catch (e) {
-      await file.close().catch(() => {}); await unlink(path).catch(() => {}); throw e
-    }
+    const path = await writeDownloadedAttachment(dir, filename, bytes, signal)
     return { account, uid: key, filename, contentType: str(metadata.contentType) || 'application/octet-stream', size: bytes.length, path }
-  }
-  async send(account: string, to: string, cc: string, subject: string, text: string, html: string | undefined, attachments: { filename: string; content: Buffer }[], signal?: AbortSignal): Promise<EmailSendResult> {
-    const cfg = this.config(account)
-    if (!cfg.graphWrite) throw new Error('Microsoft Graph is in read-only mode.')
-    if (attachments.reduce((sum, file) => sum + file.content.length, 0) > 1024 * 1024) throw new Error('The Graph preview accepts up to 1 MiB of outgoing attachments.')
-    const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' })
-    const compiled = await composer.sendMail({ from: cfg.user, to, cc, subject, text, html, attachments, disableFileAccess: true, disableUrlAccess: true })
-    if (!Buffer.isBuffer(compiled.message) || !compiled.envelope.to.length) throw new Error('Could not compose the Microsoft Graph message.')
-    await this.client(account).sendMime(compiled.message, signal)
-    return { account, messageId: compiled.messageId, accepted: compiled.envelope.to, rejected: [], response: 'Microsoft Graph HTTP 202: submitted; delivery not confirmed' }
   }
 }

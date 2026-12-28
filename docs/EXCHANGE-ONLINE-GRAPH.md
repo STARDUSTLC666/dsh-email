@@ -6,7 +6,7 @@ Use an organization-approved Microsoft Entra public desktop application with the
 
 Read-only sign-in requests User.Read, Mail.Read and offline_access. Enable sending and modifying mail explicitly and sign in again for Mail.ReadWrite and Mail.Send. The mailbox address and Inbox are verified before credentials are stored.
 
-The preview covers listing, reading, small attachments, recent-header search (up to 100 messages), marking, moving and new outgoing mail. HTTP 202 means submitted, not delivered. Check Sent Items before retrying an unconfirmed submit. Threaded replies, watch, folder mutations, shared mailboxes, sovereign clouds, large attachments and inline images are not supported.
+The preview covers listing, reading, small attachments, recent-header search (up to 100 messages), marking, moving and new outgoing mail. New mail uses the same send approval and account policy as Outlook, with a 1 MiB limit for outgoing attachments. HTTP 202 confirms submission only. Check Sent Items before retrying an unconfirmed submit. Threaded replies, watch, folder mutations, shared mailboxes, sovereign clouds, large attachments and inline images are not supported.
 
 No real Exchange Online mailbox has been tested. Before sharing widely, validate sign-in, listing, read/download, draft approval and send/receipt, and move with authorized test mailboxes. Test EWS separately.
 

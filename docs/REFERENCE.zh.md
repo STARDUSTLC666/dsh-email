@@ -70,6 +70,23 @@ dsh plugin --profile desktop add dsh-email
 
 旧版用户先在官方插件管理中手动更新一次，之后才会获得此入口。发布到 npm 不会直接替换用户已经安装的版本。
 
+## 从其他插件预览邮件
+
+在用户点击「打开邮件」时，可以在 `window` 上派发可取消的 `dsh-email:jump` 事件。邮件插件先请用户确认账号、文件夹和编号。用户同意后才进入邮件工作台。预览正文不会自动标记已读，也不会将邮件详情中的收件人添加到通讯录。加载列表时仍按原有规则记录发件人。
+
+```js
+window.dispatchEvent(new CustomEvent('dsh-email:jump', {
+  cancelable: true,
+  detail: { account: 'work', folder: 'INBOX', uid: 2002, uidValidity: 42, subject: 'Project update' },
+}))
+```
+
+- `uid` 必填。IMAP 使用正整数或对应的十进制字符串，POP3 和 AgentMail 使用列表返回的字符串标识。
+- 省略 `account` 时使用默认账号，省略 `folder` 时使用该账号配置的收件箱。目标账号或目录不存在时，插件会停止跳转。
+- 对于 IMAP，请尽量保存并传入原始 `uidValidity` 正整数。可选的 `subject` 用于核对主题，最多保留前 200 个字符。检测到编号已重置或主题不符时不会显示正文。只提供 UID 时，服务器重新分配编号后可能指向另一封邮件。
+- `source` 无法证明调用方身份。窗口中的其他脚本能看到事件内容，请勿传入密码、令牌、正文或敏感主题。插件不会通过事件返回邮件数据。
+- `dispatchEvent` 返回 `false` 表示请求已处理，也可能是用户取消了预览。返回 `true` 时调用方可提示用户手动打开邮件。宿主不支持确认框时不会自动打开。
+
 ## License
 
 [MIT](../LICENSE)

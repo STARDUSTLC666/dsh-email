@@ -158,7 +158,7 @@ test('DSH >=0.2.2-rc.1 manifest, window clearances, and dsh-updates footer are p
   assert.match(EMAIL_CSS, /\[data-window-drag-exclude\]\{-webkit-app-region:no-drag\}/)
 })
 
-test('never-too-dark slate adaptation and all 13 [data-dsh-style] palettes + 8 DSH_FONTS are present in EMAIL_CSS', () => {
+test('harness dark mode inherits host theme variables; all 13 [data-dsh-style] palettes + 8 DSH_FONTS are present in EMAIL_CSS', () => {
   const { EMAIL_CSS, W } = loadClient()
   assert.deepEqual(
     Array.from(W.styles, item => item.id),
@@ -169,9 +169,9 @@ test('never-too-dark slate adaptation and all 13 [data-dsh-style] palettes + 8 D
     Array.from(W.fonts, item => item.id),
     ['arcade', 'auto', 'songkai', 'fangsong', 'poster', 'retro98', 'serif', 'modern'],
   )
-  // Soft breathable slate in host dark mode under harness (never pitch black).
-  assert.match(EMAIL_CSS, /body\[data-ds-dark-theme\] \[data-dsh-style=harness\][\s\S]*?#1f232b/i)
-  assert.match(EMAIL_CSS, /#272c36/i)
+  // Harness dark mode inherits host theme variables instead of hard-coding a slate palette.
+  assert.match(EMAIL_CSS, /body\[data-ds-dark-theme\] \[data-dsh-style=harness\][\s\S]*?accent-color:var\(--dsw-alias-state-business-primary, ?#4176e6\)/i)
+  assert.doesNotMatch(EMAIL_CSS, /--dsw-alias-bg-base:#1f232b/i)
   assert.match(EMAIL_CSS, /#e6ecf6[\s\S]*#005fb8/i, 'win98 Mica Fluent backdrop + accent present')
   assert.doesNotMatch(EMAIL_CSS, /--dsw-alias-bg-base:#000(?:000)?[;}]/i)
   assert.doesNotMatch(EMAIL_CSS, /#090a0f|#0b0d13/i)

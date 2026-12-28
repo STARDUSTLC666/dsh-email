@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
@@ -20,6 +21,28 @@ function settings(extra = {}) {
     ...extra,
   })
 }
+test('AgentMail defaults to the selected account network transport', async (t) => {
+  const config = settings()
+  const originalFetch = globalThis.fetch
+  let globalCalls = 0
+  globalThis.fetch = async () => {
+    globalCalls++
+    return Response.json({ inbox_id: 'assistant@agentmail.to' })
+  }
+  t.after(() => { globalThis.fetch = originalFetch })
+  const routedCalls = []
+  const routedFetch = async (context, input, init) => {
+    routedCalls.push({ context, input: String(input), init })
+    return Response.json({ inbox_id: 'assistant@agentmail.to' })
+  }
+  const api = authenticatedClient(new AgentMailClient(config, undefined, undefined, routedFetch))
+  await api.test('default')
+  assert.equal(routedCalls.length, 1)
+  assert.equal(routedCalls[0].context.accountId, 'default')
+  assert.deepEqual(routedCalls[0].context.input, config.accounts.get('default').network)
+  assert.equal(routedCalls[0].init.redirect, 'error')
+  assert.equal(globalCalls, 0)
+})
 test('AgentMail uses separate credentials, fixed US/EU endpoints and never inherits a QQ password', () => {
   assert.equal(
     settings().accounts.get('default').apiBase,
@@ -52,7 +75,7 @@ test(
   async (t) => {
     const peer = await createAgentMailPeer()
     t.after(() => peer.close())
-    const api = new AgentMailClient(settings(), peer.fetcher)
+    const api = authenticatedClient(new AgentMailClient(settings(), peer.fetcher))
     await api.test('default')
     const first = await api.list('default', 'INBOX', 20, 0, false)
     assert.equal(first.messages.length, 20)
@@ -92,7 +115,7 @@ test(
   },
 )
 test('email_read omits absent rich data and normalizes nonfinite attachment sizes', async () => {
-  const api = new AgentMailClient(settings(), async () => Response.json({ message_id: 'm1', text: 'hello', attachments: [{ attachment_id: 'a1', size: '1e309' }] }))
+  const api = authenticatedClient(new AgentMailClient(settings(), async () => Response.json({ message_id: 'm1', text: 'hello', attachments: [{ attachment_id: 'a1', size: '1e309' }] })))
   const message = await api.read('default', 'm1', 'INBOX')
   assert.equal(Object.hasOwn(message, 'rich'), false)
   assert.equal(message.attachments[0].size, 0)
@@ -100,7 +123,7 @@ test('email_read omits absent rich data and normalizes nonfinite attachment size
 })
 test('AgentMail reply-all submits original and extra Cc in the thread reply', async (t) => {
   const peer = await createAgentMailPeer()
-  const service = new EmailService(settings(), { fetch: peer.fetcher })
+  const service = authenticatedClient(new EmailService(settings(), { fetch: peer.fetcher }))
   t.after(async () => { service.dispose(); await peer.close() })
   const original = peer.messages[0]
   original.to.push('other@example.invalid')
@@ -115,23 +138,23 @@ test('AgentMail reply-all submits original and extra Cc in the thread reply', as
 })
 test('API identities cannot cross accounts or normalize path segments', async () => {
   let calls = 0
-  const malformed = new AgentMailClient(settings(), async () => {
+  const malformed = authenticatedClient(new AgentMailClient(settings(), async () => {
     calls++
     return Response.json({
       inbox_id: 'another@agentmail.to',
       message_id: '<id>',
     })
-  })
+  }))
   await assert.rejects(malformed.read('default', '..', 'INBOX'), /message_id/)
   assert.equal(calls, 0)
   await assert.rejects(malformed.read('default', '<id>', 'INBOX'), /其他邮箱/)
   const config = settings()
   config.accounts.get('default').apiBase = 'https://untrusted.invalid'
   await assert.rejects(
-    new AgentMailClient(config, async () => {
+    authenticatedClient(new AgentMailClient(config, async () => {
       calls++
       throw Error('must not call')
-    }).test('default'),
+    })).test('default'),
     /区域/,
   )
   assert.equal(calls, 1)
@@ -150,10 +173,10 @@ test('AgentMail blocks denied recipients before POST, never retries a send and d
       },
     ],
   ])
-  const api = new AgentMailClient(config, async () => {
+  const api = authenticatedClient(new AgentMailClient(config, async () => {
     calls++
     throw new Error('network failure')
-  })
+  }))
   await assert.rejects(
     api.send('default', 'x@blocked.invalid', 'Hi', 'Body', '', []),
     /禁止/,
@@ -164,10 +187,10 @@ test('AgentMail blocks denied recipients before POST, never retries a send and d
     /network failure/,
   )
   assert.equal(calls, 1)
-  const rejected = new AgentMailClient(
+  const rejected = authenticatedClient(new AgentMailClient(
     settings(),
     async () => new Response('synthetic-agentmail-key', { status: 401 }),
-  )
+  ))
   await assert.rejects(
     rejected.test('default'),
     (e) =>
@@ -182,11 +205,11 @@ test('AgentMail attachment bytes are bounded, filenames stay inside the owned do
   await mkdir(base, { recursive: true })
   const root = await mkdtemp(join(base, 'agentmail-'))
   t.after(() => rm(root, { recursive: true, force: true }))
-  const api = new AgentMailClient(
+  const api = authenticatedClient(new AgentMailClient(
     settings({ downloadDir: root }),
     peer.fetcher,
     async () => Buffer.from('quote'),
-  )
+  ))
   const result = await api.downloadAttachment(
     'default',
     'INBOX',
@@ -195,11 +218,11 @@ test('AgentMail attachment bytes are bounded, filenames stay inside the owned do
   )
   assert.equal((await readFile(result.path)).toString(), 'quote')
   assert.ok(result.path.startsWith(resolve(root)))
-  const capped = new AgentMailClient(
+  const capped = authenticatedClient(new AgentMailClient(
     settings({ maxAttachmentBytes: 1024 }),
     peer.fetcher,
     async () => Buffer.alloc(2048),
-  )
+  ))
   await assert.rejects(
     capped.downloadAttachment(
       'default',
@@ -221,7 +244,7 @@ test('AgentMail attachment bytes are bounded, filenames stay inside the owned do
 test('new-mail polling drains a backlog without repeats; first call only establishes the baseline', async (t) => {
   const peer = await createAgentMailPeer()
   t.after(() => peer.close())
-  const api = new AgentMailClient(settings(), peer.fetcher)
+  const api = authenticatedClient(new AgentMailClient(settings(), peer.fetcher))
   assert.equal((await api.watch('default', 'INBOX', 20, 'web')).newCount, 0)
   peer.messages.unshift(
     ...Array.from({ length: 25 }, (_, i) => peer.make(100 + i)),
@@ -244,7 +267,7 @@ test('new-mail polling drains a backlog without repeats; first call only establi
 test('concurrent API polling of one scope delivers each new message once', async () => {
   const make = id => ({ message_id: id, subject: id, labels: ['received', 'unread'] })
   let rows = [make('baseline')]
-  const api = new AgentMailClient(settings(), async () => { await new Promise(resolve => setImmediate(resolve)); return Response.json({ messages: rows }) })
+  const api = authenticatedClient(new AgentMailClient(settings(), async () => { await new Promise(resolve => setImmediate(resolve)); return Response.json({ messages: rows }) }))
   await api.watch('default', 'INBOX', 1, 'web')
   rows = [make('new-2'), make('new-1'), ...rows]
   const results = await Promise.all([api.watch('default', 'INBOX', 1, 'web'), api.watch('default', 'INBOX', 1, 'web')])
@@ -255,7 +278,7 @@ test('concurrent API polling of one scope delivers each new message once', async
 test('clearing API polling state cannot let a late response restore a previous baseline', async () => {
   let release, started
   const gate = new Promise(resolve => { release = resolve }), pending = new Promise(resolve => { started = resolve })
-  const api = new AgentMailClient(settings(), async () => { started(); await gate; return Response.json({ messages: [{ message_id: 'before-clear', labels: ['received'] }] }) })
+  const api = authenticatedClient(new AgentMailClient(settings(), async () => { started(); await gate; return Response.json({ messages: [{ message_id: 'before-clear', labels: ['received'] }] }) }))
   const stale = api.watch('default', 'INBOX', 10, 'web')
   const rejected = assert.rejects(stale, /关闭|改变|重试|cleared|changed/i)
   await pending; api.clear(); release(); await rejected
@@ -265,10 +288,10 @@ test('cancelled queued polls preserve pending messages and other scopes stay ind
   const make = id => ({ message_id: id, subject: id, labels: ['received', 'unread'] })
   let rows = [make('baseline')], blockNext = false, release, started
   const gate = new Promise(resolve => { release = resolve }), pending = new Promise(resolve => { started = resolve })
-  const api = new AgentMailClient(settings(), async () => {
+  const api = authenticatedClient(new AgentMailClient(settings(), async () => {
     if (blockNext) { blockNext = false; started(); await gate }
     return Response.json({ messages: rows })
-  })
+  }))
   await api.watch('default', 'INBOX', 1, 'web')
   rows = [make('new-2'), make('new-1'), ...rows]; blockNext = true
   const first = api.watch('default', 'INBOX', 1, 'web')
@@ -285,7 +308,7 @@ test('cancelled queued polls preserve pending messages and other scopes stay ind
 test('API polling follows opaque pages once and reports partial unread counts honestly', async (t) => {
   const peer = await createAgentMailPeer()
   t.after(() => peer.close())
-  const api = new AgentMailClient(settings(), peer.fetcher)
+  const api = authenticatedClient(new AgentMailClient(settings(), peer.fetcher))
   await api.watch('default', 'INBOX', 20, 'web')
   peer.messages.unshift(
     ...Array.from({ length: 250 }, (_, i) => peer.make(1000 + i)),
@@ -311,7 +334,7 @@ test('the mixed-account service preserves numeric IMAP UIDs and refuses API iden
     },
     defaultAccount: 'qq',
   })
-  const service = new EmailService(config)
+  const service = authenticatedClient(new EmailService(config))
   try {
     assert.throws(() => service.read('qq', '<opaque@id>', 'INBOX'), /正整数/)
     let received

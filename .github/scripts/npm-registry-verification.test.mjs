@@ -51,3 +51,21 @@ test('downloaded bytes must match even when metadata reports the tested integrit
     fetchTarball: async () => new Response('different bytes'),
   }), /Public tarball integrity mismatch/)
 })
+
+test('slow npm propagation beyond five minutes still verifies the canonical tarball', async () => {
+  const body = Buffer.from('delayed-release')
+  const integrity = 'sha512-' + createHash('sha512').update(body).digest('base64')
+  const info = { dist: { integrity, tarball: 'https://registry.npmjs.org/demo/-/demo-1.0.0.tgz' } }
+  let now = 0, downloads = 0
+  const result = await waitForPublishedTarball(async () => now < 320_000 ? null : info, integrity, {
+    now: () => now, pause: async ms => { now += ms },
+    fetchTarball: async url => {
+      assert.equal(url.href, info.dist.tarball)
+      downloads++
+      return new Response(body)
+    },
+  })
+  assert.equal(result, info)
+  assert.equal(downloads, 1)
+  assert.equal(now, 320_000)
+})

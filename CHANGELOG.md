@@ -1,8 +1,67 @@
 # 更新记录
 
-## Unreleased
+## 1.5.0 (2026-12-29)
 
-- Microsoft 365 Graph preview: separate read-only and write-enabled accounts, storage and health checks. Real-mailbox acceptance is pending. [Scope and setup](docs/EXCHANGE-ONLINE-GRAPH.md).
+- 支持设置草稿箱上限（maxDrafts），可选 1–300 份，默认 50。调低上限不会删除或隐藏已有草稿，草稿文件仍受 16 MiB 保护。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。见 [#84](https://github.com/STARDUSTLC666/dsh-email/issues/84)。
+- Set the local draft limit from 1 to 300. The default remains 50. Lowering it preserves existing drafts.
+- 升级共享更新组件至 0.2.14。在支持按包名筛选的 DSH 上，周期检查只读取受管插件，减少空闲时的主线程停顿。见 [dsh-suite#3](https://github.com/STARDUSTLC666/dsh-suite/issues/3)。
+- Limit periodic update scans to managed bundles on hosts that support filtering by name.
+
+## 1.4.2 (2026-12-27)
+
+- 修复 DSH 0.3.0-rc.3 启动时更新组件读取未注入的 root 导致的崩溃。服务端和网页端均兼容 Cordis 4.1 和 4.2。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- Update the host and browser hooks to @stardustlc/dsh-updates 0.2.13 to avoid reading an undeclared root service on Cordis 4.2.
+
+## 1.4.1 (2026-12-26)
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- 同一邮箱的多个网页并发查信时，按顺序领取消息。切到后台、停用通知或切换账号后丢弃过期响应，按键盘也能打开或关闭通知。
+- 切换邮箱时重新核对文件夹、邮件列表、正文及附件的来源。多账号初始化和设置页刷新可以复用同一次读取的配置。
+- 不同页面同时编辑设置发生冲突时，暂停自动保存并保留本页输入。请先记下要保留的改动，确认重新加载后再应用。
+- 定时任务在暂时无法读取数据时会重试。旧任务不再撤销新排期，关机期间错过或超过宽限期的任务须重新确认。发送结果不明时仍不会自动重发。
+- 通讯录支持拼音筛选和分页。合并同一地址时保留手动编辑和往来统计。候选顺序刷新后，回车仍选择原来高亮的邮箱。
+
+## 1.4.0 (2026-12-26)
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- 新邮件通知改用独立的状态请求。轮询和切回前台时无需加载全局设置，隐藏页面暂停轮询，其他标签页保存的开关仍会生效。感谢 [@2bitbit](https://github.com/2bitbit) 在 [#81](https://github.com/STARDUSTLC666/dsh-email/issues/81) 提供采样记录。
+- 修复纯 HTML 回复和转发草稿的摘要，按界面语言显示「HTML 排版」。感谢 [@zeki520](https://github.com/zeki520) 提交 [#80](https://github.com/STARDUSTLC666/dsh-email/pull/80)。
+- 原生风格的深色模式跟随宿主配色。其他插件可通过 `dsh-email:jump` 请求预览邮件，用户确认后才打开，预览不会自动标为已读。请参阅[事件说明](docs/REFERENCE.zh.md)。感谢 [@ansellchen-boop](https://github.com/ansellchen-boop) 提交 [#82](https://github.com/STARDUSTLC666/dsh-email/pull/82) 和 [#83](https://github.com/STARDUSTLC666/dsh-email/pull/83)。
+- Notification polling and foreground refresh now read only the notification state. Hidden tabs pause polling and changes saved in other tabs take effect on refresh.
+- HTML-only draft summaries follow the UI language. The native dark theme inherits the host palette.
+- Other plugins can request a [message preview](docs/REFERENCE.en.md). The user confirms the target first. Previewing a message leaves its read status unchanged.
+
+## 1.3.7 (2026-12-16)
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- 修复 DSH 0.3.0 RC 中已批准的 `email_send` 和 `email_reply` 仍报 `AUTHORIZATION_REQUIRED` 的问题。宿主合并取消信号后，已批准的调用可继续执行。原始信号或当前信号被取消时，插件仍会阻止提交。感谢 [@hyndaniel](https://github.com/hyndaniel) 提交 [#79](https://github.com/STARDUSTLC666/dsh-email/pull/79)。
+- Fix approved `email_send` and `email_reply` calls failing with `AUTHORIZATION_REQUIRED` when DSH combines cancellation signals. Cancelling either the original or the current signal still blocks submission.
+
+## 1.3.6 (2026-12-15)
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及以上版本。
+- 统一立即发送、回复、草稿和定时任务的确认及请求去重。可为每个账号配置网络路线、收件人策略、只收信模式和文件访问范围。感谢 [@zeki520](https://github.com/zeki520) 在 [#78](https://github.com/STARDUSTLC666/dsh-email/pull/78) 中的贡献。
+- Outlook 默认使用 SMTP，可选择 Microsoft Graph 发信。微软登录地址和实际发信邮箱可以分开填写。Graph 接收提交后可展开查看请求编号，提交成功不代表已送达。
+- 新增 `/send-email` 和 `/check-email` 技能。切换服务商时清除不适用的 Graph 设置，未填写地址的账号留在编辑器中。
+- 修复联系人提示消失时保存按钮移位、需要再次点击才能保存草稿的问题。同名草稿仍可按编号、收件人和摘要区分。
+- Share confirmation and duplicate prevention across sends, replies, drafts and scheduled jobs. Configure network routes, recipients, receive-only mode and file access per account.
+- Outlook keeps SMTP as the default. Optional Graph sending supports a separate Microsoft sign-in address and shows submission details without claiming delivery.
+- Add the `/send-email` and `/check-email` skills. Clear incompatible Graph settings when switching providers and keep incomplete accounts out of the saved configuration.
+- Keep the draft save button in place when recipient suggestions close. Matching subjects retain their distinct identifiers, recipients and previews.
+
+## 1.2.1 (2026-12-13)
+
+- 草稿列表和批量删除确认框显示收件人、正文摘要和修改时间。同名草稿另有短编号。回复摘要略过自动引用的原文。
+- 修复部分 Web 版本中草稿和邮件的勾选框被隐藏的问题。
+- Restore visible checkboxes for drafts and messages in newer Web hosts.
+- Drafts and the batch confirmation show recipients, a text excerpt and the edit time. Matching subjects get short identifiers. Reply excerpts skip automatically quoted messages.
+
+## 1.2.0 (2026-12-13)
+
+- 首次打开邮件时，可以直接添加账号或使用本地通讯录。没有账号时，账号列表返回空结果。配置不完整和加载失败仍会提示并支持重试。
+- 账号表单移到通用设置之前。空白草稿留在本地，返回时可继续填写。窄屏下可直接切换六个功能页。
+- Start with an account form or local contacts. A new profile returns an empty account list. Invalid settings and failed requests still show recovery actions.
+- Account forms appear before general settings. Resume an unfinished draft and reach every tab in a narrow window.
 
 ## 1.1.4 (2026-12-12)
 

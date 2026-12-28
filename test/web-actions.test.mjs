@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { apply, EmailPool } from '../lib/index.js'
 import { OUTLOOK_OAUTH2_CLIENT_ID, parseAccountsYaml, parseServerPresets, PROVIDER_NAMES, PROVIDER_PRESETS, resolveEmailSettings, serializeAccountsYaml } from '../lib/config.js'
-import { oauth2TokenFile, readTokenStore, writeTokenStore } from '../lib/oauth2.js'
+import { oauth2Http, oauth2TokenFile, readTokenStore, writeTokenStore } from '../lib/oauth2.js'
 import { hostVerdict, postVerdict, SETTINGS_API_ROUTE } from '../lib/web.js'
 import { inspectSettingsReply } from './settings-reply.mjs'
 import { startSocks5Proxy } from './helpers/proxy-peer.mjs'
@@ -1085,7 +1085,7 @@ test('snapshot never leaks a password through the card list', async t => {
   // for a password account, where there is no login to describe.
   assert.deepEqual(
     Object.keys(card).sort(),
-    ['authKind', 'hasClientSecret', 'hasPassword', 'hasProxy', 'imap', 'inboxFolder', 'isDefault', 'name', 'oauthProvider', 'oauthState', 'pop3', 'provider', 'proxyMode', 'smtp', 'user'],
+    ['authKind', 'capability', 'hasClientSecret', 'hasPassword', 'hasProxy', 'imap', 'inboxFolder', 'isDefault', 'name', 'oauthProvider', 'oauthState', 'pop3', 'provider', 'proxyMode', 'smtp', 'user'],
   )
   assert.equal(card.authKind, 'password')
   assert.equal(card.oauthState, 'none')
@@ -1623,10 +1623,11 @@ function oauthFetch(t, handler) {
     }
   })
   const calls = []
-  t.mock.method(globalThis, 'fetch', async (url, init) => {
+  t.after(() => { delete oauth2Http.fetch })
+  oauth2Http.fetch = async (url, init) => {
     calls.push({ url: String(url), params: Object.fromEntries(new URLSearchParams(String(init?.body ?? ''))) })
     return await handler(calls[calls.length - 1])
-  })
+  }
   return calls
 }
 

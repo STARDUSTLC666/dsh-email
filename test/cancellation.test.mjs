@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { EmailPool, resolveEmailSettings } from '../lib/index.js'
@@ -5,7 +6,7 @@ import { EmailPool, resolveEmailSettings } from '../lib/index.js'
 const settings = resolveEmailSettings({ provider: 'qq', user: 'test@example.com', password: 'test' })
 
 test('pre-aborted email calls never start IMAP or SMTP', async () => {
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   pool.createImap = () => { assert.fail('IMAP must not connect') }
   pool.transporter = () => { assert.fail('SMTP must not connect') }
   const reason = new Error('cancel before email')
@@ -16,11 +17,13 @@ test('pre-aborted email calls never start IMAP or SMTP', async () => {
 })
 
 test('cancelling an active IMAP operation closes its connection and preserves the reason', async () => {
-  const pool = new EmailPool(settings)
+  const pool = authenticatedClient(new EmailPool(settings))
   const controller = new AbortController()
   const reason = new Error('cancel active IMAP')
   let closeCount = 0
   let rejectPending
+  // Route selection precedes createImap; isolate it as well so this fixture never dials a provider.
+  pool.selectImapRoute = async () => ({ route: 'direct' })
   pool.createImap = () => ({
     usable: true,
     async connect() {},
@@ -67,7 +70,7 @@ test('cancelling an active SMTP connection stops the local delivery', async t =>
     provider: 'qq', user: 'fixture@example.com', password: 'fixture-only',
     smtp: { host: '127.0.0.1', port: server.address().port, secure: false },
   })
-  const pool = new EmailPool(localSettings)
+  const pool = authenticatedClient(new EmailPool(localSettings))
   t.after(() => pool.dispose())
   const pending = pool.send(undefined, 'recipient@example.com', 'fixture', 'local only', undefined, [], controller.signal)
   await connected

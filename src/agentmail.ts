@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { takeOutgoingSendPermit, type OutgoingDispatch, type SendPermit } from './approval.js'
+import type { OutgoingCompletion } from './draft-store.js'
+import { writeDownloadedAttachment } from './mail-client.js'
 import { prepareMailBody } from './outgoing-body.js'
 import { richEmailBody } from './rich-body.js'
 import { createReadStream } from 'node:fs'
-import { mkdir, open, unlink } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import addressParser from 'nodemailer/lib/addressparser/index.js'
 import {
@@ -13,6 +15,7 @@ import {
 } from './parse.js'
 import { downloadPublicBytes } from './public-download.js'
 import type { ResolvedEmailConfig, ResolvedEmailSettings } from './config.js'
+import { fetchForAccount } from './network.js'
 import {
   assertRecipientsAllowed,
   normalizeRecipients,
@@ -59,8 +62,9 @@ export class AgentMailClient {
   >()
   constructor(
     private settings: ResolvedEmailSettings,
-    private fetcher: typeof fetch = globalThis.fetch,
+    private fetcher?: typeof fetch,
     private downloader = downloadPublicBytes,
+    private accountFetcher: typeof fetchForAccount = fetchForAccount,
   ) {}
   private account(name: string): ResolvedEmailConfig {
     const c = this.settings.accounts.get(name)
@@ -74,6 +78,7 @@ export class AgentMailClient {
     body?: object,
     signal?: AbortSignal,
     method = 'POST',
+    requestId?: string,
   ): Promise<any> {
     const cfg = this.account(name)
     if (
@@ -93,7 +98,7 @@ export class AgentMailClient {
     const serialized = body ? JSON.stringify(body) : undefined
     if (serialized && Buffer.byteLength(serialized) > 6_000_000)
       throw new Error('AgentMail 单次发送内容超过 6 MB，请缩小附件或正文')
-    const res = await this.fetcher(url, {
+    const init: RequestInit = {
       method: body ? method : 'GET',
       redirect: 'error',
       signal: AbortSignal.any([
@@ -105,12 +110,15 @@ export class AgentMailClient {
         ...(body
           ? {
               'content-type': 'application/json',
-              'Idempotency-Key': randomUUID(),
+              ...(requestId ? {'Idempotency-Key':requestId} : {}),
             }
           : {}),
       },
       body: serialized,
-    })
+    }
+    const res = await (this.fetcher
+      ? this.fetcher(url, init)
+      : this.accountFetcher({ accountId: name, input: cfg.network }, url, init))
     if (!res.ok) {
       await res.body?.cancel()
       throw new Error(
@@ -378,6 +386,19 @@ export class AgentMailClient {
       ...(action === 'move' ? { movedTo: 'Archive' } : {}),
     }
   }
+  async dispatchOutgoing(name:string,dispatch:OutgoingDispatch,permit:SendPermit,signal?:AbortSignal,freshReceipt?:(receipt:EmailSendResult & {requestId:string})=>void):Promise<OutgoingCompletion> {
+    const mail=await takeOutgoingSendPermit(permit,dispatch,signal)
+    if(mail.account!==name) throw Object.assign(new Error('Outgoing route changed'),{code:'AUTHORIZATION_REQUIRED'})
+    if(mail.envelope.some(row=>row.field==='bcc')) return {state:'blocked',precommit:true,reason:'BCC_UNSUPPORTED'}
+    const reply=mail.reply?.mode==='forward' ? undefined : mail.reply
+    const r=await this.request(name,reply ? '/messages/'+encodeURIComponent(this.id(reply.uid))+'/reply' : '/messages/send',{},
+      {to:mail.envelope.filter(row=>row.field==='to').map(row=>row.address),cc:mail.envelope.filter(row=>row.field==='cc').map(row=>row.address),
+       ...(!reply ? {subject:mail.subject} : {}), ...prepareMailBody(mail.text,mail.html),
+       attachments:mail.attachments.map(file=>({filename:file.filename,content:file.content.toString('base64')}))},signal,'POST',mail.requestId)
+    if(typeof r.message_id!=='string' || !r.message_id) return {state:'uncertain',reason:'API_RECEIPT_MISSING'}
+    freshReceipt?.({account:name,requestId:mail.requestId,messageId:r.message_id,accepted:mail.envelope.map(row=>row.address),rejected:[],response:'AgentMail 已接受提交；不表示收件方已投递成功'})
+    return {state:'submitted',accepted:mail.envelope.map(row=>row.address),rejected:[],receipt:{messageId:r.message_id}}
+  }
   async send(
     name: string,
     to: string,
@@ -389,52 +410,7 @@ export class AgentMailClient {
     reply?: { uid: MessageRef; folder: string },
     html?: string,
   ): Promise<EmailSendResult> {
-    await assertRecipientsAllowed(
-      to,
-      cc,
-      this.settings.recipientPolicies?.get(name),
-    )
-    const normalized = await normalizeRecipients(to, cc)
-    const toList = normalized
-        .filter((row) => row.field === 'to')
-        .map((row) => row.address),
-      ccList = normalized
-        .filter((row) => row.field === 'cc')
-        .map((row) => row.address)
-    if (!toList.length) throw new Error('请填写有效收件人')
-    if (
-      attachments.length > 10 ||
-      attachments.reduce((n, a) => n + a.content.length, 0) >
-        Math.min(this.settings.maxAttachmentBytes, 4 * 1024 * 1024)
-    )
-      throw new Error('AgentMail 附件总量最多 4 MiB，且不超过设置上限')
-    const r = await this.request(
-      name,
-      reply
-        ? '/messages/' + encodeURIComponent(this.id(reply.uid)) + '/reply'
-        : '/messages/send',
-      {},
-      {
-        to: toList,
-        ...(ccList.length ? { cc: ccList } : {}),
-        ...(!reply ? { subject } : {}),
-        ...prepareMailBody(text, html),
-        attachments: attachments.map((a) => ({
-          filename: a.filename,
-          content: a.content.toString('base64'),
-        })),
-      },
-      signal,
-    )
-    if (typeof r.message_id !== 'string')
-      throw new Error('AgentMail 未返回发送回执，请先核对已发送邮件再重试')
-    return {
-      account: name,
-      messageId: r.message_id,
-      accepted: normalized.map((row) => row.address),
-      rejected: [],
-      response: 'AgentMail 已接受提交；不表示收件方已投递成功',
-    }
+    throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
   }
   async downloadAttachment(
     name: string,
@@ -477,20 +453,7 @@ export class AgentMailClient {
         : workspace
           ? join(workspace, '.dsh-email-downloads')
           : this.settings.downloadDir
-    await mkdir(dir, { recursive: true })
-    const path = join(dir, randomUUID() + '-' + filename),
-      handle = await open(path, 'wx', 0o600)
-    try {
-      signal?.throwIfAborted()
-      await handle.writeFile(content)
-      signal?.throwIfAborted()
-    } catch (error) {
-      await handle.close()
-      await unlink(path).catch(() => {})
-      throw error
-    } finally {
-      await handle.close()
-    }
+    const path = await writeDownloadedAttachment(dir,filename,content,signal)
     return {
       account: name,
       uid,
@@ -510,29 +473,7 @@ export class AgentMailClient {
     signal?: AbortSignal,
     html?: string,
   ) {
-    await assertRecipientsAllowed(
-      to,
-      cc,
-      this.settings.recipientPolicies?.get(name),
-    )
-    const attachments = []
-    let bytes = 0
-    for (const path of paths) {
-      const chunks: Buffer[] = []
-      signal?.throwIfAborted()
-      for await (const chunk of createReadStream(path, { signal })) {
-        const data = Buffer.from(chunk)
-        bytes += data.length
-        if (bytes > Math.min(this.settings.maxAttachmentBytes, 4 * 1024 * 1024))
-          throw new Error('AgentMail 附件总量最多 4 MiB')
-        chunks.push(data)
-      }
-      attachments.push({
-        filename: basename(path),
-        content: Buffer.concat(chunks),
-      })
-    }
-    return this.send(name, to, subject, text, cc, attachments, signal, undefined, html)
+    throw Object.assign(new Error('A current outgoing invocation is required'),{code:'AUTHORIZATION_REQUIRED'})
   }
   async watch(
     name: string,

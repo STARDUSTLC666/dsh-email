@@ -132,6 +132,9 @@ export const sendSchema = {
   properties: {
     account: { type: 'string' },
     messageId: { type: 'string' },
+    requestId: {type:'string'},
+    state: {type:'string',enum:['blocked','failed','submitting','submitted','uncertain']},
+    reason: {type:'string'},
     accepted: strArray,
     rejected: strArray,
     response: { type: 'string' },
@@ -292,8 +295,13 @@ export function renderSearch(value: EmailSearchResult): TextBlock[] {
 }
 
 export function renderSend(value: EmailSendResult): TextBlock[] {
+  if(value.state && value.state!=='submitted') return oneText('账号 '+value.account+'，requestId: '+value.requestId+'，发送状态：'+value.state+'（'+(value.reason || '')+'）。结果待核对时请先检查邮箱，勿自动重发。')
+  if(value.submission?.transport==='graph') {
+    const trace=value.submission
+    return oneText('账号 '+value.account+' 已提交至 Microsoft Graph；收件人：'+(trace.recipients??value.accepted).join(', ')+'。')
+  }
   const rejected = value.rejected.length > 0 ? '；被拒：' + value.rejected.join(', ') : ''
-  return oneText('账号 ' + value.account + ' 邮件已发送，messageId: ' + value.messageId + '；服务器接受：' + value.accepted.join(', ') + rejected + '；服务器响应：' + value.response + sentCopyNote(value))
+  return oneText('账号 ' + value.account + ' 邮件已提交（提交回执不代表最终投递），messageId: ' + value.messageId + '；服务器接受：' + value.accepted.join(', ') + rejected + '；服务器响应：' + value.response + sentCopyNote(value))
 }
 
 function sentCopyNote(value: EmailSendResult): string {
@@ -334,6 +342,7 @@ export function renderMark(value: EmailMarkResult): TextBlock[] {
 }
 
 export function renderReply(value: EmailReplyResult): TextBlock[] {
+  if(value.submission?.transport==='graph' || value.state && value.state!=='submitted') return renderSend(value)
   const rejected = value.rejected.length > 0 ? '；被拒：' + value.rejected.join(', ') : ''
   const cc = value.cc ? '，抄送 ' + value.cc : ''
   return oneText('账号 ' + value.account + ' 已' + REPLY_LABELS[value.mode] + ' uid=' + value.originalUid + ' 的邮件：收件人 ' + value.to.join(', ') + cc + '，主题「' + value.subject + '」，messageId: ' + value.messageId + rejected + sentCopyNote(value))
@@ -372,6 +381,9 @@ export const replySchema = {
     mode: { type: 'string' },
     originalUid: { oneOf: [{ type: 'integer' }, { type: 'string' }] },
     messageId: { type: 'string' },
+    requestId: {type:'string'},
+    state: {type:'string',enum:['blocked','failed','submitting','submitted','uncertain']},
+    reason: {type:'string'},
     accepted: strArray,
     rejected: strArray,
     response: { type: 'string' },
@@ -466,6 +478,8 @@ export const parameters = {
     account: { type: 'string', description: ACCOUNT_HINT },
   }),
   "email_send": compileParameters({
+    bcc: {type:'string',description:'Hidden recipients; included in the envelope and excluded from message headers'},
+    requestId: {type:'string',description:'Stable UUID for this immutable send intent; omit to allocate one separately'},
     to: { type: 'string', required: true, description: 'Recipient(s), comma-separated' },
     subject: { type: 'string', required: true, description: 'Email subject' },
     text: { type: 'string', description: 'Plain-text body' },
@@ -477,6 +491,8 @@ export const parameters = {
     account: { type: 'string', description: ACCOUNT_HINT },
   }),
   "email_reply": compileParameters({
+    bcc: {type:'string',description:'Hidden recipients; included in the envelope and excluded from message headers'},
+    requestId: {type:'string',description:'Stable UUID for this immutable send intent; omit to allocate one separately'},
     uid: { type: ['integer', 'string'], required: true, description: 'IMAP positive integer uid or unchanged AgentMail string message_id to answer/forward, from email_list or email_search' },
     text: { type: 'string', description: 'The new text to write; the original is quoted below it automatically. Provide text or html.' },
     html: { type: 'string', description: 'Optional HTML body; a safe original quote is appended automatically. Preserves thread headers.' },

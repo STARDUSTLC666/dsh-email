@@ -93,6 +93,8 @@ test('selecting the custom server reveals incoming/outgoing endpoint fields and 
   assert.ok(textInput(view, 'SMTP 发信服务器（留空沿用收信服务器）'), 'the card renders an SMTP outgoing-server field')
   assert.match(strings(view.render()), /内网或自建邮件服务器/)
 
+  view.find(view.render(), node => node.type === 'input' && node.props.type === 'email').props.onChange({ target: { value: 'me@corp.example' } })
+  assert.equal(saves.length, 0, 'the mailbox address alone is not a server')
   textInput(view, 'IMAP 收信服务器').props.onChange({ target: { value: 'imap.corp.example' } })
   assert.equal(states.at(-1), false, 'filling the incoming server completes the card')
   assert.equal(saves.length, 1)
@@ -138,6 +140,8 @@ test('the account editor uses pasted ports when blank and preserves independent 
   view.find(view.render(), node => node.type === 'button' && node.children.includes('+ 添加账号')).props.onClick()
   providerSelect(view).props.onChange({ target: { value: '__custom__' } })
   textInput(view, 'IMAP 收信服务器').props.onChange({ target: { value: 'imap.corp.example' } })
+  assert.equal(saves.length, 0, 'a server without a mailbox stays local')
+  view.find(view.render(), node => node.type === 'input' && node.props.type === 'email').props.onChange({ target: { value: 'me@corp.example' } })
   assert.equal(states.at(-1), false)
   assert.equal(saves.length, 1)
 

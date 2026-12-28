@@ -1,3 +1,4 @@
+import { authenticatedClient } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm, writeFile } from 'node:fs/promises'
@@ -10,6 +11,7 @@ import {
   resolveEmailSettings,
   EmailPool,
 } from '../lib/index.js'
+import { attachDraftOutgoing, authenticatedDraftClient } from './draft-auth-fixture.mjs'
 
 async function fixture(t, options = {}) {
   const root = await mkdtemp(join(import.meta.dirname, '.mailbox-fixture-'))
@@ -36,7 +38,7 @@ async function fixture(t, options = {}) {
     attachments: [],
     truncated: false,
   }
-  const service = new EmailService(settings)
+  const service = authenticatedClient(new EmailService(settings))
   t.after(() => service.dispose())
   service.read = async () => original
   const pool = {
@@ -80,10 +82,11 @@ async function fixture(t, options = {}) {
       },
       { store },
     ),
-    backend = new EmailMailboxBackend(runtime, drafts)
+    draftsClient = (attachDraftOutgoing(runtime, store), authenticatedDraftClient(drafts).client),
+    backend = new EmailMailboxBackend(runtime, draftsClient)
   return {
     backend,
-    drafts,
+    drafts: draftsClient,
     store,
     calls,
     original,
@@ -233,13 +236,13 @@ test('AgentMail draft attachments fail before preview or submission at the API l
 })
 
 test('IMAP reviewed replies retain thread headers and reject a renumbered mailbox before sending', async () => {
-  const pool = new EmailPool(
+  const pool = authenticatedClient(new EmailPool(
     resolveEmailSettings({
       provider: 'qq',
       user: 'a@qq.com',
       password: 'synthetic',
     }),
-  )
+  ))
   let sent = [],
     currentValidity = 8
   pool.withImap = async (account, folder, run) => {

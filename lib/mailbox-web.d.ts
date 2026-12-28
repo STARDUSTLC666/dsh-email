@@ -7,22 +7,11 @@ export declare class EmailMailboxBackend {
     private runtime;
     private drafts;
     private download;
-    /**
-     * Local address book. Omitted by embedders and protocol fixtures that do not
-     * want a browser-only, filesystem-backed side effect; the contacts actions
-     * then answer with a clear error and message harvesting is skipped.
-     */
     private contacts?;
     private moves;
     private images;
     private folderTickets;
-    constructor(runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getPool'>, drafts: EmailDraftBackend, download?: typeof downloadPublicBytes, 
-    /**
-     * Local address book. Omitted by embedders and protocol fixtures that do not
-     * want a browser-only, filesystem-backed side effect; the contacts actions
-     * then answer with a clear error and message harvesting is skipped.
-     */
-    contacts?: ContactsStore | undefined);
+    constructor(runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getMailboxSettings' | 'getPool'>, drafts: EmailDraftBackend, download?: typeof downloadPublicBytes, contacts?: ContactsStore | undefined);
     /** The browser actions the address book needs; independent of any mail account. */
     private addressBook;
     /** Every address this installation owns, so reading own mail never self-adds. */

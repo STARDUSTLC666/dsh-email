@@ -5,7 +5,7 @@ const ROOT = 'https://graph.microsoft.com/v1.0'
 const ENTRY = ['User.Read', 'Mail.Read'] as const
 const WRITE = ['User.Read', 'Mail.ReadWrite', 'Mail.Send'] as const
 const MAX_RESPONSE = 2 * 1024 * 1024
-const MAX_MIME = 3 * 1024 * 1024
+const MAX_ATTACHMENT = 3 * 1024 * 1024
 
 export const graphScopes = (write: boolean) => ['offline_access', ...(write ? WRITE : ENTRY).map(s => 'https://graph.microsoft.com/' + s)].join(' ')
 
@@ -37,7 +37,7 @@ export class GraphRequestError extends Error {
 }
 
 export type GraphFetch = (input: URL, init: RequestInit, proxy?: string) => Promise<Response>
-type Operation = { method?: 'GET' | 'PATCH' | 'POST'; body?: string; contentType?: string; accepted?: readonly number[]; max?: number; signal?: AbortSignal }
+type Operation = { method?: 'GET' | 'PATCH' | 'POST'; body?: string; accepted?: readonly number[]; max?: number; signal?: AbortSignal }
 const fixedFields = 'id,parentFolderId,subject,from,toRecipients,ccRecipients,receivedDateTime,isRead,hasAttachments,flag,bodyPreview'
 export class ExchangeOnlineGraph {
   constructor(
@@ -64,7 +64,7 @@ export class ExchangeOnlineGraph {
         headers: {
           Authorization: 'Bearer ' + token,
           Prefer: 'IdType="ImmutableId", outlook.body-content-type="text"',
-          ...(options.body !== undefined ? { 'Content-Type': options.contentType ?? 'application/json' } : {}),
+          ...(options.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
         },
         ...(options.body !== undefined ? { body: options.body } : {}),
       }, this.proxy)
@@ -76,7 +76,7 @@ export class ExchangeOnlineGraph {
       void response.body?.cancel().catch(() => {})
       throw new GraphRequestError(response.status, method !== 'GET' && response.status >= 500)
     }
-    if (response.status === 202 || response.status === 204) {
+    if (response.status === 204) {
       void response.body?.cancel().catch(() => {})
       return {}
     }
@@ -123,7 +123,7 @@ export class ExchangeOnlineGraph {
   }
 
   async download(id: string, attachment: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer> {
-    const cap = Math.min(MAX_MIME, maxBytes)
+    const cap = Math.min(MAX_ATTACHMENT, maxBytes)
     if (!Number.isSafeInteger(cap) || cap < 1) throw new Error('Invalid Microsoft Graph attachment limit.')
     const doc = await this.request('/me/messages/' + segment(id) + '/attachments/' + segment(attachment), {}, { max: 4 * Math.ceil(cap / 3) + 8192, signal })
     if (doc['@odata.type'] !== '#microsoft.graph.fileAttachment' || typeof doc.contentBytes !== 'string' || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(doc.contentBytes)) {
@@ -141,11 +141,5 @@ export class ExchangeOnlineGraph {
 
   async move(id: string, folder: string, signal?: AbortSignal) {
     return this.request('/me/messages/' + segment(id) + '/move', {}, { method: 'POST', body: JSON.stringify({ destinationId: folder }), accepted: [201], signal })
-  }
-
-  async sendMime(message: Buffer, signal?: AbortSignal) {
-    if (message.length < 1 || 4 * Math.ceil(message.length / 3) > MAX_MIME) throw new Error('Message exceeds the Microsoft Graph preview size limit.')
-    await this.request('/me/sendMail', {}, { method: 'POST', body: message.toString('base64'), contentType: 'text/plain', accepted: [202], signal })
-    return { accepted: true as const }
   }
 }

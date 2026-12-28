@@ -21,7 +21,4 @@ export declare class ExchangeOnlineGraph {
     download(id: string, attachment: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer>;
     mark(id: string, key: 'read' | 'unread' | 'star' | 'unstar', signal?: AbortSignal): Promise<void>;
     move(id: string, folder: string, signal?: AbortSignal): Promise<Record<string, unknown>>;
-    sendMime(message: Buffer, signal?: AbortSignal): Promise<{
-        accepted: true;
-    }>;
 }

@@ -1,3 +1,4 @@
+import { authenticatedMockTools } from './authenticated-send-fixture.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { buildEmailTools } from '../lib/tools.js'
@@ -20,7 +21,7 @@ function toolFor(sent) {
     },
     watch() {},
   }
-  return buildEmailTools(runtime).find(def => def.name === 'email_send')
+  return authenticatedMockTools(runtime, buildEmailTools(runtime)).find(def => def.name === 'email_send')
 }
 
 test('email_send refuses a call with neither text nor html instead of delivering a blank message', async () => {

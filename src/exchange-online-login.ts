@@ -1,16 +1,18 @@
+import { homedir } from 'node:os'
+import type { ResolvedEmailConfig } from './config.js'
 import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import lockfile from 'proper-lockfile'
 import { MicrosoftBrowserOAuth } from './microsoft-browser-oauth.js'
 import { readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
-import { fetchWithProxy } from './proxy.js'
+import { createOAuthFetcher, oauthNetworkContext, type NetworkInput, type OAuthHttpDependencies } from './network.js'
 import { readBoundedText } from './loopback-oauth.js'
 import { assertGraphScopes, ExchangeOnlineGraph, graphScopes } from './exchange-online-graph.js'
 
 const tokenUrl = 'https://login.microsoftonline.com/organizations/oauth2/v2.0/token'
 const authorizeUrl = 'https://login.microsoftonline.com/organizations/oauth2/v2.0/authorize'
-type Config = { user: string; clientId?: string; proxy?: string; write?: boolean }
+type Config = { user: string; clientId?: string; proxy?: string; network?: NetworkInput; write?: boolean }
 type Document = { version: 1; access: string; refresh: string; expiresAt: number; scope: string }
 
 function normalizedClient(config: Config) {
@@ -37,21 +39,25 @@ function tokenDocument(doc: Record<string, unknown>, write: boolean, previous?: 
 
 export class ExchangeOnlineLogin {
   private readonly refreshed = new Map<string, Promise<string>>()
-  private readonly readFlow = this.createFlow(false)
-  private readonly writeFlow = this.createFlow(true)
+  private readonly readFlow: MicrosoftBrowserOAuth
+  private readonly writeFlow: MicrosoftBrowserOAuth
 
-  constructor(private readonly directory: () => string, private readonly fetcher: typeof fetchWithProxy = fetchWithProxy) {}
+  constructor(private readonly directory: () => string, private readonly proxyFetch?: OAuthHttpDependencies['proxyFetch']) {
+    this.readFlow = this.createFlow(false)
+    this.writeFlow = this.createFlow(true)
+  }
 
   private createFlow(write: boolean) {
     return new MicrosoftBrowserOAuth({
       authorizeEndpoint: authorizeUrl,
       tokenEndpoint: tokenUrl,
       scopeText: graphScopes(write),
-      proxyFetch: (url, init, proxy) => this.fetcher(url, init, proxy),
-      verifyMailbox: async (user, token, proxy, scope) => {
+      proxyFetch: this.proxyFetch,
+      verifyMailbox: async (user, token, proxy, scope, context = oauthNetworkContext(user, { proxy })) => {
         assertGraphScopes(scope, write)
         if (!checkedToken(token)) throw new Error('Invalid Microsoft Graph access token.')
-        await new ExchangeOnlineGraph(async () => token, false, proxy, (url, init, p) => this.fetcher(url, init, p)).verify(user)
+        const fetcher = createOAuthFetcher({ proxyFetch: this.proxyFetch })
+        await new ExchangeOnlineGraph(async () => token, false, proxy, (url, init, p) => fetcher(context, url, init, p)).verify(user)
       },
       persist: (name, login, response) => {
         const file = this.file(name, { ...login, write })
@@ -104,7 +110,7 @@ export class ExchangeOnlineLogin {
 
   logout(name: string, config: Config) {
     this.cancel(name)
-    if (!config.clientId) return
+    try { normalizedClient(config) } catch { return } // Invalid IDs can never have a token file.
     for (const write of [false, true]) {
       const file = this.file(name, { ...config, write })
       if (!existsSync(file)) continue
@@ -120,20 +126,22 @@ export class ExchangeOnlineLogin {
     if (prior.expiresAt > Date.now() + 120000) return prior.access
     const running = this.refreshed.get(file)
     if (running) return running
-    const job = this.refresh(file, config).finally(() => this.refreshed.delete(file))
+    const job = this.refresh(name, file, config).finally(() => this.refreshed.delete(file))
     this.refreshed.set(file, job)
     return job
   }
 
-  private async refresh(file: string, config: Config) {
-    const unlock = await lockfile.lock(file, { realpath: false })
+  private async refresh(name: string, file: string, config: Config) {
+    // Serialize renewals, but never hold the credential lock while waiting for the network.
+    const unlock = await lockfile.lock(file + '.refresh', { realpath: false })
     try {
       const prior = this.read(file, !!config.write)
       if (!prior) throw new Error('Microsoft Graph sign-in was removed.')
       if (prior.expiresAt > Date.now() + 120000) return prior.access
       let next: Document
       try {
-        const response = await this.fetcher(tokenUrl, {
+        const fetcher = createOAuthFetcher({ proxyFetch: this.proxyFetch })
+        const response = await fetcher(oauthNetworkContext(name, config), tokenUrl, {
           method: 'POST', redirect: 'error', signal: AbortSignal.timeout(15000),
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({ grant_type: 'refresh_token', client_id: normalizedClient(config), refresh_token: prior.refresh, scope: graphScopes(!!config.write) }).toString(),
@@ -142,8 +150,19 @@ export class ExchangeOnlineLogin {
         if (!response.ok || !body || typeof body !== 'object' || Array.isArray(body)) throw new Error()
         next = tokenDocument(body as Record<string, unknown>, !!config.write, prior)
       } catch { throw new Error('Microsoft Graph could not renew authorization. Check your connection or sign in again.') }
-      writeOAuth2Document(file, next)
-      return next.access
+      // An account edit, logout or new login may have won the race against this request.
+      const release = lockfile.lockSync(file, { realpath: false })
+      try {
+        const current = this.read(file, !!config.write)
+        if (!current || current.refresh !== prior.refresh || current.access !== prior.access || current.expiresAt !== prior.expiresAt) {
+          throw new Error('Microsoft Graph sign-in changed during renewal.')
+        }
+        writeOAuth2Document(file, next)
+        return next.access
+      } finally { release() }
     } finally { await unlock() }
   }
 }
+
+export const graphLogin = new ExchangeOnlineLogin(() => join(process.env.DSH_HOME ?? join(homedir(), '.dsh'), 'data', 'dsh-email', 'graph-oauth'))
+export const graphAuth = (cfg: ResolvedEmailConfig) => ({ user: cfg.user, clientId: cfg.clientId, proxy: cfg.proxy, network: cfg.network, write: cfg.graphWrite })
