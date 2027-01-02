@@ -8,7 +8,11 @@ export function installScheduleApproval(ctx: any, backend: Backend): void {
         if (exec.name !== 'email_schedule' || exec.arguments?.action !== 'schedule')
             return next();
         try { return await backend.approveSchedule(exec,next,ctx.get('approval')); }
-        catch { return {kind:'deny',reason:'定时发送尚未确认或草稿已改变，请重新确认。'}; }
+        catch (error) {
+            if ((error as {code?:string} | null)?.code === 'FILE_ACCESS_DENIED')
+                return {kind:'deny',reason:'定时发送无法访问附件，请检查当前会话工作目录和允许访问的目录。'};
+            return {kind:'deny',reason:'定时发送尚未确认或草稿已改变，请重新确认。'};
+        }
     }, { prepend: true });
 }
 export function scheduleTool(backend: Backend): EmailToolDefinition {
