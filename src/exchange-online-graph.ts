@@ -124,7 +124,7 @@ export class ExchangeOnlineGraph {
       throw new Error('Only standard Microsoft Graph file attachments are supported.')
     }
     const bytes = Buffer.from(doc.contentBytes, 'base64')
-    if (bytes.length > cap) throw new Error('Microsoft Graph attachment exceeds the preview size limit.')
+    if (bytes.length > cap) throw new Error('Microsoft Graph attachment exceeds the download size limit.')
     return bytes
   }
 

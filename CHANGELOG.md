@@ -1,5 +1,13 @@
 # 更新记录
 
+## 1.7.0 (2027-01-02)
+
+- 在「邮件 → 添加邮箱账号」中，单位自建邮箱选 [Exchange（EWS）](https://github.com/STARDUSTLC666/dsh-email/blob/v1.7.0/docs/EXCHANGE.md)，微软国际公有云的工作或学校邮箱选 [Microsoft 365（Graph）](https://github.com/STARDUSTLC666/dsh-email/blob/v1.7.0/docs/EXCHANGE-ONLINE-GRAPH.md)。Graph 默认只读，修改或发信需主动勾选并重新授权。
+- 已有 Outlook、Gmail、IMAP、POP3 账号和本地草稿无需迁移。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- 目前只用模拟邮箱验证了 Exchange。欢迎用单位允许的测试邮箱试用，在 [#73](https://github.com/STARDUSTLC666/dsh-email/issues/73) 留下邮箱类型、DSH 和插件版本、复现步骤及脱敏错误码。请勿公开账号、凭据、内网地址、邮件内容或原始日志。
+- Choose Exchange (EWS) for on-premises servers or Microsoft 365 (Graph) for work or school mailboxes in the Microsoft public cloud. Graph starts read-only. Changes and sending require a new sign-in. Existing accounts and drafts need no migration.
+- Exchange testing has used simulated mailboxes. Please share steps and redacted error codes from authorized test accounts in [#73](https://github.com/STARDUSTLC666/dsh-email/issues/73). Keep credentials, addresses, logs and messages private.
+
 ## 1.7.0-preview.1 (2027-01-02)
 
 - 单个插件同时提供 [自建 Exchange（EWS）](https://github.com/STARDUSTLC666/dsh-email/blob/v1.7.0-preview.1/docs/EXCHANGE.md) 和 [Microsoft 365（Graph）](https://github.com/STARDUSTLC666/dsh-email/blob/v1.7.0-preview.1/docs/EXCHANGE-ONLINE-GRAPH.md) 两种账号。预览版用于授权测试，尚未用真实企业邮箱验收。见 [#73](https://github.com/STARDUSTLC666/dsh-email/issues/73)。

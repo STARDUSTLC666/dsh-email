@@ -152,7 +152,7 @@ export class EmailService {
     return { ...options, locale: options.locale || configured || this.locale() || 'zh', timeZone: options.timeZone || cfg.replyTimeZone || undefined }
   }
   async prepareReply(account: string | undefined, folder: string, uid: MessageRef, mode: EmailReplyMode, text: string, to: string, cc?: string, signal?: AbortSignal, options: ReplyOptions = {}) {
-    if (this.graph(account)) throw new Error('Threaded replies are not yet available on the Graph preview.')
+    if (this.graph(account)) throw new Error('Threaded replies are not yet available for Microsoft 365 (Graph).')
     // 组一封回复草稿不是「用户打开了邮件」：审批预览（approval）会在用户按下
     // 同意之前就先准备这一封，用户还能拒绝；拒绝后原邮件仍是未读。所以这里必须
     // 显式 markRead:false，否则未读数、email_watch 与弹窗都会先被清掉。
@@ -330,7 +330,7 @@ export class EmailService {
   }
   readInlineAttachment(ref: InlineAttachmentRef, byteLimit: number, signal?: AbortSignal): Promise<Buffer> {
     const { account, folder, uid, uidValidity, index, attachment } = ref
-    if (this.graph(account)) throw new Error('Inline rendering is not available in the Graph preview.')
+    if (this.graph(account)) throw new Error('Inline rendering is not available for Microsoft 365 (Graph).')
     if (this.usesPop3(account)) return this.pop3.readInlineAttachment(account, folder, uid, index, attachment.contentId, byteLimit, signal)
     if (this.usesEws(account)) return this.ews.readInlineAttachment(account, folder, uid, index, attachment.contentId, byteLimit, signal)
     if (this.usesApi(account)) throw new Error('此邮箱服务未提供内嵌附件的 Content-ID')
@@ -410,14 +410,14 @@ export class EmailService {
     throw Object.assign(new Error('A current outgoing invocation is required; use sendIntent with a broker context'),{code:'AUTHORIZATION_REQUIRED'})
   }
   unseenUids(...args: Parameters<EmailPool['unseenUids']>) {
-    if (this.graph(args[0])) throw new Error('Background watch is not available in the Graph preview.')
+    if (this.graph(args[0])) throw new Error('Background watch is not available for Microsoft 365 (Graph).')
     if (this.usesPop3(args[0])) throw new Error('POP3 使用独立 UIDL 新邮件游标，不提供服务器未读状态')
     if (this.usesApi(args[0])) throw new Error('AgentMail 使用独立的新邮件游标')
     if (this.usesEws(args[0])) throw new Error('Exchange 使用独立的新邮件游标 / Exchange uses its own new-mail cursor')
     return this.imap.unseenUids(...args)
   }
   fetchByUids(...args: Parameters<EmailPool['fetchByUids']>) {
-    if (this.graph(args[0])) throw new Error('Background watch is not available in the Graph preview.')
+    if (this.graph(args[0])) throw new Error('Background watch is not available for Microsoft 365 (Graph).')
     if (this.usesPop3(args[0])) throw new Error('POP3 请使用列表中的完整 uid，不使用 IMAP 数字 UID')
     if (this.usesEws(args[0])) throw new Error('Exchange 请使用列表中的 uid，不使用 IMAP 数字 UID / Use the uid from the Exchange list')
     if (this.usesApi(args[0]))
@@ -433,7 +433,7 @@ export class EmailService {
     scope: string,
     signal?: AbortSignal,
   ) {
-    if (this.graph(account)) throw new Error('Background watch is not available in the Graph preview.')
+    if (this.graph(account)) throw new Error('Background watch is not available for Microsoft 365 (Graph).')
     if (this.usesPop3(account)) return this.pop3.watch(this.name(account), this.folder(account, folder), limit, scope, signal)
     if (this.usesEws(account)) return this.ews.watch(this.name(account), this.folder(account, folder), limit, scope, signal)
     return this.usesApi(account)

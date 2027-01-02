@@ -126,7 +126,7 @@ test('Outlook offers bilingual Exchange guidance beside the account login method
     assert.equal(Boolean(view.find(advanced, isHelp)), false, 'Exchange guidance is outside advanced settings')
     assert.equal(Boolean(help.props.open), false, 'the optional help starts collapsed')
     assert.ok(view.text(tree, hint), locale + ': the selector explains how to choose a login method')
-    assert.ok(view.text(help, /Microsoft 365.*Exchange Online/))
+    assert.ok(view.text(help, /Microsoft 365.*Exchange Online.*Graph.*(?:只读|read-only)/))
     assert.ok(view.text(help, /IMAP.*SMTP AUTH/))
     assert.ok(view.text(help, custom))
     assert.ok(view.text(help, /EWS.*MAPI/))

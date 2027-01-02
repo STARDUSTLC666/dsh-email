@@ -163,7 +163,7 @@ work:
 
 ### 公司自建 Exchange（EWS）
 
-公司自建的 Exchange Server 没开 IMAP/SMTP 时，「服务商」选「Exchange（公司自建，EWS）」，填 Exchange 服务器地址（网页版 Outlook 的网址或服务器名）和域账号密码，必要时填「域\用户名」形式的 Windows 登录名。收发都走 EWS，发出的邮件由 Exchange 存入「已发送邮件」。账号写法、支持范围与排错见 [Exchange 说明](EXCHANGE.md)。Microsoft 365 邮箱请选 Outlook。
+公司自建的 Exchange Server 没开 IMAP/SMTP 时，「服务商」选「Exchange（公司自建，EWS）」，填 Exchange 服务器地址（网页版 Outlook 的网址或服务器名）和域账号密码，必要时填「域\用户名」形式的 Windows 登录名。收发都走 EWS，发出的邮件由 Exchange 存入「已发送邮件」。账号写法、支持范围与排错见 [Exchange 说明](EXCHANGE.md)。Microsoft 365 工作或学校邮箱可选 [Microsoft 365（Graph）](EXCHANGE-ONLINE-GRAPH.md)。使用 IMAP/SMTP 的 Outlook 账号保留原配置。
 
 ### 邮箱服务器自动识别
 

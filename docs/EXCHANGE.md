@@ -7,7 +7,7 @@
 ## 适用范围
 
 - Exchange Server 2013 SP1 及以上版本（含 2016、2019 与 Subscription Edition）。
-- Microsoft 365 工作或学校账号可选 [Microsoft 365（Graph 预览）](EXCHANGE-ONLINE-GRAPH.md)。需要保留 IMAP/SMTP 的用户仍可选择 Outlook。
+- Microsoft 365 工作或学校账号可选 [Microsoft 365（Graph）](EXCHANGE-ONLINE-GRAPH.md)。需要保留 IMAP/SMTP 的用户仍可选择 Outlook。
 - 服务器需要接受 NTLM（Windows 集成身份验证）或管理员开启的 Basic 认证。只接受 Kerberos、智能卡或 ADFS 表单登录的服务器无法使用。
 
 ## 添加账号

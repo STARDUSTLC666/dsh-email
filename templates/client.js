@@ -4036,7 +4036,7 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
         function providerOptions(presets) {
             const out = PROVIDERS.map(([value, labelKey]) => ({ value, label: t(labelKey) }));
             out.push({ value: EXCHANGE_PROVIDER, label: dt("Exchange（公司自建，EWS）", "Exchange (on-premises, EWS)") });
-            out.push({ value: "exchange-graph", label: dt("Microsoft 365（Graph 预览）", "Microsoft 365 (Graph preview)") });
+            out.push({ value: "exchange-graph", label: dt("Microsoft 365（Graph）", "Microsoft 365 (Graph)") });
             out.push({ value: "agentmail", label: "AgentMail (US API)" }, { value: "agentmail-eu", label: "AgentMail (EU API)" });
             // 内网/自建服务器没有预设名可用：选中它以后端点在卡片里直接填，
             // 账号的 imap/smtp 段就是端点的存放处。
@@ -5596,8 +5596,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                             h("label", null, dt("Exchange 服务器地址", "Exchange server address")),
                                             fieldInput("text", draft.ewsUrl, (v) => patchDraft(name, { ewsUrl: v }), "mail.corp.example"),
                                             h("div", { className: "dshe-hint" }, dt(
-                                                "填写单位提供的 EWS 或网页版 Outlook 地址，也可以填服务器名。Microsoft 365 工作或学校邮箱请选「Microsoft 365（Graph 预览）」。",
-                                                "Enter your organization's EWS or Outlook Web address, or its server name. For Microsoft 365 work or school mailboxes choose Microsoft 365 (Graph preview)."
+                                                "填写单位提供的 EWS 或网页版 Outlook 地址，也可以填服务器名。Microsoft 365 工作或学校邮箱请选「Microsoft 365（Graph）」。",
+                                                "Enter your organization's EWS or Outlook Web address, or its server name. For Microsoft 365 work or school mailboxes choose Microsoft 365 (Graph)."
                                             )),
                                         ]),
                                         h("div", { key: "ews-login", className: "dshe-field" }, [
@@ -5694,8 +5694,8 @@ window.__ModuleLoader__.load({ id: "dsh-email", factory: (require) => {
                                         draft.provider === "outlook" && h("details", { className: "dshe-details" }, [
                                             h("summary", null, dt("公司 Exchange 邮箱怎么连？", "How do I connect a work Exchange mailbox?")),
                                             h("p", { className: "dshe-hint" }, dt(
-                                                "Microsoft 365（Exchange Online）选 Outlook；如果组织限制收发邮件，请让管理员确认 IMAP 和 SMTP AUTH 权限。公司自己部署的 Exchange 选「Exchange（公司自建，EWS）」，填网页版 Outlook 的地址和公司账号密码即可；管理员开放了 IMAP/SMTP 的，也可以选「自定义服务器」。本插件不使用 MAPI。",
-                                                "Choose Outlook for Microsoft 365 (Exchange Online). If your organization restricts mail access, ask your administrator to check IMAP and SMTP AUTH permissions. For an on-premises Exchange server choose “Exchange (on-premises, EWS)” and enter the Outlook on the web address with your work password; if your administrator enabled IMAP/SMTP, Custom server works too. The plugin does not use MAPI."
+                                                "Microsoft 365（Exchange Online）的工作或学校邮箱可选「Microsoft 365（Graph）」，默认只读。已有 Outlook 账号可继续使用 IMAP 和 SMTP AUTH。单位自建服务器选「Exchange（公司自建，EWS）」。已开放 IMAP/SMTP 也可选「自定义服务器」。本插件不使用 MAPI。",
+                                                "For Microsoft 365 (Exchange Online) work or school accounts, choose Microsoft 365 (Graph). It starts read-only. Existing Outlook accounts can keep using IMAP and SMTP AUTH. For on-premises Exchange, choose Exchange (on-premises, EWS) or Custom server if IMAP/SMTP is enabled. The plugin does not use MAPI."
                                             )),
                                         ]),
                                     ]),

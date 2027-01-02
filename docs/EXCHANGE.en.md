@@ -7,7 +7,7 @@ Self-hosted Exchange Server often has IMAP and POP3 turned off while Outlook on 
 ## Scope
 
 - Exchange Server 2013 SP1 or later, including 2016, 2019 and Subscription Edition.
-- For Microsoft 365 work or school accounts, choose [Microsoft 365 (Graph preview)](EXCHANGE-ONLINE-GRAPH.md). Existing Outlook accounts can keep using IMAP/SMTP.
+- For Microsoft 365 work or school accounts, choose [Microsoft 365 (Graph)](EXCHANGE-ONLINE-GRAPH.md). Existing Outlook accounts can keep using IMAP/SMTP.
 - The server must accept NTLM (Windows Integrated Authentication) or Basic authentication enabled by the administrator. Servers that accept only Kerberos, smart cards or ADFS forms sign-in cannot be used.
 
 ## Add the account

@@ -161,7 +161,7 @@ The existing **Server presets (custom providers, advanced)** feature is unchange
 
 ### On-premises Exchange (EWS)
 
-When a self-hosted Exchange Server has IMAP/SMTP turned off, choose **Exchange (on-premises, EWS)** as the provider. Enter the Exchange server address (the Outlook on the web address or the server name) and your domain password, plus a Windows sign-in name such as `DOMAIN\user` if needed. Mail is received and sent through EWS, and Exchange saves sent mail in Sent Items. See [Exchange](EXCHANGE.en.md) for the account fields, scope and troubleshooting. For Microsoft 365 mailboxes choose Outlook.
+When a self-hosted Exchange Server has IMAP/SMTP turned off, choose **Exchange (on-premises, EWS)** as the provider. Enter the Exchange server address (the Outlook on the web address or the server name) and your domain password, plus a Windows sign-in name such as `DOMAIN\user` if needed. Mail is received and sent through EWS, and Exchange saves sent mail in Sent Items. See [Exchange](EXCHANGE.en.md) for the account fields, scope and troubleshooting. For Microsoft 365 work or school accounts, choose [Microsoft 365 (Graph)](EXCHANGE-ONLINE-GRAPH.md). Keep Outlook for IMAP/SMTP.
 
 ### Automatic server detection
 

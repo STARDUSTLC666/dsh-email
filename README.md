@@ -2,9 +2,9 @@
 
 # Email
 
-> **Exchange 预览版**　[自建 Exchange Server](docs/EXCHANGE.md) 和 [Microsoft 365 工作或学校邮箱](docs/EXCHANGE-ONLINE-GRAPH.md) 已在同一插件中提供。Graph 默认只读。仅在获授权的测试环境试用，真实企业邮箱尚待验收。已有 Outlook、IMAP 和 POP3 账号无需迁移。
+> **1.7.0 已支持 Exchange。** 单位自建邮箱选 [Exchange（EWS）](docs/EXCHANGE.md)，微软国际公有云的工作或学校邮箱选 [Microsoft 365（Graph）](docs/EXCHANGE-ONLINE-GRAPH.md)。Graph 默认只读。已有 Outlook、IMAP 和 POP3 账号无需迁移。
 >
-> 使用独立的 DSH Web 测试环境运行 `dsh plugin --profile web add dsh-email@1.7.0-preview.1`。正式版仍使用 `dsh-email@latest`。同一配置中请勿同时安装单独的邮件插件和 DSH Suite。
+> 目前已用模拟邮箱验证，欢迎使用获授权的测试邮箱试用，在 [#73](https://github.com/STARDUSTLC666/dsh-email/issues/73) 反馈。请写明邮箱类型、DSH 和插件版本、操作步骤及脱敏错误码。请勿公开邮箱地址、凭据、内网地址、邮件内容或原始日志。
 
 > **在一个工作台里收信、回复和安排发送时间。**
 
@@ -97,7 +97,7 @@ dsh plugin --profile desktop add dsh-email
 
 ## 开始使用
 
-1. **连接邮箱**　首次打开「邮件」时点「添加邮箱账号」，填写邮箱地址并选择服务商。配置会自动保存，填好后请点「测试连接」。暂时不添加账号也能打开本地通讯录。Outlook 支持设备码或浏览器登录，浏览器登录需要已登记的应用。公司自建的 Exchange 可选「Exchange（公司自建，EWS）」，填写服务器地址和域账号密码（见 [Exchange 说明](docs/EXCHANGE.md)）。如已启用 IMAP/SMTP，也可选「自定义服务器」。Microsoft 365 邮箱请选择 Outlook。
+1. **连接邮箱**　首次打开「邮件」时点「添加邮箱账号」，填写邮箱地址并选择服务商。配置会自动保存，填好后请点「测试连接」。暂时不添加账号也能打开本地通讯录。Outlook 支持设备码或浏览器登录，浏览器登录需要已登记的应用。公司自建的 Exchange 可选「Exchange（公司自建，EWS）」，填写服务器地址和域账号密码（见 [Exchange 说明](docs/EXCHANGE.md)）。如已启用 IMAP/SMTP，也可选「自定义服务器」。Microsoft 365 工作或学校邮箱可选 [Microsoft 365（Graph）](docs/EXCHANGE-ONLINE-GRAPH.md)。使用 IMAP/SMTP 的 Outlook 账号保留原配置。
 2. **「信桌」分拣与读信**：切到「收发邮件」按账号/文件夹/未读/附件筛选；左滑跳过、右滑展开全文，按 `Space`/`F` 查看原始信封头，随时 1 键切回经典「三栏」。
 3. **AI 协同起草**：点顶栏「信使」一键查新信，或在对话中让助手汇总未读与起草回复存入「草稿」（绝不越权直接发信）。
 4. **核对与发送**：在「写邮件」或「草稿」中借助拼音通讯录补全收件人，核对正文与附件后确认**立即发送**或**定时发送**。
