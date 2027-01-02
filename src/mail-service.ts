@@ -1,3 +1,4 @@
+import { GraphMailService } from './graph-mail-service.js'
 import {
   EmailPool,
   buildReplyMessage,
@@ -117,6 +118,9 @@ export class EmailService {
       this.settings.accounts.get(this.name(account))?.transport === 'agentmail'
     )
   }
+  private graph(account?: string) {
+    return this.settings.accounts.get(this.name(account))?.transport === 'graph' ? new GraphMailService(this.settings) : undefined
+  }
   private usesPop3(account?: string) { return this.settings.accounts.get(this.name(account))?.transport === 'pop3' }
   private number(uid: MessageRef) {
     // Tool/JSON callers can preserve an IMAP UID as a decimal string. Normalize
@@ -135,6 +139,7 @@ export class EmailService {
     return { ...options, locale: options.locale || configured || this.locale() || 'zh', timeZone: options.timeZone || cfg.replyTimeZone || undefined }
   }
   async prepareReply(account: string | undefined, folder: string, uid: MessageRef, mode: EmailReplyMode, text: string, to: string, cc?: string, signal?: AbortSignal, options: ReplyOptions = {}) {
+    if (this.graph(account)) throw new Error('Threaded replies are not yet available on the Graph preview.')
     // 组一封回复草稿不是「用户打开了邮件」：审批预览（approval）会在用户按下
     // 同意之前就先准备这一封，用户还能拒绝；拒绝后原邮件仍是未读。所以这里必须
     // 显式 markRead:false，否则未读数、email_watch 与弹窗都会先被清掉。
@@ -152,6 +157,8 @@ export class EmailService {
     until?: Date,
     signal?: AbortSignal,
   ) {
+    const graph = this.graph(account)
+    if (graph) return graph.list(this.name(account), this.folder(account, folder), limit, offset, unread, since, until, signal)
     if (this.usesPop3(account)) return this.pop3.list(this.name(account), this.folder(account, folder), limit, offset, unread, since, until, signal)
     return this.usesApi(account)
       ? this.api.list(
@@ -187,6 +194,8 @@ export class EmailService {
     // 后台自动任务（mail-tasks）显式传 markRead:false：它们只是处理邮件，
     // 不能替用户把未读清掉。
     const markRead = options.markRead ?? this.settings.markReadOnOpen !== false
+    const graph = this.graph(account)
+    if (graph) return graph.read(this.name(account), this.folder(account, folder), uid, signal)
     if (this.usesPop3(account)) return this.pop3.read(this.name(account), uid, this.folder(account, folder), signal)
     return this.usesApi(account)
       ? this.api.read(
@@ -209,6 +218,8 @@ export class EmailService {
     signal?: AbortSignal,
     options: EmailSearchOptions = {},
   ) {
+    const graph = this.graph(account)
+    if (graph) return graph.search(this.name(account), this.folder(account, folder), query, limit, offset, since, until, signal)
     if (this.usesPop3(account)) return this.pop3.search(this.name(account), query, this.folder(account, folder), limit, offset, since, until, signal, options)
     if (this.usesApi(account) && options.headerScanOffset)
       throw new Error(
@@ -245,6 +256,8 @@ export class EmailService {
     target?: string,
     signal?: AbortSignal,
   ) {
+    const graph = this.graph(account)
+    if (graph) return graph.mark(this.name(account), this.folder(account, folder), uid, action, target, signal)
     if (this.usesPop3(account)) throw new Error('POP3 不提供服务器已读、星标或移动状态；请使用 IMAP 进行这些操作')
     return this.usesApi(account)
       ? this.api.mark(
@@ -270,6 +283,8 @@ export class EmailService {
     signal?: AbortSignal,
     options: { refresh?: boolean } = {},
   ): Promise<EmailFoldersResult> {
+    const graph = this.graph(account)
+    if (graph) return graph.folders(this.name(account), signal)
     if (this.usesPop3(account)) { signal?.throwIfAborted(); return { account: this.name(account), folders: [{ name: 'INBOX', path: 'INBOX', specialUse: '\\Inbox', subscribed: true, delimiter: '/', parentPath: '' }] } }
     if (!this.usesApi(account))
       return this.imap.folders(account, subscribed, signal, options)
@@ -294,6 +309,7 @@ export class EmailService {
   }
   readInlineAttachment(ref: InlineAttachmentRef, byteLimit: number, signal?: AbortSignal): Promise<Buffer> {
     const { account, folder, uid, uidValidity, index, attachment } = ref
+    if (this.graph(account)) throw new Error('Inline rendering is not available in the Graph preview.')
     if (this.usesPop3(account)) return this.pop3.readInlineAttachment(account, folder, uid, index, attachment.contentId, byteLimit, signal)
     if (this.usesApi(account)) throw new Error('此邮箱服务未提供内嵌附件的 Content-ID')
     return this.imap.readInlineAttachment(account, folder, this.number(uid), attachment, uidValidity, byteLimit, signal)
@@ -308,6 +324,8 @@ export class EmailService {
     byteLimit?: number,
     expectedValidity?: number,
   ) {
+    const graph = this.graph(account)
+    if (graph) return graph.download(this.name(account), uid, index, workspace, signal, byteLimit)
     if (this.usesPop3(account)) return this.pop3.downloadAttachment(this.name(account), this.folder(account, folder), uid, index, workspace, signal, byteLimit)
     return this.usesApi(account)
       ? this.api.downloadAttachment(
@@ -369,11 +387,13 @@ export class EmailService {
     throw Object.assign(new Error('A current outgoing invocation is required; use sendIntent with a broker context'),{code:'AUTHORIZATION_REQUIRED'})
   }
   unseenUids(...args: Parameters<EmailPool['unseenUids']>) {
+    if (this.graph(args[0])) throw new Error('Background watch is not available in the Graph preview.')
     if (this.usesPop3(args[0])) throw new Error('POP3 使用独立 UIDL 新邮件游标，不提供服务器未读状态')
     if (this.usesApi(args[0])) throw new Error('AgentMail 使用独立的新邮件游标')
     return this.imap.unseenUids(...args)
   }
   fetchByUids(...args: Parameters<EmailPool['fetchByUids']>) {
+    if (this.graph(args[0])) throw new Error('Background watch is not available in the Graph preview.')
     if (this.usesPop3(args[0])) throw new Error('POP3 请使用列表中的完整 uid，不使用 IMAP 数字 UID')
     if (this.usesApi(args[0]))
       throw new Error(
@@ -388,6 +408,7 @@ export class EmailService {
     scope: string,
     signal?: AbortSignal,
   ) {
+    if (this.graph(account)) throw new Error('Background watch is not available in the Graph preview.')
     if (this.usesPop3(account)) return this.pop3.watch(this.name(account), this.folder(account, folder), limit, scope, signal)
     return this.usesApi(account)
       ? this.api.watch(

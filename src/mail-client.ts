@@ -1,5 +1,6 @@
 import { ImapFlow } from 'imapflow'
-import { sendGraphMessage } from './microsoft-graph.js'
+import { graphAuth, graphLogin } from './exchange-online-login.js'
+import { graphHttp, sendGraphMessage } from './microsoft-graph.js'
 import { randomUUID } from 'node:crypto'
 import { mailContentId, richEmailBody } from './rich-body.js'
 import { previewImapTrash, moveImapMessages } from './imap-trash.js'
@@ -1646,6 +1647,11 @@ export class EmailPool {
     const mail=await takeOutgoingSendPermit(permit,dispatch,signal,guard=>{recheck=guard}), cfg=this.account(name)
     if(mail.account!==name) throw Object.assign(new Error('Outgoing route changed'),{code:'AUTHORIZATION_REQUIRED'})
     const headers:Record<string,unknown>={}, reply=mail.reply
+    if (cfg.transport === 'graph') {
+      if (!cfg.graphWrite || cfg.mailMode === 'receive-only') return { state: 'blocked', precommit: true, reason: 'ACCOUNT_CANNOT_SEND' }
+      if (reply) return { state: 'blocked', precommit: true, reason: 'GRAPH_THREAD_UNSUPPORTED' }
+      if (mail.attachments.reduce((total, file) => total + file.content.length, 0) > draftAttachmentLimit(this.settings.maxAttachmentBytes, cfg.transport)) return { state: 'blocked', precommit: true, reason: 'GRAPH_MESSAGE_TOO_LARGE' }
+    }
     if(reply) {
       let ids: {messageId?:string;references?:string}
       if(cfg.transport==='pop3' && pop3Original) ids=await pop3Original(reply)
@@ -1663,8 +1669,10 @@ export class EmailPool {
     const inlinable=attachments.map(file=>rasterMime(file.content)!==undefined ? file.filename : ''), body=prepareMailBody(mail.text,mail.html,{cids:inlinable})
     for(const [index,file] of attachments.entries()) if(inlinable[index] && body.html?.includes('src="cid:img'+(index+1)+'"')) {file.cid='img'+(index+1);file.contentDisposition='inline'}
     const to=mail.envelope.filter(row=>row.field==='to').map(row=>formatRecipient(row)).join(', '), cc=mail.envelope.filter(row=>row.field==='cc').map(row=>formatRecipient(row)).join(', ')
-    if(cfg.sendTransport==='graph') {
-      const completion=await sendGraphMessage(name,cfg,{...mail,text:body.text,...(body.html?{html:body.html}:{})},headers,signal,undefined,recheck)
+    if (cfg.transport === 'graph' || cfg.sendTransport === 'graph') {
+      // Exchange Online and Outlook send-only grants have independent identities and scopes.
+      const deps = cfg.transport === 'graph' ? { ...graphHttp, token: () => graphLogin.token(name, graphAuth(cfg)) } : undefined
+      const completion=await sendGraphMessage(name,cfg,{...mail,text:body.text,...(body.html?{html:body.html}:{})},headers,signal,deps,recheck)
       if(completion.state==='submitted') freshReceipt?.({account:name,requestId:mail.requestId,messageId:'',response:'Microsoft Graph: 202 Accepted (submission only)',accepted:[...completion.accepted],rejected:[],submission:completion.receipt.submission})
       return completion
     }

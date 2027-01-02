@@ -60,6 +60,7 @@ export interface AccountCardData {
      * registration below is the application that will be used.
      */
     clientId?: string;
+    graphWrite?: boolean;
     oauthProvider?: 'google' | 'microsoft';
     /**
      * Effective Outlook method, its account-level choice, and the inherited default shown in the editor.
@@ -142,6 +143,7 @@ export interface AccountCardInput {
      * 写入。留空不等于不能用：内置注册就是默认值，这一栏是把默认值换成自己的应用。
      */
     clientId?: string;
+    graphWrite?: boolean;
     clientSecret?: string;
     oauthProvider?: 'google' | 'microsoft';
     /**
@@ -357,6 +359,16 @@ export declare class EmailSettingsBackend {
      * what was actually tried — including on failure.
      */
     test(value: EmailSettingsValue, accountName?: string): Promise<{
+        ok: boolean;
+        account: string;
+        apiHost: string;
+        message: string;
+        protocol?: undefined;
+        imapHost?: undefined;
+        imapPort?: undefined;
+        ms?: undefined;
+        messages?: undefined;
+    } | {
         ok: boolean;
         account: string;
         apiHost: "https://api.agentmail.to" | "https://api.agentmail.eu" | undefined;

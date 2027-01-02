@@ -65,6 +65,7 @@ export interface EmailSettingsValue {
     mailMode?: 'send-receive' | 'receive-only';
     sendTransport?: 'smtp' | 'graph';
     graphLoginUser?: string;
+    graphWrite?: boolean;
     allowedDirectories?: string[];
 }
 /** Project the row config (cordis.patch.yml) into the settings-schema base shape. */

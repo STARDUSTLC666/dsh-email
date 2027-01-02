@@ -136,3 +136,22 @@ test('Outlook offers bilingual Exchange guidance beside the account login method
     assert.equal(other.find(other.render(), isHelp), undefined, 'Exchange help is scoped to the Outlook preset')
   }
 })
+
+test('Graph uses browser login only and makes write consent explicit in the account editor', () => {
+  const draft = {name:'preview',provider:'exchange-graph',user:'preview@example.invalid',clientId:'00000000-0000-0000-0000-000000000001',authKind:'oauth2',oauthProvider:'microsoft',oauthFlow:'browser',graphWrite:false}
+  const saves=[]
+  const view=editor({detail:{list:[draft]},onAutoSave:(...args)=>saves.push(args)})
+  view.open()
+  const select=view.find(view.render(), n=>n.type==='select' && n.children.some(c=>c?.props?.value==='exchange-graph'))
+  assert.ok(select)
+  const label=view.find(view.render(), n=>n.type==='label' && n.children.some(c=>typeof c==='string' && (c.includes('Graph') && /new sign-in|\u9700\u91cd\u65b0\u6388\u6743/.test(c))))
+  assert.ok(label)
+  const checkbox=view.find(label,n=>n.type==='input'&&n.props.type==='checkbox')
+  assert.equal(checkbox.props.checked,false)
+  assert.ok(view.panel())
+  assert.equal(view.toggle(),undefined)
+  assert.equal(view.text(view.render(), /IMAP \/ SMTP/), undefined)
+  assert.equal(view.find(view.render(), n => n.type === 'select' && n.children.some(c => c?.props?.value === 'password')), undefined)
+  checkbox.props.onChange({target:{checked:true}})
+  assert.equal(saves.at(-1)?.[0]?.[0]?.graphWrite,true)
+})

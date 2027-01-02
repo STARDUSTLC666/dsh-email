@@ -49,6 +49,7 @@ export declare class EmailService {
     set withImap(run: EmailPool['withImap']);
     private name;
     private usesApi;
+    private graph;
     private usesPop3;
     private number;
     private folder;
