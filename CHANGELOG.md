@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.6.0 (2027-01-02)
+
+- 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- [#86](https://github.com/STARDUSTLC666/dsh-email/pull/86) 修复定时邮件获批后无法读取会话工作区附件的问题。支持同时安排工作区文件和已上传附件，按排期时保存的副本投递。感谢 [@FuLuTang](https://github.com/FuLuTang)。
+- [#85](https://github.com/STARDUSTLC666/dsh-email/issues/85) 回复草稿新增 AI 润色。确认后仅将预览中的文字交给 DSH 默认模型，可保留原文或采用建议。不会自动保存、排期或发送。
+- Schedule approved workspace attachments alongside uploaded files. Reply drafts can now preview and apply edits from the default DSH model without sending quoted mail or changing the draft automatically.
+
 ## 1.5.0 (2026-12-29)
 
 - 支持设置草稿箱上限（maxDrafts），可选 1–300 份，默认 50。调低上限不会删除或隐藏已有草稿，草稿文件仍受 16 MiB 保护。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。见 [#84](https://github.com/STARDUSTLC666/dsh-email/issues/84)。

@@ -1,3 +1,18 @@
+.polishText {
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, currentColor 16%, transparent);
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+}
+.polishText > p {
+  white-space: pre-wrap;
+  margin: 8px 0 0;
+  line-height: 1.6;
+}
+.polishText[role="status"] {
+  background: color-mix(in srgb, currentColor 4%, transparent);
+}
+
 .drafts {
   box-sizing: border-box;
   width: min(100%, 900px);

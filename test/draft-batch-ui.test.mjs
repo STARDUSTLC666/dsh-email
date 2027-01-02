@@ -54,6 +54,7 @@ function mountDraftWorkbench({ initialDrafts, onDeleteMany, onList, onAction, ca
     useRef,
     useEffect,
     AbortController,
+    TextEncoder,
     setTimeout: fn => ({ fn }),
     clearTimeout() {},
     window: { addEventListener() {}, removeEventListener() {} },
@@ -212,6 +213,33 @@ async function openDraft(ui, draft) {
 const composerSubject = ui => ui.findAll(n => n.type === 'Input' && n.props.id === 'draft-id-subject')[0]
 const reviewButton = ui => ui.findAll(n => n.type === 'Button' && ui.textOf(n) === 'Review before sending')[0]
 const attachmentInput = ui => ui.findAll(n => n.type === 'input' && n.props.type === 'file')[0]
+
+test('reply polishing shares only the author text on confirmation and keeps the thread intact', async () => {
+  const quoted = '\r\n\r\n在 周一，sender@example.test 写道：\r\n> Original text'
+  const draft = makeDraft(4, { reply: { uid: 7, mode: 'reply' }, text: 'Hi' + quoted })
+  const ui = mountDraftWorkbench({ initialDrafts: [draft], onAction: name => name === 'polishReply' ? {text:'Hello!'} : undefined })
+  const click = async label => {
+    const button = ui.findAll(n => n.type === 'Button' && ui.textOf(n) === label)[0]
+    assert.ok(button && !button.props.disabled, label)
+    await button.props.onClick()
+    await ui.flush()
+  }
+  await openDraft(ui, draft)
+  await click('Polish reply with AI')
+  assert.equal(ui.calls.some(c=>c.action==='polishReply'),false)
+  await click('Start polishing')
+  const payload=ui.calls.find(c=>c.action==='polishReply').payload
+  assert.deepEqual({...payload},{id:draft.id,revision:1,text:'Hi',confirmed:true})
+  await click('Keep original')
+  await click('Polish reply with AI')
+  await click('Start polishing')
+  await click('Use suggestion')
+  assert.equal(ui.calls.some(c=>['update','send','preview','schedule'].includes(c.action)),false)
+  await click('Save draft')
+  const saved=ui.calls.find(c=>c.action==='update').payload
+  assert.equal(saved.text,'Hello!'+quoted)
+  assert.equal(saved.to,draft.to)
+})
 
 test('DraftWorkbench saves current edits before review and still requires the final send confirmation', async () => {
   const draft = makeDraft(1)

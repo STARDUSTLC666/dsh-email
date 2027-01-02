@@ -1,10 +1,12 @@
 import { DraftStore, type EmailDraft } from './draft-store.js';
 import type { EmailRuntime } from './runtime.js';
 import type { EmailSettingsBackend } from './web.js';
+import { type PolishReply } from './reply-polish.js';
 export declare const EMAIL_DRAFT_ROUTE = "/api/dsh-email/drafts";
 interface Options {
     store?: DraftStore;
     now?: () => number;
+    polish?: PolishReply;
 }
 /** All mutations use the host's authenticated fetch carrier and an explicit UI action. */
 export declare class EmailDraftBackend {

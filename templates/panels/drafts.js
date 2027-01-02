@@ -35,6 +35,13 @@ const draftState = (state, receipt) => state === 'sent' && receipt?.submission?.
 })[state] || state;
 // The composer adds a localized attribution and quoted message to replies.
 // Only summarize the author's plain text. Never mount an HTML draft in a list.
+function replyParts(text) {
+  // Preserve the exact line endings, attribution, and original message.
+  const boundary = /^[ \t]*(?:>|On .* wrote:|在 .* 写道：|Le .* a écrit :|-{3,}\s*(?:Original Message|Forwarded message|原始邮件|转发的邮件|Message transféré))/im.exec(text);
+  const before = text.slice(0, boundary ? boundary.index : text.length).trimEnd();
+  return { author: before.trimStart(), suffix: text.slice(before.length) };
+}
+
 function draftExcerpt(draft) {
   let text = draft.text || '';
   if (draft.reply) {
@@ -208,6 +215,17 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [preview, setPreview] = useState(null);
+  const [polish, setPolish] = useState(null);
+  const polishRequest = useRef(null);
+  const closePolish = () => {
+    polishRequest.current?.abort();
+    polishRequest.current = null;
+    setPolish(null);
+  };
+  useEffect(() => {
+    if (!active || !editorOpen) closePolish();
+    return () => { polishRequest.current?.abort(); polishRequest.current = null; };
+  }, [active, editorOpen, selected?.id]);
   const [acknowledged, setAcknowledged] = useState(false);
   const [pending, setPending] = useState(null);
   const [localAction, setLocalAction] = useState(null);
@@ -289,6 +307,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   }
 
   function adopt(draft, resetMode = true) {
+    closePolish();
     setSelected(draft);
     setForm(draftForm(draft));
     setData(old => ({ ...old, drafts: old.drafts.map(value => value.id === draft.id ? draft : value) }));
@@ -557,7 +576,57 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
   const composeTitle = dt('写邮件', 'Compose');
   const files = selected?.attachments.filter(file => form?.attachments.includes(file.id)) || [];
 
-  const editor = editorOpen && selected && form ? h(W.Dialog, {
+  const isReply = selected?.reply && selected.reply.mode !== 'forward';
+  function startPolish() {
+    const parts = replyParts(form.text);
+    setPolish({ ...parts, id: selected.id, revision: selected.revision, original: form.text, text: '', loading: false, error: '' });
+  }
+  async function suggest() {
+    if (!polish || polishRequest.current || !polish.author) return;
+    const ctrl = new AbortController();
+    polishRequest.current = ctrl;
+    setPolish({ ...polish, loading: true, error: '' });
+    try {
+      const value = await draftApi('polishReply', {
+        id: polish.id, revision: polish.revision, text: polish.author, confirmed: true,
+      }, undefined, ctrl.signal);
+      if (polishRequest.current !== ctrl || ctrl.signal.aborted) return;
+      if (!value?.text?.trim() || new TextEncoder().encode(value.text + polish.suffix).length > 102400) {
+        throw new Error(dt('润色内容为空或过长，原文已保留。', 'The suggestion is empty or too long. Your text is unchanged.'));
+      }
+      setPolish({ ...polish, loading: false, text: value.text, error: '' });
+    } catch (err) {
+      if (polishRequest.current === ctrl && !ctrl.signal.aborted) setPolish({ ...polish, loading: false, error: emailError(err) });
+    } finally {
+      if (polishRequest.current === ctrl) polishRequest.current = null;
+    }
+  }
+  const polishTitle = dt('AI 润色回复', 'Polish reply with AI');
+  const polishCurrent = polish && !locked && selected?.id === polish.id && selected?.revision === polish.revision && form?.text === polish.original;
+  const editor = editorOpen && polish && polishCurrent ? h(W.Dialog, {
+    key: 'polish-reply', title: polishTitle, className: draftCss.composer, closeLabel, onClose: closePolish,
+    footer: h(React.Fragment, null,
+      h(W.Button, { onClick: closePolish }, polish.loading ? dt('取消润色','Cancel request') : dt('保留原文','Keep original')),
+      polish.author && polish.author.length <= 12000 && !form.html ? h(W.Button, {
+        disabled: polish.loading, variant: polish.text ? 'outline' : 'primary', onClick: suggest
+      }, polish.loading ? dt('润色中…','Polishing…') : polish.text ? dt('重新润色','Try again') : dt('开始润色','Start polishing')) : null,
+      polish.text ? h(W.Button, { variant: 'primary', disabled: polish.loading, onClick: () => {
+        change('text', polish.text + polish.suffix);
+        closePolish();
+        setNotice(dt('已替换回复，尚未保存或发送。','Reply replaced. Not saved or sent.'));
+      } }, dt('采用建议','Use suggestion')) : null)
+  }, h('div', { className: draftCss.form },
+    h('p', { className: draftCss.hint }, form.html
+      ? dt('请先切换到纯文本，确认正文后再润色。','Switch to plain text and review the body before polishing.')
+      : !polish.author ? dt('请先在原邮件引用上方写下回复。','Write your reply above the quoted message first.')
+      : polish.author.length > 12000 ? dt('请将回复缩短到 12000 字符以内。','Shorten your reply to 12,000 characters.')
+      : dt('点击开始后，仅将下方回复原文交给 DSH 默认模型。不会附加原信、收件人或附件。','Only the reply below goes to the default DSH model. Quoted mail, recipients and attachments are excluded.')),
+    polish.error ? h(W.Status, { tone: 'error' }, polish.error) : null,
+    polish.author && !form.html ? h('div', { className: draftCss.polishText },
+      h('strong', null, dt('回复原文','Your reply')), h('p', null, polish.author)) : null,
+    polish.text ? h('div', { className: draftCss.polishText, role: 'status' },
+      h('strong', null, dt('润色建议','Suggested reply')), h('p', null, polish.text)) : null))
+  : editorOpen && selected && form ? h(W.Dialog, {
     key: preview ? 'send-review' : 'draft-editor',
     title: preview ? reviewTitle : locked ? dt('草稿', 'Drafts') : composeTitle,
     className: draftCss.composer, closeLabel, busy,
@@ -567,6 +636,7 @@ function DraftWorkbench({ active, defaultAccount, composeRequest, onComposeFinis
       h(W.Button, { variant: 'primary', icon: preview.draft.sendAt ? 'clock' : 'send', disabled: busy || !acknowledged || dirty || preview.matching.blocked, onClick: confirmSend },
         busy ? dt('正在提交…', 'Submitting…') : preview.draft.sendAt ? dt('确认定时发送', 'Confirm scheduled send') : dt('确认发送', 'Confirm send')))
       : !locked ? h(React.Fragment, null,
+        isReply ? h(W.Button, { disabled: busy, onClick: startPolish }, polishTitle) : null,
         h(W.Button, { disabled: busy || !dirty, onClick: () => run(save) }, dt('保存草稿', 'Save draft')),
         h(W.Button, { variant: 'primary', disabled: busy || !!denied.length, onClick: review }, dt('检查发送预览', 'Review before sending'))) : null,
   },

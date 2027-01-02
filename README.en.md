@@ -105,6 +105,10 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 - **Triage unread mail**: `Summarize important unread emails in my work account and list the replies needed without sending anything.`
 - **Draft a reply**: `Draft a polite, concise reply to the open message in Drafts so I can review it before sending.`
 
+### Polish a reply
+
+In a reply draft, write plain text above the quoted message and choose **Polish reply with AI**. Check the excerpt before selecting **Start polishing**. Only the displayed text goes to the default DSH model. Remove sensitive details from that excerpt first. You can keep the original or apply the suggestion. Saving and sending remain separate actions. This feature requires a configured default model.
+
 ## Before you start
 
 - Bring your mailbox authorization, OAuth app, or AgentMail API key; add per-account `proxy` or `HTTPS_PROXY` if behind a proxy ([usage guide](https://github.com/STARDUSTLC666/dsh-email/blob/main/docs/USAGE.en.md)).

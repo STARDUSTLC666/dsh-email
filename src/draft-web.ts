@@ -13,6 +13,7 @@ import type { EmailSendResult } from './types.js'
 import { prepareMailBody } from './outgoing-body.js'
 import { richEmailBody } from './rich-body.js'
 import { scheduledTime } from './scheduled-time.js'
+import { polishText, type PolishReply } from './reply-polish.js'
 import { createWebMailInvocationBroker, createScheduleMailInvocationBroker, readPreparedMail, type MailCarrier, type MailInvocation, type PreparedMail, type ConfirmedReview } from './approval.js'
 import type { OutgoingInput } from './outgoing-coordinator.js'
 
@@ -36,7 +37,7 @@ function assertDue(draft: EmailDraft, now: number): void {
 export const EMAIL_DRAFT_ROUTE = '/api/dsh-email/drafts'
 const hash = (value: unknown): string => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const json = (status: number, value: unknown): Response => new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } })
-interface Options { store?: DraftStore; now?: () => number }
+interface Options { store?: DraftStore; now?: () => number; polish?: PolishReply }
 interface AttachmentSnapshot { id: string; filename: string; content: Buffer }
 interface Plan { id: string; created: number; key: string; draft: EmailDraft; attachments: AttachmentSnapshot[]; raw?: OutgoingInput; context?: MailInvocation; mail?: PreparedMail; review?: ConfirmedReview; nonce?: string; blocked?: boolean; source?: 'web' | 'tool' }
 const editable = (draft: EmailDraft): void => { if (draft.state !== 'draft') throw new DraftError('已提交或结果未确定的邮件不能再次发送；请先去邮箱核对，必要时复制为新草稿', 'draft-submitted') }
@@ -222,6 +223,21 @@ export class EmailDraftBackend {
       return { removed: result.removed, skipped: result.skipped }
     }
     const id = typeof body.id === 'string' ? body.id : '', draft = await this.store.get(id)
+    if (body.action === 'polishReply') {
+      if (!authenticatedMail.getStore() || body.confirmed !== true) throw authorizationRequired()
+      editable(draft)
+      if (!draft.reply || draft.reply.mode === 'forward' || body.revision !== draft.revision) {
+        throw new DraftError('请重新打开回复草稿。 / Reopen the reply draft.', 'draft-conflict')
+      }
+      if (!this.options.polish) throw new DraftError('DSH 模型不可用。 / DSH model unavailable.')
+      const text = await this.options.polish(polishText(body.text),signal)
+      signal?.throwIfAborted()
+      const fresh = await this.store.get(id)
+      if (fresh.revision !== draft.revision || fresh.state !== 'draft') {
+        throw new DraftError('草稿已改变，请重新打开。 / The draft changed. Reopen it.', 'draft-conflict')
+      }
+      return { text }
+    }
     if(body.action==='cancelSchedule'){
       return this.store.sendLock(id,async current=>{
         const active=await this.store.get(id)
