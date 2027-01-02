@@ -158,7 +158,7 @@ export function createEmailRuntime(
   const watchQueues = new Map<string, Promise<EmailWatchResult>>()
   const mailboxIdentity = (settings: ResolvedEmailSettings | null, account: string) => {
     const cfg = settings?.accounts.get(account)
-    return cfg && JSON.stringify([cfg.transport, cfg.user, cfg.authUser, cfg.imap.host, cfg.imap.port, cfg.imap.secure])
+    return cfg && JSON.stringify([cfg.transport, cfg.user, cfg.authUser, cfg.imap.host, cfg.imap.port, cfg.imap.secure, cfg.ews?.url])
   }
   const getPool = (): EmailClient => {
     if (disposed) throw new Error('dsh-email 已卸载，不能继续使用邮箱连接池。')
@@ -207,7 +207,7 @@ export function createEmailRuntime(
     const cfg = settings.accounts.get(account)
     if (!cfg) throw new Error('Unknown email account')
     const principal = { account, transport: cfg.transport ?? 'imap', user: cfg.user, authUser: cfg.authUser, authKind: cfg.authKind,
-      imap: cfg.imap, smtp: cfg.smtp, sendTransport: cfg.sendTransport ?? 'smtp', graphLoginUser: cfg.graphLoginUser?.trim().toLowerCase() || undefined, apiBase: cfg.apiBase, clientId: cfg.clientId, oauthProvider: cfg.oauthProvider }
+      imap: cfg.imap, smtp: cfg.smtp, ews: cfg.ews, sendTransport: cfg.sendTransport ?? 'smtp', graphLoginUser: cfg.graphLoginUser?.trim().toLowerCase() || undefined, apiBase: cfg.apiBase, clientId: cfg.clientId, oauthProvider: cfg.oauthProvider }
     return { accountIdentity: digest(principal), identityRevision: digest({ principal, password: cfg.password, authPassword: cfg.authPassword, clientSecret: cfg.clientSecret, network: cfg.network }) }
   }
   const identity = (account: string) => identityFor(account, getEffectiveSettings())
@@ -219,8 +219,8 @@ export function createEmailRuntime(
     const current = identityFor(account, settings), cfg = settings.accounts.get(account)!, previous = observed.get(account)
     const value: AccountCapability = previous?.identityRevision === current.identityRevision ? previous : {
       identityRevision: current.identityRevision, receive: {state:'unknown'},
-      send: { state: cfg.mailMode === 'receive-only' || !cfg.smtp.host && cfg.transport !== 'agentmail' ? 'receive-only' : 'unknown', source:'config' },
-      bcc: cfg.transport === 'agentmail' ? 'unknown' : 'supported' }
+      send: { state: cfg.mailMode === 'receive-only' || !cfg.smtp.host && cfg.transport !== 'agentmail' && cfg.transport !== 'ews' ? 'receive-only' : 'unknown', source:'config' },
+      bcc: cfg.transport === 'ews' ? 'unsupported' : cfg.transport === 'agentmail' ? 'unknown' : 'supported' }
     return { ...value, receive:{...value.receive}, send:{...value.send} }
   }
   const capability = (account: string) => capabilityFor(account, getEffectiveSettings())

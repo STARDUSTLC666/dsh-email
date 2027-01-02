@@ -161,6 +161,10 @@ work:
 
 原有的「服务器预设（自定义服务商，高级）」保持不变：多个账号复用同一组服务器时继续用预设更省事，只有单个账号需要手填端点时用「自定义服务器（手动填写）」。两者互不冲突，账号自己写的 `imap`/`smtp` 仍优先于所选预设。
 
+### 公司自建 Exchange（EWS）
+
+公司自建的 Exchange Server 没开 IMAP/SMTP 时，「服务商」选「Exchange（公司自建，EWS）」，填 Exchange 服务器地址（网页版 Outlook 的网址或服务器名）和域账号密码，必要时填「域\用户名」形式的 Windows 登录名。收发都走 EWS，发出的邮件由 Exchange 存入「已发送邮件」。账号写法、支持范围与排错见 [Exchange 说明](EXCHANGE.md)。Microsoft 365 邮箱请选 Outlook。
+
 ### 邮箱服务器自动识别
 
 在「设置 → 邮件 → 邮箱账号」卡片里填完邮箱地址后，可点击输入框右侧的 **「自动识别」**，按以下分层顺序探测服务器参数：
@@ -201,6 +205,8 @@ work:
 | `senderName` | 无 | 发件显示名：只改收件人看到的名称，发件地址仍是 `user` |
 | `authUser` | = `user` | 登录账号。别名 / SMTP 中继场景：`user` 是发件地址，这里填真正用于 IMAP/SMTP 认证的账号 |
 | `authPassword` | = `password` | `authUser` 对应的密码；只有登录账号与 `user` 不同、且密码也不一样时才需要 |
+| `ewsUrl` | 无 | 仅 `provider: exchange`：Exchange 服务器名、OWA 网址或 EWS 地址，自动补成 `https://…/EWS/Exchange.asmx`，见 [Exchange 说明](EXCHANGE.md) |
+| `ewsAuth` | `auto` | 仅 `provider: exchange`：`auto`（服务器提供 NTLM 就用 NTLM，否则 https 下用 Basic）、`ntlm` 或 `basic` |
 | `imap.host/port/secure` | 按预设 | 收信服务器；无预设（自定义服务器）时直接填写（另有 connectionTimeoutMs/socketTimeoutMs 可调超时） |
 | `smtp.host/port/secure` | 按预设 | 发信服务器；无预设时直接填写，设置页里主机留空沿用收信服务器主机 |
 | `inboxFolder` | `INBOX` | 收发工具默认使用的文件夹 |
@@ -236,7 +242,7 @@ work:
 
 - 支持 `http`（CONNECT）、`https`、`socks4`、`socks4a`、`socks5`、`socks5h`；账号级 `proxy` 覆盖顶层简写，多个账号可以各不相同。
 - 不写 `proxy` 时依次读取环境变量 `HTTPS_PROXY`、`HTTP_PROXY`、`ALL_PROXY`（大小写皆可），并遵守 `NO_PROXY`；都没有就是直连。
-- IMAP 交给 imapflow 自带的代理实现，SMTP 由插件先建立 CONNECT / SOCKS 隧道、再由 nodemailer 起 TLS；证书校验始终针对真实邮箱主机，而不是代理。
+- IMAP 交给 imapflow 自带的代理实现，SMTP 由插件先建立 CONNECT / SOCKS 隧道、再由 nodemailer 起 TLS，Exchange（EWS）同样经隧道再起 TLS；证书校验始终针对真实邮箱主机，而不是代理。
 - 只影响本插件的连接，不动系统代理；POP3 收信暂不支持代理。
 
 ## 第一步：拿到授权码

@@ -114,6 +114,10 @@ export declare class EmailPool {
     private readonly queues;
     private idleTimer;
     private disposed;
+    /** Exchange (EWS) accounts submit the composed MIME through this hook instead of SMTP. */
+    ewsSender?: (name: string, raw: Buffer, recheck: () => Promise<void>, signal?: AbortSignal) => Promise<{
+        response: string;
+    }>;
     constructor(settings: ResolvedEmailSettings, observeSend?: ((account: string, state: "ready" | "unavailable", reason?: string) => void) | undefined);
     account(name: string): ResolvedEmailConfig;
     resolveName(name?: string): string;
@@ -167,6 +171,11 @@ export declare class EmailPool {
      * single attempt they always had.
      */
     private sendMail;
+    /**
+     * Exchange accounts send the same MIME the SMTP path would, submitted
+     * through EWS with SendAndSaveCopy, so the server files the Sent copy.
+     */
+    private sendThroughEws;
     private saveSentCopy;
     /**
      * Download one MIME part through imapflow's decode pipeline: transfer
@@ -231,8 +240,8 @@ export declare class EmailPool {
     downloadAttachment(accountName: string | undefined, folder: string, uid: number, index: number, workspaceHint?: string, signal?: AbortSignal, byteLimit?: number, expectedValidity?: number): Promise<EmailAttachmentResult>;
     send(accountName: string | undefined, to: string, subject: string, text: string | undefined, cc: string | undefined, attachmentPaths: string[] | undefined, signal?: AbortSignal, html?: string): Promise<EmailSendResult>;
     /** Send the attachment bytes the human reviewed, without re-reading mutable paths. */
-    /** Consume the exact coordinator permit at the SMTP boundary; compose only immutable bytes. */
-    dispatchOutgoing(name: string, dispatch: OutgoingDispatch, permit: SendPermit, signal?: AbortSignal, pop3Original?: (reply: ReplyReference) => Promise<OriginalDigest>, freshReceipt?: (receipt: EmailSendResult & {
+    /** Consume the exact coordinator permit at the transport boundary; compose only immutable bytes. */
+    dispatchOutgoing(name: string, dispatch: OutgoingDispatch, permit: SendPermit, signal?: AbortSignal, transportOriginal?: (reply: ReplyReference) => Promise<OriginalDigest>, freshReceipt?: (receipt: EmailSendResult & {
         requestId: string;
     }) => void): Promise<OutgoingCompletion>;
     sendPrepared(accountName: string, to: string, subject: string, text: string, cc: string, attachments: Array<{

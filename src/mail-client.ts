@@ -444,6 +444,8 @@ export class EmailPool {
   private readonly queues = new Map<string, Promise<unknown>>()
   private idleTimer: NodeJS.Timeout | undefined
   private disposed = false
+  /** Exchange (EWS) accounts submit the composed MIME through this hook instead of SMTP. */
+  ewsSender?: (name: string, raw: Buffer, recheck: () => Promise<void>, signal?: AbortSignal) => Promise<{ response: string }>
 
   constructor(private readonly settings: ResolvedEmailSettings, private observeSend?: (account:string,state:'ready'|'unavailable',reason?:string)=>void) {}
 
@@ -845,13 +847,17 @@ export class EmailPool {
    * form of whatever stored token state exists). Password accounts keep the
    * single attempt they always had.
    */
-  private async sendMail(name: string, cfg: ResolvedEmailConfig, message: any, signal?: AbortSignal): Promise<any> {
+  private async sendMail(name: string, cfg: ResolvedEmailConfig, message: any, signal?: AbortSignal, recheck?: () => Promise<void>): Promise<any> {
     signal?.throwIfAborted()
     if (cfg.transport === 'pop3' && !cfg.smtp.host) throw new MailError('此 POP3 账号尚未配置 SMTP 发信服务器；请在账号设置中补全 SMTP 后再发送，草稿仍保留')
     // This is shared by chat sends, prepared drafts, replies and forwards. Enforce
     // before token refresh or opening any SMTP connection, even with approval off.
     await assertRecipientsAllowed(message.to ?? '', message.cc ?? '', this.settings.recipientPolicies?.get(name))
     signal?.throwIfAborted()
+    if (cfg.transport === 'ews') {
+      if (!recheck) throw Object.assign(new Error('A current outgoing invocation is required'), { code: 'AUTHORIZATION_REQUIRED' })
+      return this.sendThroughEws(name, cfg, message, recheck, signal)
+    }
     // Compose once before delivery. SMTP and IMAP receive the same immutable
     // MIME (including Message-ID, thread headers, CID images and attachments).
     let sentSource: { raw: Buffer; messageId: string } | undefined
@@ -940,6 +946,32 @@ export class EmailPool {
       info.sentCopy = await this.saveSentCopy(name, cfg, sentSource.raw, sentSource.messageId, signal)
     }
     return info
+  }
+
+  /**
+   * Exchange accounts send the same MIME the SMTP path would, submitted
+   * through EWS with SendAndSaveCopy, so the server files the Sent copy.
+   */
+  private async sendThroughEws(name: string, cfg: ResolvedEmailConfig, message: any, recheck: () => Promise<void>, signal?: AbortSignal): Promise<any> {
+    if (this.ewsSender === undefined) throw new MailError('Exchange 发信通道未就绪，请重试 / Exchange sending is not ready; retry')
+    const composer = nodemailer.createTransport({ streamTransport: true, buffer: true, newline: 'windows' })
+    let compiled: any
+    try {
+      compiled = await composer.sendMail({ ...message, messageId: '<' + randomUUID() + '@' + (cfg.user.split('@').at(-1) || 'localhost') + '>' })
+    } finally { composer.close() }
+    signal?.throwIfAborted()
+    if (!Buffer.isBuffer(compiled.message)) throw new MailError('无法生成邮件内容，邮件尚未提交 / Could not compose the message; nothing was sent')
+    let sent: { response: string }
+    try {
+      sent = await this.ewsSender(name, compiled.message, recheck, signal)
+    } catch (error) {
+      const kind = (error as Error | undefined)?.name
+      if (signal?.aborted || kind === 'AbortError' || kind === 'TimeoutError') {
+        throw new MailError('Exchange 发送已中断；服务器是否已接收无法确认，请先查看「已发送邮件」再决定是否重发 / Exchange sending was interrupted; check Sent Items before resending')
+      }
+      throw error
+    }
+    return { messageId: compiled.messageId, accepted: [...(compiled.envelope?.to ?? [])].map(String), rejected: [], response: sent.response }
   }
 
   private async saveSentCopy(name: string, cfg: ResolvedEmailConfig, raw: Buffer, messageId: string, signal?: AbortSignal): Promise<NonNullable<EmailSendResult['sentCopy']>> {
@@ -1639,17 +1671,22 @@ export class EmailPool {
   }
 
   /** Send the attachment bytes the human reviewed, without re-reading mutable paths. */
-  /** Consume the exact coordinator permit at the SMTP boundary; compose only immutable bytes. */
+  /** Consume the exact coordinator permit at the transport boundary; compose only immutable bytes. */
   async dispatchOutgoing(name: string, dispatch: OutgoingDispatch, permit: SendPermit, signal?: AbortSignal,
-    pop3Original?: (reply:ReplyReference)=>Promise<OriginalDigest>, freshReceipt?:(receipt:EmailSendResult & {requestId:string})=>void): Promise<OutgoingCompletion> {
+    transportOriginal?: (reply:ReplyReference)=>Promise<OriginalDigest>, freshReceipt?:(receipt:EmailSendResult & {requestId:string})=>void): Promise<OutgoingCompletion> {
     let recheck: (() => Promise<void>) | undefined
     const mail=await takeOutgoingSendPermit(permit,dispatch,signal,guard=>{recheck=guard}), cfg=this.account(name)
     if(mail.account!==name) throw Object.assign(new Error('Outgoing route changed'),{code:'AUTHORIZATION_REQUIRED'})
+    if (cfg.transport === 'ews' && mail.envelope.some(row => row.field === 'bcc')) {
+      throw Object.assign(new Error('Exchange EWS does not support Bcc'), { code: 'BCC_UNSUPPORTED' })
+    }
     const headers:Record<string,unknown>={}, reply=mail.reply
     if(reply) {
       let ids: {messageId?:string;references?:string}
-      if(cfg.transport==='pop3' && pop3Original) ids=await pop3Original(reply)
-      else ids=await this.withImap(name,reply.folder || cfg.inboxFolder,async client=>{
+      if (cfg.transport === 'pop3' || cfg.transport === 'ews') {
+        if (!transportOriginal) throw new MailError('Original message transport is unavailable')
+        ids = await transportOriginal(reply)
+      } else ids=await this.withImap(name,reply.folder || cfg.inboxFolder,async client=>{
         if(reply.uidValidity!==undefined && reply.uidValidity!==this.uidValidityOf(client)) throw new MailError('Reply UIDVALIDITY changed')
         const original=await client.fetchOne(Number(reply.uid),{uid:true,headers:['message-id','references']},{uid:true})
         if(!original || !original.headers) throw new MailError('Original thread no longer exists')
@@ -1670,7 +1707,7 @@ export class EmailPool {
     }
     try {
       const info=await this.sendMail(name,cfg,{from:senderOf(cfg),to,cc,subject:mail.subject,...body,...headers,
-        envelope:{from:cfg.user,to:mail.envelope.map(row=>row.address)}, attachments,disableFileAccess:true,disableUrlAccess:true},signal)
+        envelope:{from:cfg.user,to:mail.envelope.map(row=>row.address)}, attachments,disableFileAccess:true,disableUrlAccess:true},signal,recheck)
       freshReceipt?.({account:name,requestId:mail.requestId,messageId:String(info.messageId ?? ''),response:String(info.response ?? ''),
         accepted:Array.isArray(info.accepted)?info.accepted.map(String):[],rejected:Array.isArray(info.rejected)?info.rejected.map(String):[],...(info.sentCopy?{sentCopy:{...info.sentCopy}}:{})})
       return {state:'submitted',accepted:Array.isArray(info.accepted)?info.accepted.map(String):[],rejected:Array.isArray(info.rejected)?info.rejected.map(String):[],

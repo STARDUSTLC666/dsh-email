@@ -11,7 +11,7 @@ export type NetworkMode = 'direct' | 'proxy' | 'auto'
 export type NetworkRoute = 'direct' | 'proxy'
 export type NetworkSource = 'account' | 'legacy-account' | 'provider' | 'global-fallback' | 'auto-default'
 export interface NetworkPreference { mode?: NetworkMode; proxyUrl?: string }
-export interface NetworkTarget { protocol: 'imap' | 'smtp' | 'pop3' | 'oauth' | 'agentmail'; host: string; port: number; secure: boolean }
+export interface NetworkTarget { protocol: 'imap' | 'smtp' | 'pop3' | 'oauth' | 'agentmail' | 'ews'; host: string; port: number; secure: boolean }
 export interface NetworkInput { account?: NetworkPreference; legacyAccountProxy?: string; providerId?: string; global?: NetworkPreference; legacyGlobalProxy?: string }
 export interface NetworkContext { accountId: string; input: NetworkInput }
 export interface ResolvedNetwork { mode: NetworkMode; source: NetworkSource; proxyUrl?: string; proxySource?: 'account' | 'legacy-account' | 'global' | 'legacy-global' | 'env'; reason: string }
