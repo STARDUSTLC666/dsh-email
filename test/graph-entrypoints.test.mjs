@@ -9,9 +9,11 @@ import {buildEmailTools} from '../lib/tools.js'
 import {DraftStore} from '../lib/draft-store.js'
 import {graphOAuth,graphHttp} from '../lib/microsoft-graph.js'
 
-async function fixture(t,send=async()=>new Response(null,{status:202})){
+import {graphLogin} from '../lib/exchange-online-login.js'
+
+async function fixture(t,send=async()=>new Response(null,{status:202}),account){
  const home=await mkdtemp(join(tmpdir(),'graph-entry-')), store=new DraftStore(home), calls=[]
- const config={provider:'outlook',user:'fixture@outlook.com',clientId:'fixture-app',sendTransport:'graph',network:{mode:'direct'}}
+ const config=account??{provider:'outlook',user:'fixture@outlook.com',clientId:'fixture-app',sendTransport:'graph',network:{mode:'direct'}}
  const ctx={settings:{},effect(){},get:()=>({request:async()=> 'allowed-once'})}
  const runtime=createEmailRuntime(ctx,config,s=>new EmailService(s),{store})
  t.mock.method(graphOAuth,'token',async()=> 'synthetic-graph-token')
@@ -83,4 +85,42 @@ test('switching send transport invalidates a previously approved snapshot',async
  f.config.sendTransport='smtp'
  const result=await f.runtime.outgoing.submit(mail,permit)
  assert.equal(result.state,'blocked');assert.equal(f.calls.length,0)
+})
+
+const preview = {provider:'exchange-graph',user:'preview@example.invalid',clientId:'00000000-0000-0000-0000-000000000001',network:{mode:'direct'}}
+test('Exchange Online needs separate write consent, even with Outlook send authorization', async t=>{
+ for (const account of [preview,{...preview,graphWrite:true,mailMode:'receive-only'}, {graphWrite:true,accounts:{default:preview}}]) {
+  const f=await fixture(t,undefined,account)
+  assert.equal(f.runtime.capability('default').send.state,'receive-only')
+  await assert.rejects(f.gate(),{code:'ACCOUNT_CANNOT_SEND'})
+  assert.equal(f.calls.length,0)
+ }
+})
+test('Exchange Online uses the broker, its own authorized token, Bcc and a durable 202 receipt',async t=>{
+ const f=await fixture(t,undefined,{...preview,graphWrite:true})
+ const token=t.mock.method(graphLogin,'token',async()=> 'synthetic-exchange-token')
+ await assert.rejects(f.tool.execute(f.args),{code:'AUTHORIZATION_REQUIRED'})
+ assert.equal(token.mock.callCount(),0)
+ await f.gate()
+ const out=await f.tool.execute(f.args)
+ assert.equal(out.state,'submitted')
+ assert.deepEqual(out.accepted,[])
+ assert.equal(out.receipt.submission.status,202)
+ assert.equal(f.calls.length,1)
+ const {url,init}=f.calls[0]
+ assert.equal(url,'https://graph.microsoft.com/v1.0/me/sendMail')
+ assert.equal(init.headers.authorization,'Bearer synthetic-exchange-token')
+ assert.equal(JSON.parse(init.body).message.bccRecipients[0].emailAddress.address,'hidden@example.invalid')
+ assert.equal(token.mock.calls[0].arguments[1].write,true)
+ await f.gate()
+ assert.equal((await f.tool.execute(f.args)).state,'submitted')
+ assert.equal(f.calls.length,1)
+})
+test('Exchange Online revoking write consent during token refresh blocks submission', async t=>{
+ const f=await fixture(t,undefined,{...preview,graphWrite:true})
+ t.mock.method(graphLogin,'token',async()=>{f.config.graphWrite=false;return 'synthetic-exchange-token'})
+ await f.gate()
+ const out=await f.tool.execute(f.args)
+ assert.equal(out.state,'blocked')
+ assert.equal(f.calls.length,0)
 })

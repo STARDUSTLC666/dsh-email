@@ -24,6 +24,24 @@ export declare class MicrosoftBrowserOAuthError extends Error {
     constructor(message: string);
 }
 interface Dependencies {
+    /** Cloud mailbox clients may delegate both steps to MSAL. Older Outlook
+     * accounts retain their original application, scopes and token store. */
+    authorize?: (cfg: MicrosoftBrowserAccount, request: {
+        state: string;
+        challenge: string;
+        redirect: string;
+    }) => Promise<string>;
+    redeemCode?: (input: {
+        name: string;
+        code: string;
+        redirect: string;
+        verifier: string;
+        cfg: MicrosoftBrowserAccount;
+        proxy?: string;
+    }) => Promise<Record<string, unknown>>;
+    authorizeEndpoint?: string;
+    tokenEndpoint?: string;
+    scopeText?: string;
     verifyMailbox?: typeof verifyMicrosoftMailbox;
     /** Persist the token response; throws a user-facing message on failure. */
     persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string;

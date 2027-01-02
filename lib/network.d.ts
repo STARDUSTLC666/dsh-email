@@ -9,7 +9,7 @@ export interface NetworkPreference {
     proxyUrl?: string;
 }
 export interface NetworkTarget {
-    protocol: 'imap' | 'smtp' | 'pop3' | 'oauth' | 'agentmail';
+    protocol: 'imap' | 'smtp' | 'pop3' | 'oauth' | 'agentmail' | 'ews';
     host: string;
     port: number;
     secure: boolean;

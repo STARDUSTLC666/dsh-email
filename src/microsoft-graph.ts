@@ -2,6 +2,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import nodemailer from 'nodemailer'
 import { createOAuthFetcher, oauthNetworkContext, type OAuthHttpDependencies, type NetworkInput } from './network.js'
+import { graphRequest } from './graph-sdk.js'
 import { readOAuth2Document, writeOAuth2Document } from './oauth2-storage.js'
 import { readBoundedText } from './loopback-oauth.js'
 import { redactCredentials } from './credential-redaction.js'
@@ -206,7 +207,12 @@ export async function sendGraphMessage(name:string,cfg:GraphAccount,mail:Outgoin
   if(signal?.aborted)return {state:'blocked',precommit:true,reason:'GRAPH_CANCELLED'}
   await beforeSend?.()
   let response:Response
-  try{response=await createOAuthFetcher(deps)(oauthNetworkContext(name,cfg),GRAPH+'me/sendMail',{method:'POST',redirect:'error',headers:{authorization:'Bearer '+token,'content-type':contentType,'client-request-id':mail.requestId,'return-client-request-id':'true'},body,signal:timeoutSignal(signal)},cfg.proxy)}catch{return {state:'uncertain',reason:signal?.aborted?'GRAPH_CANCELLED':'GRAPH_RESULT_UNKNOWN'}}
+  try{
+    const fetcher=createOAuthFetcher(deps)
+    response=await graphRequest('/me/sendMail',{},'POST',{
+      authorization:'Bearer '+token,'content-type':contentType,'client-request-id':mail.requestId,'return-client-request-id':'true',
+    },body,timeoutSignal(signal),(url,init)=>fetcher(oauthNetworkContext(name,cfg),url.href,init,cfg.proxy))
+  }catch{return {state:'uncertain',reason:signal?.aborted?'GRAPH_CANCELLED':'GRAPH_RESULT_UNKNOWN'}}
   void response.body?.cancel().catch(()=>{})
   if(response.status===202)return {state:'submitted',accepted:[],rejected:[],receipt:{messageId:'',submission:submissionReceipt(response,mail)},reason:'GRAPH_ACCEPTED'}
   if(response.status>=400&&response.status<500&&response.status!==408)return {state:'failed',precommit:true,reason:response.status===401?'GRAPH_RELOGIN_REQUIRED':response.status===403?'GRAPH_PERMISSION_DENIED':response.status===429?'GRAPH_THROTTLED':response.status===413?'GRAPH_MESSAGE_TOO_LARGE':'GRAPH_REQUEST_REJECTED'}

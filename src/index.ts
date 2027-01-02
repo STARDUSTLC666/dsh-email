@@ -2,6 +2,7 @@ import fs from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
+import { graphLogin } from './exchange-online-login.js'
 import { registerUpdates } from '@stardustlc/dsh-updates'
 import { installSendApproval } from './approval.js'
 import type { EmailConfig } from './config.js'
@@ -67,6 +68,7 @@ export function installEmailApplication(ctx:any,config:Config={},dependencies:Ma
     cleaned = true
     drafts.stopScheduler()
     disposeOAuthFlows()
+    graphLogin.dispose()
     for (const dispose of toolDisposers) dispose()
   }
   ctx.effect?.(() => cleanupSession)

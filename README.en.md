@@ -2,6 +2,10 @@
 
 # Email
 
+> **Exchange preview** · [On-premises Exchange Server](docs/EXCHANGE.en.md) and [Microsoft 365 work or school mailboxes](docs/EXCHANGE-ONLINE-GRAPH.md) are available in the same package. Graph starts read-only. Use an authorized test mailbox. Real enterprise mailbox validation is still pending. Existing Outlook, IMAP and POP3 accounts need no migration.
+>
+> In an isolated DSH Web environment, run `dsh plugin --profile web add dsh-email@1.7.0-preview.1`. Use `dsh-email@latest` for the stable channel. Avoid installing the standalone package and DSH Suite in the same profile.
+
 > **Read, reply to and schedule email across multiple accounts.**
 
 Search messages in DeepSeek Harness and look up contacts by pinyin. When drafts share a subject, compare recipients, body previews and edit times to find the right one. Supports IMAP, POP3 and SMTP. Requires DSH `>=0.2.2-rc.1`.
@@ -39,7 +43,7 @@ Outlook uses SMTP by default. You can also send Outlook mail through [Microsoft 
 
 | Pillar | Capabilities |
 | :--- | :--- |
-| **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
+| **Multi-Protocol Accounts** | IMAP / POP3 / SMTP, Google & Outlook OAuth, AgentMail, **on-premises Exchange (EWS)**, Tencent enterprise presets, **one-click server auto-detection** (offline DB / MX / SRV / Autoconfig / ISPDB), plus manual **Custom server** endpoints |
 | **Letter Desk (`Desk`) Triage** | Stacked airmail cards (drag left to skip, right to unfold, `Space`/`F` 3D-flip to raw headers) with 1-click switch to classic **3-Pane** folder trees & unread badges, plus a Gmail-style one-line **List** view that reads in place without a third pane |
 | **Find a draft** | Check the recipient, excerpt and edit time. Replies omit quoted text in the list. Matching subjects carry a short ID through to the batch delete dialog. |
 | **Safe Reading & Delivery** | Blocks external tracking images by default; preview HTML/plain drafts, recipients & attachments before immediate or scheduled send, with undoable IMAP Trash |
@@ -95,7 +99,7 @@ For the web profile, replace `desktop` with `web` and restart DSH. Requires DSH 
 
 ## Start using it
 
-1. **Connect a mailbox** — On first launch, choose **Add email account**, enter your address and pick a provider. Settings save automatically. Run **Test connection** when ready. Local contacts work before setup. Outlook supports device codes and browser sign-in with a registered app. For on-premises Exchange with IMAP/SMTP enabled, use **Custom server**.
+1. **Connect a mailbox** — On first launch, choose **Add email account**, enter your address and pick a provider. Settings save automatically. Run **Test connection** when ready. Local contacts work before setup. Outlook supports device codes and browser sign-in with a registered app. For on-premises Exchange, choose **Exchange (on-premises, EWS)** and enter the server address and your domain credentials ([Exchange](docs/EXCHANGE.en.md)). **Custom server** remains available when IMAP/SMTP is enabled. For Microsoft 365, choose Outlook.
 2. **Triage on Letter Desk**: Filter by account, folder, unread, or attachments; drag left to skip, right to unfold, or press `Space`/`F` to inspect raw headers (toggle to **3-Pane** anytime).
 3. **Draft with Courier & Chat**: Summon **Courier** to check mail or ask Chat to summarize unread tasks and save reply drafts without sending prematurely.
 4. **Review & deliver**: Compose with local Contacts autocomplete, verify HTML/plain preview, recipients, and attachments, then confirm **immediate** or **scheduled** send.

@@ -72,7 +72,7 @@ export interface LoopbackProvider<C> {
   redirectHost?: LoopbackRedirectHost
   /** What a flow is bound to; a configuration with another binding is another login. */
   binding(cfg: C): string
-  authorizeUrl(cfg: C, request: { state: string; challenge: string; redirect: string }): string
+  authorizeUrl(cfg: C, request: { state: string; challenge: string; redirect: string }): string | Promise<string>
   /**
    * Exchange the code and validate the answer, without storing anything. The
    * returned commit runs only after the account configuration was re-checked.
@@ -374,11 +374,18 @@ export class LoopbackOAuth<C extends { proxy?: string }> {
     const hosts = new Set(redirectHost === 'localhost'
       ? ['localhost:' + port, '127.0.0.1:' + port, '[::1]:' + port]
       : [redirectHost + ':' + port])
-    const url = this.provider.authorizeUrl(cfg, {
-      state,
-      challenge: createHash('sha256').update(verifier).digest('base64url'),
-      redirect,
-    })
+    let url: string
+    try {
+      url = await this.provider.authorizeUrl(cfg, {
+        state,
+        challenge: createHash('sha256').update(verifier).digest('base64url'),
+        redirect,
+      })
+      if (this.generationOf(name) !== generation) throw this.provider.error(CANCELLED)
+    } catch (error) {
+      for (const server of servers) closeServer(server)
+      throw error
+    }
     const timer = setTimeout(() => {
       if (flow !== undefined && flow.status === 'pending') this.fail(flow, TIMED_OUT)
     }, this.timeoutMs)

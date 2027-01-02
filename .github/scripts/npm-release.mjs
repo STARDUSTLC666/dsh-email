@@ -84,7 +84,9 @@ async function main() {
     if (existing !== null) {
       assert.equal(existing.dist?.integrity, manifest.integrity, 'Version already exists with different contents; use a new version')
     } else {
-      execFileSync('npm', ['publish', file, '--ignore-scripts', '--access', 'public', '--registry', registry, '--provenance'], { stdio: 'inherit' })
+      // A prerelease must never become the default for existing installations.
+      const tag = manifest.version.includes('-') ? 'preview' : 'latest'
+      execFileSync('npm', ['publish', file, '--tag', tag, '--ignore-scripts', '--access', 'public', '--registry', registry, '--provenance'], { stdio: 'inherit' })
     }
     await waitForPublishedTarball(() => metadata(manifest.version), manifest.integrity)
     console.log('Public npm tarball bytes verified'); return

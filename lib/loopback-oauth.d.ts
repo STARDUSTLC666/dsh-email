@@ -21,7 +21,7 @@ export interface LoopbackProvider<C> {
         state: string;
         challenge: string;
         redirect: string;
-    }): string;
+    }): string | Promise<string>;
     /**
      * Exchange the code and validate the answer, without storing anything. The
      * returned commit runs only after the account configuration was re-checked.

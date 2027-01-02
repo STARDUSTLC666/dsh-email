@@ -172,6 +172,7 @@ export interface AccountConfig {
   /** Incoming protocol only; outgoing messages still use SMTP. */
   receiveProtocol?: 'imap' | 'pop3'
   pop3?: ImapConfig
+  graphWrite?: boolean
   /** AgentMail credential; the account editor also accepts it through its secret field. */
   apiKey?: string
   /** Built-in provider name, or a custom serverPresets name. */
@@ -230,6 +231,45 @@ export interface AccountConfig {
   inboxFolder?: string
   replyLocale?: string
   replyTimeZone?: string
+  /**
+   * Exchange (EWS) account endpoint: a server name, an Outlook on the web
+   * address, or the full `https://…/EWS/Exchange.asmx` URL. Only read for
+   * `provider: exchange`.
+   */
+  ewsUrl?: string
+  /** EWS sign-in scheme. `auto` (default) uses NTLM when the server offers it, otherwise Basic over HTTPS. */
+  ewsAuth?: EwsAuthMode
+}
+
+/** How an Exchange (EWS) account signs in. */
+export type EwsAuthMode = 'auto' | 'ntlm' | 'basic'
+
+/** The provider id of an on-premises Exchange Server account reached through EWS. */
+export const EXCHANGE_PROVIDER = 'exchange'
+
+/** Exchange Online hosts. Microsoft is switching EWS off there for third-party apps; Outlook (IMAP/SMTP OAuth) is the path. */
+const EXCHANGE_ONLINE_HOST = /(^|\.)(office365\.com|outlook\.com|office\.com|office\.net)$/i
+
+/**
+ * The EWS URL for what a user pastes: `mail.corp.example`, an OWA address
+ * (`https://mail.corp.example/owa/`), or the full EWS URL. Any path that is
+ * not an `.asmx` endpoint becomes the standard `/EWS/Exchange.asmx`.
+ */
+export function normalizeEwsUrl(value: unknown): { url: string } | { problem: string } {
+  let raw = typeof value === 'string' ? value.trim() : ''
+  if (raw === '') return { problem: '未填写 / missing' }
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(raw)) raw = 'https://' + raw
+  let url: URL
+  try { url = new URL(raw) } catch { return { problem: '不是有效网址 / not a valid address' } }
+  if (url.protocol !== 'https:' && url.protocol !== 'http:') return { problem: '只支持 https 地址 / use an https address' }
+  if (url.username !== '' || url.password !== '') return { problem: '地址里不能带用户名或密码 / the address must not contain credentials' }
+  const host = url.hostname.replace(/^\[(.*)\]$/, '$1')
+  if (host === '' || mailHostProblem(isIP(host) === 6 ? '[' + host + ']' : host) !== undefined) return { problem: '服务器名无效 / invalid server name' }
+  const loopback = host === 'localhost' || host === '::1' || /^127\./.test(host)
+  if (url.protocol === 'http:' && !loopback) return { problem: '必须使用 https，只有本机地址可用 http / use https; plain http is only allowed for this computer' }
+  if (EXCHANGE_ONLINE_HOST.test(host)) return { problem: 'Microsoft 365（Exchange Online）请改选 Outlook 账号；微软已对第三方应用关闭这里的 EWS / for Microsoft 365 choose Outlook instead; Microsoft is turning off EWS there for third-party apps' }
+  const endpoint = /\.asmx$/i.test(url.pathname) ? url.pathname : '/EWS/Exchange.asmx'
+  return { url: url.protocol + '//' + url.host + endpoint }
 }
 
 export interface EmailConfig extends AccountConfig {
@@ -316,7 +356,7 @@ export function normalizeAttachmentLimit(value: unknown): number {
 }
 
 export function draftAttachmentLimit(configuredBytes: number, transport?: ResolvedEmailConfig['transport']): number {
-  return Math.min(configuredBytes, transport === 'agentmail' ? 4 * 1024 * 1024 : MAX_DRAFT_ATTACHMENT_BYTES)
+  return Math.min(configuredBytes, transport === 'graph' ? 1024 * 1024 : transport === 'agentmail' ? 4 * 1024 * 1024 : MAX_DRAFT_ATTACHMENT_BYTES)
 }
 
 /** Fully resolved, validated configuration for one account. */
@@ -330,9 +370,12 @@ export interface ResolvedEmailConfig {
   sentFolder?: string
   replyLocale?: string
   replyTimeZone?: string
-  transport?: 'agentmail' | 'pop3'
+  graphWrite?: boolean
+  transport?: 'agentmail' | 'pop3' | 'graph' | 'ews'
   pop3?: ImapConfig & { host: string; port: number; secure: boolean }
   apiBase?: 'https://api.agentmail.to' | 'https://api.agentmail.eu'
+  /** Exchange (EWS) accounts only: the normalized endpoint and sign-in scheme. */
+  ews?: { url: string; auth: EwsAuthMode }
   user: string
   /** Display name for the From header, '' when the account does not set one. */
   senderName: string
@@ -378,7 +421,7 @@ export interface ResolvedEmailConfig {
  * accepts — the endpoints are identical, only the credentials are not.
  */
 export function isOAuth2Account(provider: string | undefined, imapHost: string | undefined): boolean {
-  if (provider === OUTLOOK_PROVIDER) return true
+  if (provider === OUTLOOK_PROVIDER || provider === 'exchange-graph') return true
   return (imapHost ?? '').trim().toLowerCase() === OUTLOOK_IMAP_HOST
 }
 
@@ -586,6 +629,8 @@ export function resolveEmailSettings(config: EmailConfig | undefined, onlyAccoun
     oauthFlow: raw.oauthFlow,
     sendTransport: raw.sendTransport,
     graphLoginUser: raw.graphLoginUser,
+    ewsUrl: raw.ewsUrl, ewsAuth: raw.ewsAuth,
+    graphWrite: raw.graphWrite,
     authKind: raw.authKind,
     imap: raw.imap,
     smtp: raw.smtp,
@@ -682,7 +727,7 @@ function providerTable(custom: Record<string, ServerPreset>): Record<string, End
 
 /** Every name a `provider:` may legally use, built-ins first. */
 export function providerNames(custom: Record<string, ServerPreset> = {}): string[] {
-  const names: string[] = [...PROVIDER_NAMES, 'agentmail', 'agentmail-eu']
+  const names: string[] = [...PROVIDER_NAMES, 'agentmail', 'agentmail-eu', EXCHANGE_PROVIDER, 'exchange-graph']
   for (const name of Object.keys(custom)) if (!names.includes(name)) names.push(name)
   return names
 }
@@ -750,7 +795,12 @@ function resolveAccount(
   }
   const agentSendPolicy = acc.agentSendPolicy !== undefined ? acc.agentSendPolicy : common.agentSendPolicy
   const graphLoginUser = normalizeGraphLoginUser(acc.graphLoginUser ?? common.graphLoginUser)
-  const sendTransport = acc.sendTransport ?? common.sendTransport ?? 'smtp'
+  const preset = requested === undefined ? undefined : providers[requested]
+  // These two names were valid IMAP presets before native Exchange existed.
+  // An explicit EWS address or Graph consent flag selects the native account.
+  const nativeGraph = requested === 'exchange-graph' && (!preset || (allowEnvPassword ? common.graphWrite : acc.graphWrite) !== undefined)
+  const nativeEws = requested === EXCHANGE_PROVIDER && (!preset || (acc.ewsUrl ?? common.ewsUrl) !== undefined)
+  const sendTransport = acc.sendTransport ?? (nativeGraph || nativeEws ? 'smtp' : common.sendTransport ?? 'smtp')
   if (!['smtp','graph'].includes(sendTransport)) throw new Error('sendTransport must be smtp or graph')
   if (sendTransport === 'graph' && requested !== 'outlook') throw new Error('Graph 发信仅支持 Outlook OAuth2 账号')
   const mailMode = acc.mailMode ?? common.mailMode ?? 'send-receive'
@@ -762,7 +812,18 @@ function resolveAccount(
   if (rawSentFolder !== undefined && typeof rawSentFolder !== 'string') throw new Error('sentFolder 必须为文件夹路径文本')
   const sentFolder = rawSentFolder?.trim() || undefined
   if (sentFolder && (sentFolder.length > 1024 || /[\r\n\0]/.test(sentFolder))) throw new Error('sentFolder 路径无效')
-  const preset = requested === undefined ? undefined : providers[requested]
+  if (nativeGraph) {
+    const user = (acc.user ?? common.user ?? '').trim()
+    const clientId = (acc.clientId ?? (common.provider === requested ? common.clientId : '') ?? '').trim()
+    if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user)) throw new Error('Configure the Microsoft 365 work or school mailbox address.')
+    // Consent for a single mailbox must never become a default for named accounts.
+    const graphWrite = (allowEnvPassword ? common.graphWrite : acc.graphWrite) === true
+    return { ...outgoing, providerId: requested, network, saveSent: false, transport: 'graph', graphWrite,
+      mailMode: graphWrite ? mailMode : 'receive-only', authKind: 'oauth2', oauthFlow: 'browser',
+      user, authUser: user, senderName: '', authPassword: '', password: '', clientId, oauthProvider: 'microsoft',
+      imap: { host: '', port: 993, secure: true }, smtp: { host: '', port: 465, secure: true }, inboxFolder: 'INBOX',
+    }
+  }
   if (requested === 'agentmail' || requested === 'agentmail-eu') {
     if (saveSent) throw new Error('AgentMail 由服务器保存发信记录，不支持 saveSent IMAP 副本')
     const user = String(acc.user ?? common.user ?? '').trim()
@@ -775,6 +836,8 @@ function resolveAccount(
       ...(acc.replyLocale ?? common.replyLocale ? {replyLocale:acc.replyLocale ?? common.replyLocale}:{}),
       ...(acc.replyTimeZone ?? common.replyTimeZone ? {replyTimeZone:acc.replyTimeZone ?? common.replyTimeZone}:{}) }
   }
+  // A custom server preset may already be called "exchange". Accounts that use it have no EWS address and keep resolving to it.
+  if (nativeEws) return { ...outgoing, ...resolveExchangeAccount(name, common, acc, allowEnvPassword, network) }
   if (requested !== undefined && preset === undefined) {
     throw new Error(`dsh-email：账号 "${name}" 的 provider "${requested}" 未知，可选：${known.join('/')}；或省略 provider 直接填 imap.host 与 smtp.host`)
   }
@@ -826,7 +889,7 @@ function resolveAccount(
   }
   const oauth2 = forcedAuthKind === 'password'
     ? false
-    : forcedAuthKind === 'oauth2' || isOAuth2Account(requested, imap.host)
+    : forcedAuthKind === 'oauth2' || isOAuth2Account(requested === 'exchange-graph' ? undefined : requested, imap.host)
   const flowSetting = String(acc.oauthFlow ?? common.oauthFlow ?? '').trim()
   const flow = accountOAuthFlow(flowSetting)
   if (flowSetting && !flow) problems.push(`账号 "${name}" 的 oauthFlow 只能是 device 或 browser`)
@@ -911,6 +974,46 @@ export function normalizeGraphLoginUser(value: unknown): string | undefined {
   const address = value.trim()
   if (address && !/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(address)) throw new Error('graphLoginUser 必须是有效的微软登录邮箱')
   return address || undefined
+}
+
+/** An on-premises Exchange account: EWS for receiving and sending, signed in with the Windows password. */
+function resolveExchangeAccount(name: string, common: AccountConfig, acc: AccountConfig, allowEnvPassword: boolean, network: NetworkInput): ResolvedEmailConfig {
+  const problems: string[] = []
+  // Exchange files every sent message in Sent Items itself (SendAndSaveCopy), so saveSent and sentFolder do not apply.
+  const user = String(acc.user ?? common.user ?? '').trim()
+  if (!/^[^\s<>@]+@[^\s<>@]+\.[^\s<>@]+$/.test(user)) problems.push(`账号 "${name}" 的邮箱地址${user === '' ? '未填写' : '无效'}`)
+  const password = (acc.password ?? common.password) || (allowEnvPassword ? process.env[EMAIL_PASSWORD_ENV] ?? '' : '')
+  const authUser = String(acc.authUser ?? common.authUser ?? '').trim() || user
+  const authPassword = (acc.authPassword ?? common.authPassword) || password
+  if (authPassword === '') problems.push(`账号 "${name}" 的 Exchange 登录密码未填写`)
+  if (/[\r\n\0]/.test(authUser + authPassword)) problems.push('Exchange 登录名和密码不能包含换行或空字符')
+  const endpoint = normalizeEwsUrl(acc.ewsUrl ?? common.ewsUrl)
+  if ('problem' in endpoint) problems.push(`账号 "${name}" 的 Exchange 服务器地址${endpoint.problem.startsWith('未填写') ? '未填写' : '无效（' + endpoint.problem + '）'}`)
+  const auth = String(acc.ewsAuth ?? common.ewsAuth ?? 'auto').trim().toLowerCase() || 'auto'
+  if (auth !== 'auto' && auth !== 'ntlm' && auth !== 'basic') problems.push(`账号 "${name}" 的 ewsAuth 只能是 auto、ntlm 或 basic`)
+  if ((acc.receiveProtocol ?? 'imap') !== 'imap') problems.push('Exchange 账号通过 EWS 收信，不使用 POP3')
+  const inboxFolder = String(acc.inboxFolder ?? common.inboxFolder ?? '').trim() || 'INBOX'
+  if (inboxFolder.length > 1024 || /[\r\n\0]/.test(inboxFolder)) problems.push('inboxFolder 路径无效')
+  if (problems.length > 0 || 'problem' in endpoint) {
+    throw new Error(`邮件账号配置不完整：${problems.join('；')}。请在「设置 → 邮件」补全对应账号，再点击「测试连接」。修改会自动保存并立即生效。`)
+  }
+  const replyLocale = acc.replyLocale ?? common.replyLocale, replyTimeZone = acc.replyTimeZone ?? common.replyTimeZone
+  return {
+    transport: 'ews', providerId: EXCHANGE_PROVIDER, network,
+    ews: { url: endpoint.url, auth: auth as EwsAuthMode },
+    saveSent: false,
+    user,
+    senderName: String(acc.senderName ?? common.senderName ?? '').trim(),
+    authUser,
+    authPassword,
+    password,
+    authKind: 'password',
+    imap: { host: '', port: 993, secure: true },
+    smtp: { host: '', port: 465, secure: true },
+    inboxFolder,
+    ...(replyLocale ? { replyLocale: replyLocale.trim() } : {}),
+    ...(replyTimeZone ? { replyTimeZone: replyTimeZone.trim() } : {}),
+  }
 }
 
 /** v0.1-compatible wrapper: resolve the single (or default) account. */

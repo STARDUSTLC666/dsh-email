@@ -1,5 +1,12 @@
 # 更新记录
 
+## 1.7.0-preview.1 (2027-01-02)
+
+- 单个插件同时提供 [自建 Exchange（EWS）](https://github.com/STARDUSTLC666/dsh-email/blob/v1.7.0-preview.1/docs/EXCHANGE.md) 和 [Microsoft 365（Graph）](https://github.com/STARDUSTLC666/dsh-email/blob/v1.7.0-preview.1/docs/EXCHANGE-ONLINE-GRAPH.md) 两种账号。预览版用于授权测试，尚未用真实企业邮箱验收。见 [#73](https://github.com/STARDUSTLC666/dsh-email/issues/73)。
+- Graph 使用 MSAL Node 登录和刷新令牌，通过 Microsoft Graph SDK 收发邮件。默认只读，修改邮箱或发信需显式启用并重新授权。EWS 使用 ews-javascript-api 在构建时生成读取请求，保留现有认证、代理、提交确认与附件限制。
+- 原有 Outlook、Gmail、IMAP、POP3 和 SMTP 设置及草稿保持不变。同名的旧服务器预设可继续使用。最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。
+- Both Exchange account types are available in one opt-in preview. Microsoft 365 starts read-only. Sign in again to authorize sending and changes. Keep the standard Outlook provider for existing IMAP accounts. On-premises EWS retains its connection and approval safeguards. Only simulated enterprise mailboxes have been tested.
+
 ## 1.6.0 (2027-01-02)
 
 - 最低宿主版本仍为 DSH 0.2.2-rc.1，继续兼容 0.2.2-rc.3 及后续版本。

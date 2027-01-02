@@ -1,7 +1,7 @@
 {
   "name": "dsh-email",
-  "version": "1.6.0",
-  "description": "DeepSeek Harness 邮件工作台：多账号收发、图文回复草稿、确认定时发送、Google/Outlook OAuth、可选邮件任务与 13 套设计风格 × 8 套字体切换。欢迎提交 issues。",
+  "version": "1.7.0-preview.1",
+  "description": "DeepSeek Harness 邮件工作台：支持多邮箱、草稿与定时发送，新增自建 Exchange（EWS）及 Microsoft 365（Graph）预览。",
   "type": "module",
   "main": "lib/index.js",
   "types": "lib/index.d.ts",
@@ -28,7 +28,7 @@
     "assets/plugin-icon.webp"
   ],
   "scripts": {
-    "build": "tsc && node scripts/build-client.mjs && node scripts/build-updates.mjs",
+    "build": "node scripts/build-ews.mjs && tsc && node scripts/build-client.mjs && node scripts/build-updates.mjs",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "prepublishOnly": "npm run build",
     "test": "node --test --test-concurrency=2 \"test/*.test.mjs\""
@@ -79,14 +79,15 @@
     }
   },
   "dependencies": {
+    "@azure/msal-node": "7.2.6",
     "@deepseek-ai/schemastery": "^3.18.3",
-    "@stardustlc/dsh-updates": "0.2.14",
-    "html-to-text": "10.0.1",
+    "@microsoft/microsoft-graph-client": "3.1.0",
+    "@stardustlc/dsh-updates": "0.2.15",
     "htmlparser2": "12.0.0",
     "imapflow": "^2.2.1",
-    "mailparser": "^3.9.33",
+    "mailparser": "3.15.17",
     "node-pop3": "0.15.3",
-    "nodemailer": "^10.0.13",
+    "nodemailer": "11.4.1",
     "pinyin-pro": "^3.29.5",
     "proper-lockfile": "4.1.2",
     "schemastery": "^3.18.0",
@@ -98,8 +99,9 @@
     "@types/proper-lockfile": "4.1.4",
     "clsx": "2.1.1",
     "esbuild": "0.25.12",
-    "semver": "7.8.5",
-    "typescript": "^5.7.3"
+    "semver": "7.8.6",
+    "typescript": "^5.7.3",
+    "ews-javascript-api": "0.15.3"
   },
   "icon": "./assets/plugin-icon.webp"
 }

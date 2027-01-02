@@ -74,6 +74,7 @@ export const EmailSettingsSchema: z = z.object({
   mailMode: z.union(['send-receive', 'receive-only']),
   sendTransport: z.union(['smtp','graph']),
   graphLoginUser: z.string(),
+  graphWrite: z.boolean(),
   allowedDirectories: optional(z.array(z.string())),
 })
 
@@ -110,6 +111,7 @@ export interface EmailSettingsValue {
   mailMode?: 'send-receive' | 'receive-only'
   sendTransport?: 'smtp' | 'graph'
   graphLoginUser?: string
+  graphWrite?: boolean
   allowedDirectories?: string[]
 }
 
@@ -158,6 +160,7 @@ export function toSettingsBase(config: EmailConfig): Partial<EmailSettingsValue>
     ...(config.agentSendPolicy !== undefined ? { agentSendPolicy: parseAgentSendPolicy(config.agentSendPolicy) } : {}),
     ...(config.mailMode !== undefined ? { mailMode: config.mailMode } : {}),
     ...(config.sendTransport !== undefined ? { sendTransport: config.sendTransport } : {}),
+    ...(config.graphWrite !== undefined ? { graphWrite: config.graphWrite } : {}),
     ...(config.graphLoginUser !== undefined ? { graphLoginUser: config.graphLoginUser } : {}),
     ...(config.allowedDirectories !== undefined ? { allowedDirectories: [...config.allowedDirectories] } : {}),
   }
@@ -245,6 +248,7 @@ export function toEmailConfig(value: EmailSettingsValue, user?: Partial<EmailSet
   if (has('agentSendPolicy') && draft.agentSendPolicy !== undefined) out.agentSendPolicy = parseAgentSendPolicy(draft.agentSendPolicy)
   if (has('mailMode')) set('mailMode', draft.mailMode)
   if (has('sendTransport')) set('sendTransport', draft.sendTransport)
+  if (has('graphWrite')) set('graphWrite', draft.graphWrite)
   if (has('graphLoginUser')) set('graphLoginUser', draft.graphLoginUser)
   if (has('allowedDirectories') && draft.allowedDirectories !== undefined) out.allowedDirectories = normalizeAllowedDirectories(draft.allowedDirectories)
   // serverPresets is intentionally NOT projected: it is UI-side metadata that
@@ -333,6 +337,7 @@ function normalizeAllowedDirectories(value: unknown): string[] {
 export function validateSettingsValue(value: EmailSettingsValue, extraProviders: readonly string[] = []): void {
   const draft = (value ?? {}) as Partial<EmailSettingsValue>
   normalizeGraphLoginUser(draft.graphLoginUser)
+  if (draft.graphWrite !== undefined && typeof draft.graphWrite !== 'boolean') throw new Error('Invalid graphWrite')
   if (draft.network !== undefined) normalizeSettingsNetwork(draft.network)
   if (draft.agentSendPolicy !== undefined) parseAgentSendPolicy(draft.agentSendPolicy)
   if (draft.sendTransport !== undefined && !['smtp','graph'].includes(draft.sendTransport)) throw new Error('Invalid sendTransport')
@@ -361,7 +366,9 @@ export function validateSettingsValue(value: EmailSettingsValue, extraProviders:
     throw new Error('consumerPollSeconds must be between 30 and 3600')
   }
   const provider = draft.provider
-  if (isSet(provider) && provider !== '' && !['agentmail', 'agentmail-eu', ...PROVIDER_NAMES].includes(provider) && !extraProviders.includes(provider)) {
+  // The top-level form has no field for the EWS server address.
+  if (provider === 'exchange' && !extraProviders.includes(provider)) throw new Error('Exchange 账号请在账号卡片里添加（需要填写 Exchange 服务器地址） / Add Exchange accounts as an account card; they need the Exchange server address')
+  if (isSet(provider) && provider !== '' && !['agentmail', 'agentmail-eu', 'exchange-graph', ...PROVIDER_NAMES].includes(provider) && !extraProviders.includes(provider)) {
     const names = [...PROVIDER_NAMES, ...extraProviders]
     throw new Error('未知的邮箱服务商 ' + describeValue(provider) + '，可选：' + names.join('/') + '（或留空手填 IMAP/SMTP 主机）')
   }

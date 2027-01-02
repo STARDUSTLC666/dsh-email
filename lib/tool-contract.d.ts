@@ -316,7 +316,9 @@ export declare const markSchema: {
             type: string;
         };
         movedUid: {
-            type: string;
+            oneOf: {
+                type: string;
+            }[];
         };
     };
     additionalProperties: boolean;

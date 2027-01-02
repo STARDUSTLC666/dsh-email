@@ -38,6 +38,13 @@ export class MicrosoftBrowserOAuthError extends Error {
 }
 
 interface Dependencies {
+  /** Cloud mailbox clients may delegate both steps to MSAL. Older Outlook
+   * accounts retain their original application, scopes and token store. */
+  authorize?: (cfg: MicrosoftBrowserAccount, request: { state: string; challenge: string; redirect: string }) => Promise<string>
+  redeemCode?: (input: { name: string; code: string; redirect: string; verifier: string; cfg: MicrosoftBrowserAccount; proxy?: string }) => Promise<Record<string, unknown>>
+  authorizeEndpoint?: string
+  tokenEndpoint?: string
+  scopeText?: string
   verifyMailbox?: typeof verifyMicrosoftMailbox
   /** Persist the token response; throws a user-facing message on failure. */
   persist(name: string, login: MicrosoftLogin, doc: Record<string, unknown>): string
@@ -82,12 +89,12 @@ export class MicrosoftBrowserOAuth {
       callbackPath: '',
       redirectHost: deps.redirectHost ?? MS_REDIRECT_HOST,
       binding: bindingOf,
-      authorizeUrl: (cfg, { state, challenge, redirect }) => {
-        const url = new URL(MS_AUTHORIZE_URL)
+      authorizeUrl: deps.authorize ?? ((cfg, { state, challenge, redirect }) => {
+        const url = new URL(deps.authorizeEndpoint ?? MS_AUTHORIZE_URL)
         for (const [key, value] of Object.entries({
           response_type: 'code',
           client_id: browserClientId(cfg),
-          scope: OAUTH2_SCOPE_TEXT,
+          scope: deps.scopeText ?? OAUTH2_SCOPE_TEXT,
           state,
           code_challenge_method: 'S256',
           code_challenge: challenge,
@@ -95,7 +102,7 @@ export class MicrosoftBrowserOAuth {
           redirect_uri: redirect,
         })) url.searchParams.set(key, value)
         return url.href
-      },
+      }),
       redeem: input => this.redeem(input),
       narrow: cfg => ({ user: cfg.user, ...(cfg.clientId !== undefined ? { clientId: cfg.clientId } : {}) }),
       error: message => new MicrosoftBrowserOAuthError(message),
@@ -148,7 +155,9 @@ export class MicrosoftBrowserOAuth {
   /** POST the authorization code; returns the persistence step once the answer is a usable token. */
   private async redeem(input: { name: string; code: string; redirect: string; verifier: string; cfg: MicrosoftBrowserAccount; proxy?: string }): Promise<() => void> {
     const clientId = browserClientId(input.cfg)
-    const { status, doc } = await this.exchange(input, clientId)
+    const { status, doc } = this.deps.redeemCode
+      ? { status: 200, doc: await this.deps.redeemCode(input) }
+      : await this.exchange(input, clientId)
     if (status !== 200 || typeof doc.access_token !== 'string' || doc.access_token === '') {
       throw new MicrosoftBrowserOAuthError(exchangeFailure(doc, status, this.deps.mapTokenFailure?.(doc, status)))
     }
@@ -172,7 +181,7 @@ export class MicrosoftBrowserOAuth {
   private async exchange(input: { name: string; cfg: MicrosoftBrowserAccount; code: string; redirect: string; verifier: string; proxy?: string }, clientId: string): Promise<{ status: number; doc: Record<string, unknown> }> {
     let response: Response
     try {
-      response = await this.fetcher(oauthNetworkContext(input.name, input.cfg), MS_TOKEN_URL, {
+      response = await this.fetcher(oauthNetworkContext(input.name, input.cfg), this.deps.tokenEndpoint ?? MS_TOKEN_URL, {
         method: 'POST',
         redirect: 'error',
         headers: { 'content-type': 'application/x-www-form-urlencoded' },

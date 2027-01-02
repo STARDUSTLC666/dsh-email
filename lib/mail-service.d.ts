@@ -1,5 +1,6 @@
 import { EmailPool } from './mail-client.js';
 import { type MessageRef } from './agentmail.js';
+import type { EwsHttpOptions } from './ews-http.js';
 import type { Pop3WireOptions } from './pop3-wire.js';
 import type { ResolvedEmailSettings } from './config.js';
 import type { EmailFoldersResult, EmailSendResult, EmailReplyMode, EmailReplyResult, EmailMarkAction, EmailSearchOptions, InlineAttachmentRef } from './types.js';
@@ -20,6 +21,8 @@ export interface MailDependencies {
     pop3?: Pop3WireOptions;
     fetch?: typeof fetch;
     download?: typeof downloadPublicBytes;
+    /** Exchange (EWS) connection options; protocol fixtures supply trust anchors here. */
+    ews?: EwsHttpOptions;
 }
 /** Route accounts independently. IMAP's numeric UIDs retain their original meaning. */
 export declare class EmailService {
@@ -35,10 +38,11 @@ export declare class EmailService {
     private imap;
     private api;
     private pop3;
+    private ews;
     constructor(settings: ResolvedEmailSettings, dependencies?: MailDependencies);
     get withImap(): EmailPool['withImap'];
-    previewTrash(account: string, folder: string, uids: number[], target?: string, signal?: AbortSignal): Promise<import("./types.js").EmailMovePreview>;
-    moveMessages(account: string, folder: string, uids: number[], target: string, uidValidity: number, signal?: AbortSignal): Promise<import("./types.js").EmailMoveResult>;
+    previewTrash(account: string, folder: string, uids: Array<number | string>, target?: string, signal?: AbortSignal): Promise<import("./types.js").EmailMovePreview>;
+    moveMessages(account: string, folder: string, uids: Array<number | string>, target: string, uidValidity: number, signal?: AbortSignal): Promise<import("./types.js").EmailMoveResult>;
     createFolder(account: string, path: string, signal?: AbortSignal): Promise<void>;
     previewFolderMutation(account: string, path: string, action: 'delete' | 'purge', signal?: AbortSignal): Promise<FolderMutationSnapshot>;
     deleteFolder(account: string, path: string, expected: FolderMutationSnapshot, signal?: AbortSignal): Promise<void>;
@@ -49,7 +53,9 @@ export declare class EmailService {
     set withImap(run: EmailPool['withImap']);
     private name;
     private usesApi;
+    private graph;
     private usesPop3;
+    private usesEws;
     private number;
     private folder;
     replyOptions(account?: string, options?: ReplyOptions): ReplyOptions;

@@ -5,8 +5,14 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { parseRawMessage } from '../lib/index.js'
 
-test('the actual mailparser -> html-to-text runtime path resolves a patched deepmerge-ts', () => {
+test('mailparser does not load the obsolete standalone HTML stack or an unpatched deepmerge-ts', () => {
   const require = createRequire(import.meta.url)
+  const pkg = require('../package.json')
+  assert.equal(pkg.dependencies['html-to-text'], undefined)
+  const parser = JSON.parse(readFileSync(resolve(dirname(require.resolve('mailparser')), '../../package.json'), 'utf8'))
+  assert.equal(parser.name, 'mailparser')
+  assert.equal(parser.version, pkg.dependencies.mailparser)
+  if (!parser.dependencies['html-to-text']) return
   const parserRequire = createRequire(require.resolve('mailparser'))
   const htmlRequire = createRequire(parserRequire.resolve('html-to-text'))
   const entry = htmlRequire.resolve('deepmerge-ts')

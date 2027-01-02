@@ -105,6 +105,7 @@ export interface AccountConfig {
     /** Incoming protocol only; outgoing messages still use SMTP. */
     receiveProtocol?: 'imap' | 'pop3';
     pop3?: ImapConfig;
+    graphWrite?: boolean;
     /** AgentMail credential; the account editor also accepts it through its secret field. */
     apiKey?: string;
     /** Built-in provider name, or a custom serverPresets name. */
@@ -163,7 +164,29 @@ export interface AccountConfig {
     inboxFolder?: string;
     replyLocale?: string;
     replyTimeZone?: string;
+    /**
+     * Exchange (EWS) account endpoint: a server name, an Outlook on the web
+     * address, or the full `https://…/EWS/Exchange.asmx` URL. Only read for
+     * `provider: exchange`.
+     */
+    ewsUrl?: string;
+    /** EWS sign-in scheme. `auto` (default) uses NTLM when the server offers it, otherwise Basic over HTTPS. */
+    ewsAuth?: EwsAuthMode;
 }
+/** How an Exchange (EWS) account signs in. */
+export type EwsAuthMode = 'auto' | 'ntlm' | 'basic';
+/** The provider id of an on-premises Exchange Server account reached through EWS. */
+export declare const EXCHANGE_PROVIDER = "exchange";
+/**
+ * The EWS URL for what a user pastes: `mail.corp.example`, an OWA address
+ * (`https://mail.corp.example/owa/`), or the full EWS URL. Any path that is
+ * not an `.asmx` endpoint becomes the standard `/EWS/Exchange.asmx`.
+ */
+export declare function normalizeEwsUrl(value: unknown): {
+    url: string;
+} | {
+    problem: string;
+};
 export interface EmailConfig extends AccountConfig {
     allowedDirectories?: string[];
     /** Workbench language preference; UI-only and never part of a mail account. */
@@ -258,13 +281,19 @@ export interface ResolvedEmailConfig {
     sentFolder?: string;
     replyLocale?: string;
     replyTimeZone?: string;
-    transport?: 'agentmail' | 'pop3';
+    graphWrite?: boolean;
+    transport?: 'agentmail' | 'pop3' | 'graph' | 'ews';
     pop3?: ImapConfig & {
         host: string;
         port: number;
         secure: boolean;
     };
     apiBase?: 'https://api.agentmail.to' | 'https://api.agentmail.eu';
+    /** Exchange (EWS) accounts only: the normalized endpoint and sign-in scheme. */
+    ews?: {
+        url: string;
+        auth: EwsAuthMode;
+    };
     user: string;
     /** Display name for the From header, '' when the account does not set one. */
     senderName: string;

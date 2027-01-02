@@ -168,3 +168,73 @@ test('card and runtime normalize the same hand-written Outlook method', async t 
   const account = resolveEmailSettings({oauthFlow:'browser', accountsYaml}).accounts.get('work')
   assert.equal(account.oauthFlow ?? 'device', 'device')
 })
+
+test('Graph settings save and start browser login with the chosen permission level', async t => {
+  isolateHome(t)
+  const clientId = '00000000-0000-0000-0000-000000000001'
+  const user = 'preview@example.invalid'
+  const { get, post, stored } = mount(t, { config: {}, value: { accountsYaml: 'preview: { provider: exchange-graph, user: ' + user + ', clientId: ' + clientId + ' }' } })
+  const before = (await get()).body.value.accountsDetail.list[0]
+  assert.equal(before.provider, 'exchange-graph')
+  assert.equal(before.graphWrite, false)
+  assert.equal(before.oauthFlow, 'browser')
+  const login = async () => {
+    const answer = (await post({ action: 'oauthLogin', account: 'preview' })).body
+    assert.equal(answer.ok, true, answer.message)
+    const url = new URL(answer.url)
+    assert.equal(url.pathname, '/organizations/oauth2/v2.0/authorize')
+    return url.searchParams.get('scope')
+  }
+  assert.doesNotMatch(await login(), /Mail.Send/)
+  const serialized = (await post({ action: 'serializeAccounts', accountsYaml: stored.accountsYaml,
+    accounts: [{ name: 'preview', provider: 'exchange-graph', user, clientId, graphWrite: true }], defaultAccount: 'preview' })).body
+  assert.equal(serialized.ok, true)
+  const saved = (await post({ action: 'save', expectedRevision: 3, value: { ...stored, accountsYaml: serialized.value.accountsYaml } })).body
+  assert.equal(saved.ok, true, saved.message)
+  assert.equal((await get()).body.value.accountsDetail.list[0].graphWrite, true)
+  assert.match(await login(), /Mail.Send/)
+  assert.equal((await post({ action: 'oauthCancel', account: 'preview' })).body.ok, true)
+})
+
+test('legacy IMAP presets survive an editor round trip alongside native EWS and Graph accounts', async t => {
+  isolateHome(t)
+  const serverPresets = ['exchange','exchange-graph'].map(k =>
+    k + ':\n  imap: { host: imap.example.test }\n  smtp: { host: smtp.example.test }\n').join('')
+  const accountsYaml = [
+    'office: {provider: exchange, user: staff@example.test, password: old-mail}',
+    'school: {provider: exchange-graph, user: pupil@example.test, password: old-school}',
+    'corp: {provider: exchange, ewsUrl: mail.example.test, user: corp@example.test, password: win-pass}',
+    'cloud: {provider: exchange-graph, graphWrite: false, user: cloud@example.test}',
+  ].join('\n')
+  const {get,post}=mount(t,{config:{},value:{accountsYaml,serverPresets}})
+  const rows=(await get()).body.value.accountsDetail.list
+  assert.deepEqual(rows.filter(row=>row.legacyServerPreset).map(row=>row.name).sort(),['office','school'])
+  assert.equal(rows.find(r=>r.name==='school').authKind,'password')
+  const accounts=rows.map(({name,user,provider,ewsUrl,graphWrite})=>({name,user,provider,ewsUrl,graphWrite}))
+  const reply=(await post({action:'serializeAccounts',accountsYaml,serverPresets,accounts,defaultAccount:'office'})).body
+  assert.ok(reply.ok,reply.message)
+  const cfg=resolveEmailSettings({serverPresets,accountsYaml:reply.value.accountsYaml}).accounts
+  assert.equal(cfg.get('corp').transport,'ews')
+  assert.equal(cfg.get('cloud').transport,'graph')
+  assert.equal(cfg.get('cloud').mailMode,'receive-only')
+  for(const [name,password] of [['office','old-mail'],['school','old-school']]){
+    assert.equal(cfg.get(name).transport,undefined)
+    assert.equal(cfg.get(name).imap.host,'imap.example.test')
+    assert.equal(cfg.get(name).authPassword,password)
+  }
+})
+
+test('changing between EWS and Graph never transfers a domain password or write consent', async t => {
+  isolateHome(t)
+  const accountsYaml='work: {provider: exchange, user: staff@example.test, ewsUrl: mail.example.test, authUser: staff, password: domain-secret}'
+  const {post}=mount(t,{config:{},value:{accountsYaml}})
+  const change=async(yaml,values)=>{
+    const r=(await post({action:'serializeAccounts',accountsYaml:yaml,accounts:[{name:'work',user:'staff@example.test',...values}],defaultAccount:'work'})).body
+    assert.ok(r.ok,r.message)
+    return r.value.accountsYaml
+  }
+  const cloud=await change(accountsYaml,{provider:'exchange-graph',graphWrite:true})
+  assert.doesNotMatch(cloud,/ewsUrl|authUser|domain-secret|password/i)
+  const back=await change(cloud,{provider:'exchange',ewsUrl:'mail.example.test'})
+  assert.doesNotMatch(back,/graphWrite|domain-secret|password/i)
+})
