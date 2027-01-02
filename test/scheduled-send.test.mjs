@@ -46,6 +46,36 @@ test('schedule tool requires a one-use approval tied to the exact draft preview'
  decision='allowed-once';assert.equal((await gate(exec,async()=>({kind:'allow'}))).kind,'allow');assert.equal((await tool.execute(args,exec)).draft.state,'scheduled')
  await assert.rejects(tool.execute(args,exec),{code:'AUTHORIZATION_REQUIRED'});assert.equal(f.sends.length,0)
 })
+test('schedule snapshots a workspace attachment before the host fuses execution signals',async t=>{
+ const f=await fixture(t),cwd=await mkdtemp(join(tmpdir(),'schedule-work-'))
+ t.after(()=>rm(cwd,{recursive:true,force:true}))
+ f.config.allowedDirectories=[]
+ const file=join(cwd,'cv.pdf');await writeFile(file,'approved')
+ const draft=await f.backend.create({to:'target@example.test',subject:'Fixture',text:'Body',attachments:[file]})
+ const args=Object.freeze({action:'schedule',id:draft.id,revision:draft.revision,sendAt:new Date(f.now()+120000).toISOString()})
+ const exec={name:'email_schedule',arguments:args,agent:{session:{header:{cwd}}},callId:'fixture',signal:new AbortController().signal}
+ const approve=()=>f.backend.approveSchedule(exec,async()=>({kind:'allow'}),{request:async()=>'allowed-once'})
+ let gate
+ installScheduleApproval({on(_,fn){gate=fn},get(){return{request:async()=>'allowed-once'}}},f.backend)
+ const outside={...exec,agent:{session:{header:{cwd:f.home}}}}
+ const denied=await gate(outside,async()=>({kind:'allow'}))
+ assert.equal(denied.kind,'deny');assert.match(denied.reason,/无法访问附件/)
+ for(const cancelOriginal of [true,false]){
+  const original=new AbortController(),replacement=new AbortController()
+  exec.signal=original.signal
+  assert.equal((await approve()).kind,'allow')
+  exec.signal=replacement.signal
+  if(cancelOriginal)original.abort();else replacement.abort()
+  await assert.rejects(scheduleTool(f.backend).execute(args,exec),{code:'AUTHORIZATION_REQUIRED'})
+  assert.equal((await f.backend.store.get(draft.id)).state,'draft')
+ }
+ exec.signal=new AbortController().signal
+ assert.equal((await approve()).kind,'allow')
+ exec.signal=AbortSignal.any([exec.signal,new AbortController().signal])
+ assert.equal((await scheduleTool(f.backend).execute(args,exec)).draft.state,'scheduled')
+ await writeFile(file,'changed');f.tick(120000);await f.backend.runScheduled()
+ assert.equal(f.sends.length,1);assert.equal(f.sends[0][5][0].content.toString(),'approved')
+})
 test('ambiguous, invalid and immediate schedule times are rejected',()=>{
  for(const value of ['2026-11-06T09:00','2026-02-31T09:00:00Z','tomorrow','2026-11-06T09:00:00+99:99'])assert.throws(()=>scheduledTime(value))
  assert.throws(()=>scheduledTime(new Date(Date.now()+1000).toISOString(),Date.now()),/30/)

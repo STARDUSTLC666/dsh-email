@@ -81,13 +81,13 @@ export class EmailDraftBackend {
   private startupCutoff?: number
   private readonly missedAtStartup = new Map<string, number>()
   private scheduleError = ''
-  private readonly scheduleGrants = new WeakMap<object,{plan:Plan;sendAt:string;exec:any;agent:unknown;callId:unknown;signal:unknown;expires:number}>()
+  private readonly scheduleGrants = new WeakMap<object,{plan:Plan;sendAt:string;exec:any;agent:unknown;callId:unknown;signal?:AbortSignal;expires:number}>()
   private readonly webBroker = createWebMailInvocationBroker(exec => this.coordinator().plan(exec.arguments as object, this.store.root), () => authenticatedMail.getStore())
   constructor(private readonly runtime: Pick<EmailRuntime, 'getEffectiveSettings' | 'getSettingsValue' | 'getPool'> & Partial<Pick<EmailRuntime, 'outgoing' | 'store'>>, private readonly settings: Pick<EmailSettingsBackend, 'snapshot' | 'saveRecipientRules'>, private readonly options: Options = {}) { this.store = options.store ?? runtime.store ?? new DraftStore(undefined, () => runtime.getSettingsValue()?.maxDrafts) }
   private coordinator() { if (!this.runtime.outgoing) throw authorizationRequired(); return this.runtime.outgoing }
   private raw(draft: EmailDraft): OutgoingInput { return Object.freeze({ requestId: requestIdFor(draft), account: draft.account, to: draft.to, cc: draft.cc, bcc: draft.bcc, subject: draft.subject, text: draft.text, ...(draft.html ? {html:draft.html} : {}), attachments:Object.freeze(draft.attachments.map(file=>file.path)), attachmentNames:Object.freeze(draft.attachments.map(file=>file.filename)), ...(draft.reply ? {reply:Object.freeze({...draft.reply})}: {}) }) }
-  private async prepared(raw: OutgoingInput, source: 'web' | 'tool', signal?: AbortSignal, validate:()=>Promise<boolean>|boolean=()=>true) {
-    const broker = source === 'web' ? this.webBroker : createScheduleMailInvocationBroker(exec=>this.coordinator().plan(exec.arguments as object,this.store.root),validate)
+  private async prepared(raw: OutgoingInput, source: 'web' | 'tool', signal?: AbortSignal, validate:()=>Promise<boolean>|boolean=()=>true, workspace = this.store.root) {
+    const broker = source === 'web' ? this.webBroker : createScheduleMailInvocationBroker(exec=>this.coordinator().plan(exec.arguments as object,workspace),validate)
     const exec={name:source==='web'?'email_draft_send':'email_schedule_submit',arguments:raw,signal}
     const decision=await broker.run(exec,async()=>({kind:'allow'}))
     if(decision.kind!=='allow')throw authorizationRequired()
@@ -326,7 +326,10 @@ export class EmailDraftBackend {
     if(downstream?.kind!=='allow')return downstream
     const validate=async()=>{const current=await this.store.get(draft.id);return current.state==='draft'&&current.revision===draft.revision&&this.connection(current.account).key===key}
     if(!await validate())throw authorizationRequired()
-    const raw=this.raw(draft),prepared=await this.prepared(raw,'tool',exec.signal,validate)
+    // External files belong to the invoking session. Delivery later reads only queued copies.
+    const cwd = exec.agent?.session?.header?.cwd
+    const workspace = draft.attachments.some(file => !file.owned) && typeof cwd === 'string' && cwd ? cwd : this.store.root
+    const raw=this.raw(draft),prepared=await this.prepared(raw,'tool',exec.signal,validate,workspace)
     const plan:Plan={id:randomUUID(),created:this.now(),key,draft,raw,...prepared,source:'tool'}
     plan.attachments=plan.attachments.map((file,index)=>({...file,id:draft.attachments[index].id,filename:draft.attachments[index].filename}))
     this.scheduleGrants.set(args,{plan,sendAt,exec,agent:exec.agent,callId:exec.callId,signal:exec.signal,expires:Date.now()+60000})
@@ -334,7 +337,7 @@ export class EmailDraftBackend {
   }
   async executeSchedule(args:object,exec:any):Promise<unknown>{
     const grant=this.scheduleGrants.get(args);this.scheduleGrants.delete(args)
-    if(!grant||grant.expires<=Date.now()||grant.exec!==exec||exec.arguments!==args||exec.agent!==grant.agent||exec.callId!==grant.callId||exec.signal!==grant.signal)throw authorizationRequired()
+    if(!grant||grant.expires<=Date.now()||grant.exec!==exec||exec.arguments!==args||exec.agent!==grant.agent||exec.callId!==grant.callId||grant.signal?.aborted||exec.signal?.aborted)throw authorizationRequired()
     await this.coordinator().authorize(grant.plan.mail!,grant.plan.context!)
     return this.queuePlan(grant.plan,grant.sendAt,exec.signal)
   }
